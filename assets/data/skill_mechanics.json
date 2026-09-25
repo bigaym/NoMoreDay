@@ -2,6 +2,9 @@
   "version": 1,
   "comment": "技能节点机制数值表 (SkillMechanicsRegistry)。键 = 技能 id -> 节点 id -> 数值字段。技能行为运行时读取，禁止硬编码。",
   "1": {
+    "100": {
+      "dash_speed_pct_per_point": 5.0
+    },
     "112": {
       "dash_range_pct_per_point": 10.0,
       "damage_more_per_10yd": 2.0
@@ -19,7 +22,7 @@
       "ember_width": 60.0,
       "ignite_magnitude": 15.0,
       "ignite_duration": 3.0,
-      "ember_tick_interval": 0.25
+      "ember_tick_interval": 1.0
     },
     "171": {
       "ember_width_per_point_pct": 25.0,

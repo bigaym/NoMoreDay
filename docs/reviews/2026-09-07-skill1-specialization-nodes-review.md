@@ -265,6 +265,7 @@
 ### MEDIUM-2：174 SkillOnly scope 契约与运行时不符
 
 - 契约 `scope_policies "174": "SkillOnly"`，但元素侵蚀 debuff 是目标身上的全局 `ResistFire/ResistCold` Flat 减抗，**任何技能**对其伤害均受益；`BuffEffect` 无来源技能归属字段，`DamagePipeline` 的 `can_apply_scope`（:569-584）仅过滤 attacker 树节点 stat modifier，不覆盖 victim debuff——实际效果强于设计。
+- **后续裁定（2026-09-25）**：设计确认 174 是目标身上的减抗，应全局生效。已改 `FlowingThrust.cpp` 施加处 `source_skill_id = 0`，compact 契约 `scope_policies "174": "GlobalAlways"`（`assets/data/skill_contracts_compact.json:46`，并已重生成 skills.json 内嵌契约）。此举同时修复余烬点燃（`skill_id=0`）不享受减抗的问题。
 
 ### MEDIUM-3：内嵌契约 role 标注错误（130/153 = Keystone）
 
@@ -518,5 +519,212 @@
 ## 6.6 第 6 轮结论
 
 **提交**。用户四项决策全部落地并验证：方案 A 聚合式过滤（含补偿式返工与零生效路径定论）、H9d 删除（负向断言保护）、MEDIUM-4 八项全部实装（数值入 skill_mechanics.json，两处阻断级修正：173 单目标→AOE、135 零生效→barrier 超额段）。三条独立全绿验证。
+
+---
+
+# 第 7 轮跟进审查（2026-09-25）
+
+## 7.1 审查目标
+
+对「技能1『流云刺』专精节点修复 + 『劫火』余烬带重做」实现包做最终实施评审，判定其是否具备提交条件。焦点：节点 100 改为突进速度、节点 112 普通突进段生效、节点 171 站立增益先于点燃快照、节点 174 改为全局减抗，以及劫火余烬带（170/171）在普通突进段的生成、全宽语义、每秒点燃与去重移除；另含 `EffectSystem` 异常 tick 时序修正与点燃契约 `PerStack` 变更。
+
+## 7.2 结论
+
+**修改**。
+
+存在 1 项硬否决（`Blocker`，`code_standard.md` §5.3 / `docs/workflows/review.md:58`）：余烬更新回调在可能创建实体、增删组件的 `AilmentApplier::Apply` 调用期间持有 `FlowingEmberZoneComponent` 组件引用，未先拷贝小 POD 到栈。另有 1 项 `High`（点燃 `PerStack` + 去重移除形成的 4 层叠加倍率属未文档化的平衡变更，缺设计依据与叠层回归测试）。修复上述两项后，其余均为 `Medium`/`Low`，可随附修复。
+
+## 7.3 审查轮次
+
+第 7 轮（跟进审查）。承接第 6 轮 `提交`（本文件 §6.6），本轮针对第 6 轮遗留的 MEDIUM-2（节点 174 作用域）后续修复，以及新提交的节点 100/112/171、余烬带重做与点燃契约变更。
+
+## 7.4 输入
+
+- 设计：`设计文档/职业设计草案_剑修.md`（节点 100/112/114/170/171/174，见 :124、:161-166、:170）。
+- 实现计划：本批无独立 `*-plan.md`；变更边界以 `git status --short` 与变更摘要为准。
+- 审查标准：`docs/workflows/review.md`、`conductor/code_standard.md`（§2.1/§5.3/§7.2）、`conductor/tech-stack.md`。
+- 实现方提供证据（本回复审不重跑，避免与实现方冲突）：`build.bat`（RelWithDebInfo，BUILD_TESTING=ON）成功、资产/schema 预检通过；`ctest --test-dir build -C RelWithDebInfo -E "performance|gpu"` 15/15；`--test-case="[Unit] FlowingThrust*"` 12/12（127 assertions）；`--test-case="*AilmentEngine*"` 9/9（146 assertions）；`--test-case="[Unit] DoTDamageClosure*"` 5/5。环境性失败（非回归）：`nmd.tests.performance`、`nmd.tests.gpu.hardware`。
+
+## 7.5 变更文件边界
+
+`git status --short`（21 项）：
+
+```
+M assets/data/ailment_contracts.json
+M assets/data/skill_contracts_compact.json
+M assets/data/skill_mechanics.json
+M assets/data/skill_mechanics_schema.json
+M assets/data/skill_specstate/skill_01.json
+M assets/data/skills.json
+M docs/reviews/2026-09-07-skill1-specialization-nodes-review.md
+M settings.json                                   ← 越界，必须排除
+M src/game/application/render/GameplayRenderAdapter.cpp
+M src/game/foundation/components/FlowingThrustComponents.hpp
+M src/game/systems/combat/EffectSystem.cpp
+M src/game/systems/skill/SkillSpecializationBaker.cpp
+M src/game/systems/skill/SkillSystem.cpp
+M src/game/systems/skill/behaviors/FlowingThrust.cpp
+M src/game/systems/skill/behaviors/FlowingThrust.hpp
+M src/game/systems/skill/behaviors/generated/FlowingThrustSpecState.gen.hpp
+M tests/functional/FlowingThrustNodes.cpp
+M tests/unit/DoTDamageClosureTests.cpp
+M tests/unit/GeneratedSpecStateTests.cpp
+M tests/unit/SkillSpecializationBakerTests.cpp
+M 设计文档/职业设计草案_剑修.md
+```
+
+- 已逐一核对上述 20 个包内文件与数据；`settings.json` 为 GPU 基准测试误写（`renderQualityAutoDetect.benchmarkScore`、`updatedAtUtc` 变更），与包目标无关，**提交时必须排除**。
+- 变更摘要声称已重生成 `assets/data/mastery_skill_trees.json`，但该文件未出现在 `git status` 中；核实其仅含技能 10/11/12，不含技能 1，故无实际影响，属边界描述不准（见发现项 L-4）。
+
+## 7.6 范围对齐
+
+- 节点 100：设计文案「突进速度增加 5%/10%/15%/20%」已同步至 `assets/data/skills.json:25-26` 与 `设计文档/职业设计草案_剑修.md:124`，实现读取 `dash_speed_pct_per_point=5.0`（`assets/data/skill_mechanics.json:5-6`），与设计一致。
+- 节点 112：普通突进段现应用 `dash_range_pct_per_point` 并按每 10 码注入 More，与设计「突进距离/伤害」意图一致；此前仅 133 换位分支生效属实现缺口，本轮补齐。
+- 节点 171：站立火焰伤害增益先刷新后点燃，使点燃快照纳入 +18%，符合设计「余烬点燃的持续伤害受益」表述。
+- 节点 174：`source_skill_id` 由 `kSkillId` 改为 `0`，配合作用域 `SkillOnly→GlobalAlways`，与设计「全局作用于一切对应元素伤害（含余烬点燃）」一致，落实第 6 轮 MEDIUM-2。
+- **偏离**：点燃契约 `damage_pool_policy` `Consolidated→PerStack` 与去重移除的叠加组合（见 §7.8 H-1）无设计文档支撑，属范围外行为变更。
+
+## 7.7 质量与风险评估
+
+- **§7.2 字符串无关核心逻辑：符合。** `SkillMechanicsRegistry::GetFloat` 使用透明 `string_view` 异构哈希（`SkillMechanicsRegistry.hpp:69-81`、map :104-108），先按数值 `skill_id`/`node_id` 定位，再以字符串键取值，属设计认可的“加载期字符串映射 + 运行期 ID”模式；`GetFloatImpl`（`SkillMechanicsRegistry.cpp:171-187`）不产生临时字符串、不构成字符串分支。未新增热路径字符串分支。
+- **§5.3 EnTT 安全：仅网格侧符合，余烬侧违反。** `SpatialHashGrid::GridEntry` 按值存 `Position`（`src/game/systems/physics/SpatialGrid.hpp:16-25`），`query` 回调传入的是网格自身条目引用而非活组件（`SpatialGrid.hpp:79-113`），故网格侧安全；但 `FlowingThrust.cpp:841` 的 `zone` 组件引用被跨 `Apply` 持有（见 §7.8 BLOCKER）。
+- **全宽语义一致性：符合。** 171 站立判定 `zone.width * 0.5f`（`FlowingThrust.cpp:853`）、点燃命中 `halfWidth`（`:883`、`:894`）、渲染 `fullWidth = zone.width`（`GameplayRenderAdapter.cpp:364`）三处一致采用“全宽”语义。
+- **实体维护成本可控：符合。** `SyncAilmentSnapshot` 复用 `effect.snapshot_source` 持有实体（`AilmentEngine.cpp:599-606`），每 (目标,异常) 上限 1 个；过期持有者在 `Tick` 清理（`:778-805`）。去重移除后，每敌每 1s 触发 1 次快照重烘焙（`DamagePipeline.cpp:1710-1717`）与至多 4 层叠加，非无界。
+- **测试质量：符合。** 12 项 FlowingThrust 用例覆盖 100/112 的数值与端到端命中（`tests/functional/FlowingThrustNodes.cpp:271-440`），171 断言 `base_damage[Fire] ≈ 17.7`（15×1.18，`SkillSpecializationBakerTests.cpp:1522+`），174 断言 15→16.8，普通突进段余烬生成有断言，DoT 闭包验证最终跳 6 次（`DoTDamageClosureTests.cpp:205`）；无 `REQUIRE(true)` 式假测试，未发现既有用例被注释/删除/弱化。
+- **构建/测试证据**由实现方提供且自洽，本轮以代码阅读复核关键路径，未复跑。
+
+## 7.8 发现项
+
+### Blocker
+
+1. **【Blocker】`src/game/systems/skill/behaviors/FlowingThrust.cpp:841`（配合 `:890-907`）余烬更新在 `AilmentApplier::Apply` 期间持有组件引用，违反 §5.3 硬否决。**
+   `auto &zone = zoneView.get<FlowingEmberZoneComponent>(zoneEnt);` 取出组件引用后，`grid.query(...)` 的 `[&]` 回调内调用 `systems::AilmentApplier::Apply(registry, enemy, req)`（`:906`），并在回调中读取 `zone.start_x/start_y/end_x/end_y`（`:894`）与 `zone.owner`（`:900`）。`AilmentApplier::Apply`（`AilmentEngine.cpp:622-767`）会 `registry.get_or_emplace<ActiveEffectsComponent>(target)`（:652），并经 `SyncAilmentSnapshot`（`AilmentEngine.cpp:591-618`）`registry.create()`（:601）、`emplace`（:604），以及 `DamagePipeline::AttachSnapshotComponent`（`DamagePipeline.cpp:1702-1718`）`emplace_or_replace<DamageSnapshotComponent>`（:1716）——均属“可能创建实体/增删组件”的操作。依据 `docs/workflows/review.md:58` 与 `code_standard.md` §5.3，硬否决成立（除非设计/计划显式授权，此处无）。`FlowingEmberZoneComponent` 现为平凡可拷贝 POD（`FlowingThrustComponents.hpp:18-29`，`std::vector` 已移除），修复成本极低：在进入 `grid.query` 前将 `owner/start_x/start_y/end_x/end_y/width/infernal_points` 拷到局部变量，回调用局部量。
+   *复核说明*：实际失效风险较低——`Apply` 不会触碰 `FlowingEmberZoneComponent` 池、网格按值存储且未在遍历中销毁余烬实体——但项目硬规则不因“暂未失效”豁免，故按 `Blocker` 记录。同类问题：171 分支在持有 `zone` 时 `get_or_emplace<ActiveEffectsComponent>(zone.owner)` / `get_or_emplace<StatsDirty>(zone.owner)`（`:870-871`）。
+
+### High
+
+2. **【High】点燃契约 `PerStack` + 去重移除 = 未文档化的 4 层叠加，余烬点燃伤害最高放大约 4×。**
+   `assets/data/ailment_contracts.json:16-27` 点燃由 `Consolidated` 改为 `PerStack`、`max_stacks=4`；`FlowingThrust.cpp:825-907` 移除每敌 `ignited` 去重，改为每 `ember_tick_interval`（`skill_mechanics.json:25`=1.0s）以 `stacks=1`、magnitude 15、duration 3 施加点燃。合并路径 `AilmentEngine.cpp:734-757` 执行 `mergedStacks = min(max_stacks, stacks + incoming)`（:751-753），使层数 1→4 递增；`SyncAilmentSnapshot`（`AilmentEngine.cpp:609-612`）与 `Tick`（`:848-852`）在 `PerStack` 下按层数乘算，故余烬点燃峰值由 15/tick（第 6 轮基线）升至 60/tick。设计文档（`设计文档/职业设计草案_剑修.md:161-166`）只述“余烬点燃/171 加成”，未定义点燃叠层；第 6 轮明确选用 `Consolidated`。现有测试均在 `stacks=1` 下运行（`AilmentEngineTests.cpp:173-216`、本批 174 用例），`PerStack` 与 `Consolidated` 在该点等价，**该变更无任何测试覆盖**。
+   需设计侧确认：若“站在余烬中逐层叠点燃”为预期，请写入设计并补叠层用例；否则应回退 `Consolidated` 或保留去重。
+
+### Medium
+
+3. **【Medium】内置契约回退值与数据文件不一致。** `AilmentEngine.cpp:434-436` 的 `LoadBuiltins()` 点燃仍为 `DamagePoolPolicy::Consolidated`，而 `assets/data/ailment_contracts.json:16-27` 为 `PerStack`。JSON 加载失败时点燃语义将静默回退，形成行为分叉。建议同步内置值。
+
+4. **【Medium】点燃叠层（`PerStack`）缺回归测试。** 见发现项 2；建议新增 ≥2 层的叠加/倍率断言，覆盖 `mergedStacks` 上限（`AilmentEngine.cpp:751-753`）与按层乘算（`:848-852`、`:609-612`）。
+
+5. **【Medium】`ember_width` 单位缺失且语义由半宽改为全宽未记录。** `FlowingThrustComponents.hpp:24` 定义 `width` 为“线段全宽（码）”默认 60，命中检测用 `width * 0.5f`（`FlowingThrust.cpp:853/883/894`）、渲染用 `fullWidth = zone.width`（`GameplayRenderAdapter.cpp:364`）。相对第 6 轮的实际覆盖半宽减半，而 `skill_mechanics.json:22` 的 `ember_width` 无单位与设计取值。三处语义一致（符合项），但需在 schema/注释中固化单位与期望宽度。
+
+### Low
+
+6. **【Low】节点 100 移除 `stat_modifiers` 后失去自动数值行。** `assets/data/skills.json:25-26` 节点 100 无 `stat_modifiers`，而技能树 UI 数值行仅由 `stat_modifiers` 生成（`UISkillTalentTree.cpp:419-433`）；突进速度无对应 `StatType`。`desc_key` 文案仍在，但需确认 UI 是否仍呈现该节点收益（`SkillDisplayPreviewService.cpp:84` 仅消费 DurationScale，不受影响）。
+
+7. **【Low】普通突进段 112 More 使用规划距离而非实际位移。** `FlowingThrust.cpp:297` 以 `speed * 0.375f` 计算距离档位；换位分支用实际位移（`:199-215`）。突进被阻挡/打断时 More 可能高估。0.375 为真实突进时长（`:263/:268`）。建议统一或确认以规划距离为准属预期。
+
+8. **【Low】`EffectSystem` 时序调整遗留一帧持有者。** `AilmentTickDriver::Tick` 前置于生命周期更新（`EffectSystem.cpp:66-70`）修正了 3.0s/0.5s 最后一跳被吞（正确），代价是当帧到期效果的快照持有者多存活一帧，由下次 `Tick` 清理（`AilmentEngine.cpp:778-805`），影响可忽略。
+
+9. **【Low】变更边界描述与事实不符。** 摘要称已重生成 `assets/data/mastery_skill_trees.json`，实际未改动（该文件仅含技能 10/11/12）。无功能影响，但应在变更说明中修正，避免评审误判边界。
+
+### Best Practice
+
+10. **【Best Practice】`src/game/application/render/GameplayRenderAdapter.cpp:364` 缩进不符合 clang-format**（`      const float fullWidth = zone.width;`，6 空格）；建议执行 clang-format。
+11. **【Best Practice】本批无独立实施计划文件。** 建议后续为同类跨节点批次补 `*-plan.md`，以固定权限边界与验证证据。
+
+### 符合项（明确不构成问题）
+
+- §7.2 无热路径字符串分支/比较（`SkillMechanicsRegistry.hpp:69-81`、`SkillMechanicsRegistry.cpp:171-187`）。
+- 网格按值存储，`query` 回调无活组件指针（`SpatialGrid.hpp:16-25/79-113`）。
+- 网格每帧在系统前重建（`GameplayState.cpp:281-283`），`SkillSystem.cpp:1430` 传入网格；敌人被包含。
+- 174 全局减抗链路完整：`FlowingThrust.cpp:680` `source_skill_id = 0`；`DamagePipeline.cpp:1786-1796` `source==0` 对全伤害生效；`ScopePolicy::GlobalAlways`（`SkillContract.hpp:32`、`DamagePipeline.cpp:857`、`StatsSystem.cpp:400`）；`skill_contracts_compact.json:46` 与 `skills.json:685` 一致。
+- 余烬生成仅需 Fire 标签即可等价于 170 分配（`FlowingThrust.cpp:160`；`SkillSystem.cpp:2429-2483` 有效标签来自技能基础标签+转换节点，无装备 Fire 旁路）。
+- 节点 100 移除 `stat_modifiers` 无残留消费者；重生成文件与 JSON 源一致（`FlowingThrustSpecState.gen.hpp:50/70`、`skill_01.json:124`、`GeneratedSpecStateTests.cpp:545/578`）。
+- 既有测试未被削弱/注释/删除。
+
+## 7.9 最佳实践建议
+
+针对 `修改` 结论的可执行修复：
+
+1. **（对应 Blocker）** 在 `FlowingThrust.cpp:841` 进入 `grid.query` 前，将 `zone` 所需的 `owner/start_x/start_y/end_x/end_y/width/infernal_points` 拷贝到局部 POD 变量，回调内仅使用局部量；或将 `AilmentApplier::Apply` 调用移出持有 `zone` 引用的作用域（先收集命中实体列表，再在无组件引用时统一施加）。
+2. **（对应 High）** 就点燃叠层行为取得设计裁定：若保留“逐层叠点燃”，在 `设计文档/职业设计草案_剑修.md` 与点燃契约中写明叠层规则，并补 ≥2 层回归测试；否则回退 `damage_pool_policy` 为 `Consolidated` 或恢复每敌去重。
+3. **（对应 Medium 3）** 同步 `AilmentEngine.cpp:434-436` 内置点燃契约为 `PerStack`，保持回退路径与数据一致。
+4. **（对应 Medium 5）** 在 `FlowingThrustComponents.hpp:24` 与 `skill_mechanics_schema.json` 明确 `ember_width` 单位与“全宽”语义，并确认期望宽度。
+5. **（对应 Low 6）** 验证技能树 UI 对节点 100 的呈现；必要时为其增加非 `stat_modifiers` 的数值行机制。
+6. **（对应 Low 10）** 对变更文件执行 clang-format。
+
+## 7.10 剩余风险
+
+- 点燃 `PerStack` 叠加的实际平衡影响需设计确认，当前无文档、无测试兜底（发现项 2/4）。
+- 173 碎裂经 CombatV2 桩（×1.05）、153 语义、Slow/Chill legacy buff 等第 6 轮遗留维持不变（本文件 §6.5）。
+- 112 普通突进 More 采用规划距离，被阻挡场景存在高估（发现项 7）。
+- 全宽语义变更使余烬实际覆盖较第 6 轮减半，数值合理性未获设计数值背书（发现项 5）。
+- 环境性失败 `nmd.tests.performance`、`nmd.tests.gpu.hardware` 与本批无关，维持既有状态。
+
+## 7.11 下一步动作
+
+1. 修复 Blocker（发现项 1）与 High（发现项 2，含设计裁定与叠层测试）。
+2. 处理 Medium 3/5，并随附 Low/Best Practice 修复。
+3. 从提交中排除 `settings.json`（越界文件）。
+4. 修正变更说明中 `mastery_skill_trees.json` 的边界描述（发现项 9）。
+5. 修复后针对 Blocker/High 补跑 `build.bat` + `ctest` 与 `[Unit] FlowingThrust*`/`*AilmentEngine*`，追加下一轮复审；届时若无残留阻塞项，可转 `提交`。
+
+## 8. 第 8 轮（修复复验，2026-09-25）
+
+实施者依 §7.9 完成修复，并补跑验证。
+
+1. **Blocker（发现项 1）已修复**：`FlowingThrust.cpp:840-852` 在进入 `grid.query` 前，把 `zone` 的 `owner/start_x/start_y/end_x/end_y` 与 `halfWidth`（`width*0.5`）、`infernal_points` 拷入局部 POD；`tick_accum` 自增与闸门判定基于局部量并把结果写回组件。此后 171 buff 块与点燃回调仅使用局部量，`get_or_emplace` / `AilmentApplier::Apply` 之后不再触碰组件引用。
+2. **High（发现项 2）已处理**：保留“每秒附着并叠层”设计，点燃契约维持 `PerStack`；`设计文档/职业设计草案_剑修.md:161` 写明「全宽 / 每 1 秒附着一次 / 重复附着按层数叠加伤害」。新增 `tests/unit/AilmentEngineTests.cpp` 用例 `[Unit] AilmentEngine - Ignite PerStack scales tick damage with stacks`（1 层 tick 15 → 2 层 tick 30，含 `stacks==2` 断言）。
+   - 复验中另发现并修复一处既有缺陷：`SyncAilmentSnapshot` 复用同一 `snapshot_source` 载体时，`AttachSnapshotComponent` 内部仿真以该载体为 `source_entity`，会命中其上的旧快照（`use_snapshot`）而沿用首次数值，导致叠加/换幅后 tick 永不更新。现于重挂前先 `registry.remove<damage::DamageSnapshotComponent>(holder)`（`AilmentEngine.cpp:613-621`），保证仿真读取本次 pool。
+3. **Medium 3 已修复**：`AilmentEngine.cpp:434-436` 内置点燃契约改为 `PerStack`，回退路径与数据一致。
+4. **Medium 5 已修复**：`FlowingThrustComponents.hpp` 的 `width` 注释改为「线段全宽（码）」；设计文档写明全宽语义与 `ember_width=60`。
+5. **Low 6 已修复**：节点 100 增加 `display_lines`（`skills.json:28-37`；`per_point:5.0`、`is_percent:true`、`display_category:"speed"`），恢复技能树 UI 的逐点数值行。
+6. **Low 10 部分处理**：`GameplayRenderAdapter.cpp:364` 缩进已修正；本机未安装 `clang-format`，无法执行全文件格式化，仅人工核对变更行缩进。
+7. **Low 9 已处理**：`mastery_skill_trees.json` 实际未改动，变更说明已更正。
+8. **提交排除项**：`settings.json`（GPU 基准误写）不纳入提交。
+
+**验证**：`build.bat` 成功（含 assets 校验与 schema `--check`）；`ctest -E "performance|gpu"` **15/15**；`--test-case="*AilmentEngine*,*DoTDamageClosure*,*FlowingThrust*,*SpecState*"` **54/54（2702 assertions）**。
+
+**残留（非阻塞）**：发现项 7（112 规划距离高估）、8（EffectSystem 一帧快照持有者，良性）、10（clang-format 工具缺失）。
+
+## 9. 第 9 轮（复验，2026-09-25）
+
+### 9.1 结论
+
+**提交**。第 7 轮 1 项 Blocker（EnTT 安全）与 1 项 High（点燃 PerStack 缺设计依据与叠层测试）均已按 §7.9 实际修复；新增的 `SyncAilmentSnapshot` 快照重挂前移除修复正确且必要；仅余 Medium/Low 级残留，无硬否决与高优先项。提交时**必须排除 `settings.json`**（GPU 基准误写）。
+
+### 9.2 逐条复核（核对代码，未复跑）
+
+1. **发现项 1（Blocker，EnTT 安全）— 已修复。** `src/game/systems/skill/behaviors/FlowingThrust.cpp:841` 取出的 `zone` 仅在 `:842-859` 内用于 `remaining`/`tick_accum` 记账；`:849-855` 已把 `owner/start_x/start_y/end_x/end_y`、`halfWidth = width*0.5`、`infernal_points` 拷为栈上局部量；此后 171 buff 刷新（`:884-885` `get_or_emplace`）与 `grid.query` 回调内的 `AilmentApplier::Apply`（`:916`）只使用局部量，不再触碰组件引用，且 `zone` 在任何增删组件/创建实体操作之前已终止使用。符合 `conductor/code_standard.md:37-39`（§5.3）。
+2. **发现项 2（High）— 已处理。** 设计依据落地于 `设计文档/职业设计草案_剑修.md:161`（「余烬宽度 60 码，为路径两侧全宽；每 1 秒对身处其中的敌人附着一次点燃，重复附着按点燃层数叠加伤害」）；契约 `assets/data/ailment_contracts.json:23` 维持 `PerStack`；回归测试 `tests/unit/AilmentEngineTests.cpp:382-425` 断言 1 层 tick=15 → 2 层 tick=30，并含 `stacks==2`（`:418`）。该用例真实覆盖叠层乘算。
+3. **发现项 3（Medium）— 已修复。** `src/game/systems/combat/AilmentEngine.cpp:434-436` 内置点燃回退改为 `DamagePoolPolicy::PerStack`，与 JSON 数据一致。
+4. **发现项 5（Medium）— 已修复。** `src/game/foundation/components/FlowingThrustComponents.hpp:24` 注释为「线段全宽（码）」；设计文档 `:161` 写明 60 码全宽；命中用 `halfWidth`（`FlowingThrust.cpp:854/894/905`）、渲染用 `fullWidth = zone.width`（`GameplayRenderAdapter.cpp:364`），三处语义一致。`skill_mechanics_schema.json` 为自动生成的键名清单（无单位字段通道），单位由组件注释与设计文档承载，不构成缺口。
+5. **发现项 6（Low）— 已修复。** `assets/data/skills.json:28-37` 节点 100 新增 `display_lines`（`per_point:5.0`、`is_percent:true`、`display_category:"speed"`）；消费点 `src/game/application/ui/UISkillTalentTree.cpp:457-483` 按 `DisplayLineCategory::Speed` 生成数值行（优先级 2）；枚举与反序列化在 `src/game/foundation/components/SkillDefs.hpp:200-252/275-286`。技能树经 `SkillRegistry::LoadFromJson` 加载 `skills.json`（`SkillRegistry.cpp:280-285/661-712`），链路完整。
+6. **发现项 10（Low）— 已修复。** `src/game/application/render/GameplayRenderAdapter.cpp:364` 缩进为 4 空格，与相邻行一致。
+7. **发现项 7/8（Low）— 维持原判，非阻塞**（见 §9.5）。
+
+### 9.3 新增修复复核：`SyncAilmentSnapshot` 先移除旧快照
+
+`src/game/systems/combat/AilmentEngine.cpp:618-620` 在重挂前 `registry.remove<damage::DamageSnapshotComponent>(holder)` —— **正确且必要**：
+
+- **机制核实**：`SyncAilmentSnapshot`（`:591-623`）以 `holder` 作为 `source_entity` 调用 `DamagePipeline::AttachSnapshotComponent`（`DamagePipeline.cpp:1702-1718`）；后者 `CreateSnapshot`（`:1625-1652`）内部以 `sim_request.source_entity = holder` 跑一次 `Calculate`。`Calculate` 先查 `source_entity` 快照（`:905-912`），命中则 `use_snapshot=true` 并**忽略本次 `base_pool`**（`:951-977`）。若不移除，重烘焙的仿真会命中载体上的旧快照、沿用首次数值，叠加/换幅后 tick 永不更新。移除后仿真从空快照按本次 pool 计算。
+- **副作用评估**：`registry.remove` 仅作用于独立载体 `holder`，不触碰 `target` 的 `ActiveEffectsComponent`（不同组件池），故传入的 `BuffEffect &effect` 引用在函数内始终有效；单线程顺序执行，移除与重挂之间无读取者。
+- **投射物路径不受影响**：`src/game/systems/skill/ProjectileSystem.cpp:588` 以 `all_of<DamageSnapshotComponent>` 跳过已冻结投射物，且其载体为投射物实体自身（`:608-610`），与异常载体无交叉。
+- **holder 复用安全**：`holder` 唯一归属 `effect.snapshot_source`（每 (目标,异常) 至多一个载体），不存在多 effect 共享；`Tick` 的回收判据是「仍被某 effect 引用」（`:784-811`），移除期间仍被引用，不会被误回收。
+- **与 171/174 口径一致**：`tests/unit/SkillSpecializationBakerTests.cpp:1647-1711`（171 烘入 +18% → 17.7）与 `:1713-1778`（174 全局减抗 → 16.8）均在单次附着下运行，重烘焙语义不变；新增的 2 层用例（`AilmentEngineTests.cpp:382-425`）正是以 `stacks==2` 断言验证本次移除，若缺该移除将停在 15 而非 30。
+
+### 9.4 边界与生成文件一致性
+
+- `git status --porcelain` 共 23 项变更 = 第 7 轮包内 20 文件 + `docs/reviews/2026-09-07-skill1-specialization-nodes-review.md`（本报告）+ `settings.json`；无未跟踪文件、无新增越界文件。
+- `settings.json` 仅 `renderQualityAutoDetect.benchmarkScore`（124.29000091552734 → 124.25880432128906）与 `updatedAtUtc` 变更，属 GPU 基准误写，**提交必须排除**。
+- 生成文件与 JSON 源一致：`assets/data/skill_specstate/skill_01.json:121-126`（`bindings` 新增 `node_id:100 → swiftBladePoints`）↔ `src/game/systems/skill/behaviors/generated/FlowingThrustSpecState.gen.hpp:50/:69-70` ↔ `tests/unit/GeneratedSpecStateTests.cpp:545/:578`；`assets/data/skill_mechanics_schema.json` 收录 `(1,100,dash_speed_pct_per_point)`，与 `assets/data/skill_mechanics.json:5-7` 对应。
+
+### 9.5 残留风险（非阻塞）
+
+1. 点燃 `PerStack` 峰值 4 层（`max_stacks=4`、1s 间隔）→ 60/tick 的最高倍率已有设计描述（`设计文档/职业设计草案_剑修.md:161`），但缺数值平衡背书，且测试仅覆盖 2 层、未断言 4 层上限。
+2. 发现项 7：112 普通突进 More 采用规划距离（`FlowingThrust.cpp:297`），被阻挡/打断场景或高估。
+3. 发现项 8：`EffectSystem` 将异常 tick 前置于生命周期清理（`EffectSystem.cpp:66-70`），当帧到期效果的快照载体多存活一帧（良性，`AilmentEngine.cpp:778-805` 下次清理）。
+4. 发现项 10：本机无 `clang-format`，仅人工核对变更行缩进；建议后续统一格式化。
+5. 既有边界：`DamagePipeline::Calculate` 在 `source_entity`(holder) 无快照时会回退读取 `attacker` 的快照（`:907-909`）。若某异常施加来源实体自身携带 `DamageSnapshotComponent`，重烘焙可能改用来源快照而非本次异常 pool；现有异常来源（余烬 source=玩家、投射物路径经施法者）不满足该条件，属既有语义，建议后续显式规避。
+
+---
 
 

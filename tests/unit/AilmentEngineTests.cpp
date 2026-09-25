@@ -379,4 +379,49 @@ TEST_CASE("[Unit] AilmentEngine - B2-18 move-speed debuff builder is single-sour
   CHECK(frozenChill.tick_damage == 0.0f);
 }
 
+TEST_CASE("[Unit] AilmentEngine - Ignite PerStack scales tick damage with stacks") {
+  TestSetupScope scope;
+  RequireDefaultContracts();
+
+  entt::registry registry;
+  const auto attacker = registry.create();
+  auto &attackerStats = registry.emplace<CombatStats>(attacker);
+  PrepareDeterministicStats(attackerStats);
+
+  const auto target = registry.create();
+  registry.emplace<Position>(target, 5.0f, 5.0f);
+  registry.emplace<HealthComponent>(target, 1000.0f, 1000.0f);
+  auto &targetStats = registry.emplace<CombatStats>(target);
+  PrepareDeterministicStats(targetStats);
+  targetStats.resistances[static_cast<int>(DamageType::Fire)] = 0.0f;
+
+  systems::AilmentApplyRequest ignite;
+  ignite.ailment = AilmentType::Ignite;
+  ignite.source = attacker;
+  ignite.magnitude = 15.0f;
+  ignite.duration = 3.0f;
+  ignite.stacks = 1;
+
+  // 1 层：tick 伤害 = 15
+  REQUIRE(systems::AilmentApplier::Apply(registry, target, ignite));
+  float hpBefore = registry.get<HealthComponent>(target).current;
+  systems::AilmentTickDriver::Tick(registry, 0.5f);
+  const float oneStackDamage =
+      hpBefore - registry.get<HealthComponent>(target).current;
+  CHECK(oneStackDamage == doctest::Approx(15.0f).epsilon(0.01f));
+
+  // 再附着一次 → 2 层；PerStack 契约应使 tick 伤害随层数翻倍
+  REQUIRE(systems::AilmentApplier::Apply(registry, target, ignite));
+  const auto igniteEffects = CollectAilmentEffects(
+      registry.get<ActiveEffectsComponent>(target), AilmentType::Ignite);
+  REQUIRE(igniteEffects.size() == 1);
+  CHECK(igniteEffects.front()->stacks == 2);
+
+  hpBefore = registry.get<HealthComponent>(target).current;
+  systems::AilmentTickDriver::Tick(registry, 0.5f);
+  const float twoStackDamage =
+      hpBefore - registry.get<HealthComponent>(target).current;
+  CHECK(twoStackDamage == doctest::Approx(oneStackDamage * 2.0f).epsilon(0.01f));
+}
+
 } // namespace NoMoreDay

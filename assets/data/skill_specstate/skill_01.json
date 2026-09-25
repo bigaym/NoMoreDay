@@ -120,6 +120,11 @@
   ],
   "bindings": [
     {
+      "node_id": 100,
+      "member": "swiftBladePoints",
+      "kind": "point"
+    },
+    {
       "node_id": 112,
       "member": "momentumPoints",
       "kind": "point"

@@ -2,13 +2,19 @@
 
 #include <entt/entt.hpp>
 
+namespace NoMoreDay {
+namespace systems {
+class SpatialHashGrid;
+}
+} // namespace NoMoreDay
+
 namespace NoMoreDay::skills {
 
 // 更新流云刺余烬带 (170 劫火 / 171 业火焚途)：
-//  - 对进入余烬的敌人施加点燃（同余烬去重）；
+//  - 每 ember_tick_interval（默认 1s）对余烬内的敌人施加一次点燃（经空间网格定位）；
 //  - 171 分配时，主人站在自己余烬上刷新火焰伤害加成 buff。
 // 由 SkillSystem::Update 每帧调用，dt 为帧间隔秒。
-void UpdateFlowingThrustEmbers(entt::registry &registry, float dt);
+void UpdateFlowingThrustEmbers(entt::registry &registry, systems::SpatialHashGrid &grid, float dt);
 
 // 更新流云刺 135 虚实相生：
 //  - 每帧检查玩家与自身残影的距离，从"残影离开判定区"离开时

@@ -12,6 +12,8 @@
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/systems/physics/SpatialGrid.hpp"
+#include "game/systems/skill/ProjectileSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/behaviors/FlowingThrust.hpp"
 #include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
@@ -23,6 +25,7 @@ namespace NoMoreDay {
 namespace {
 
 constexpr uint32_t kSkillId = 1;
+constexpr uint32_t kSwiftBladeNode = 100;
 constexpr uint32_t kMomentumNode = 112;
 constexpr uint32_t kPhantomShieldNode = 135;
 constexpr uint32_t kBloodDrinkerNode = 153;
@@ -263,6 +266,174 @@ TEST_CASE("[Unit] Skill - Flowing Thrust 112 no bonus without allocation") {
     }
   }
   CHECK(foundExplosion);
+}
+
+// 112 势如破竹（普通突进）：未点 133 移形换位时，位移距离同样 ×(1+10%×点数)，
+// 且伤害 More 按突进实际位移 floor(距离/10)×2% 结算。
+TEST_CASE("[Unit] Skill - Flowing Thrust 112 Momentum extends normal dash") {
+  TestSetupScope scope;
+  LoadSkillMechanics();
+  SkillBehaviorRegistry::Initialize();
+
+  auto castSpeed = [&](const std::unordered_map<uint32_t, int> &nodes) {
+    entt::registry registry;
+    auto player = MakePlayer(registry, 0.0f, 0.0f, nodes);
+    SkillExecution exec;
+    exec.skill_id = kSkillId;
+    exec.owner = player;
+    exec.target_pos = {100.0f, 0.0f};
+    // 不设置 133：走普通突进分支
+    auto castFunc = SkillBehaviorRegistry::GetCast(kSkillId);
+    REQUIRE(castFunc != nullptr);
+    castFunc(registry, player, exec);
+    return registry.get<MobilityComponent>(player).speed;
+  };
+
+  const float baseSpeed = castSpeed({});
+  const float momentumSpeed = castSpeed({{kMomentumNode, 1}});
+  CHECK(baseSpeed > 0.0f);
+  // 1 点 → 位移距离 +10%（以加速等效延长）
+  CHECK(momentumSpeed == doctest::Approx(baseSpeed * 1.1f));
+
+  // 伤害 More：突进距离 = 速度 × 0.375s
+  entt::registry registry;
+  auto player = MakePlayer(registry, 0.0f, 0.0f, {{kMomentumNode, 1}});
+  SkillExecution exec;
+  exec.skill_id = kSkillId;
+  exec.owner = player;
+  exec.target_pos = {100.0f, 0.0f};
+  auto castFunc = SkillBehaviorRegistry::GetCast(kSkillId);
+  REQUIRE(castFunc != nullptr);
+  castFunc(registry, player, exec);
+
+  const float dashDist = momentumSpeed * 0.375f;
+  const float expectedMore = 1.0f + 0.02f * std::floor(dashDist / 10.0f);
+  bool foundProjectile = false;
+  for (auto ent : registry.view<Projectile>()) {
+    const auto &proj = registry.get<Projectile>(ent);
+    if (proj.owner != player || !proj.payload_context.has_value()) continue;
+    CHECK(proj.payload_context->more_damage == doctest::Approx(expectedMore));
+    foundProjectile = true;
+  }
+  CHECK(foundProjectile);
+}
+
+// 112 势如破竹：端到端验证位移 More 真正进入命中结算（而非仅写入 payload）。
+// 走 ProjectileSystem 的快照附加 + 命中结算，确保快照路径不会吞掉载荷 More。
+TEST_CASE("[Unit] Skill - Flowing Thrust 112 Momentum damage reaches hit") {
+  TestSetupScope scope;
+  LoadSkillMechanics();
+  SkillBehaviorRegistry::Initialize();
+
+  auto hitDamage = [&](const std::unordered_map<uint32_t, int> &nodes) {
+    entt::registry registry;
+    systems::SpatialHashGrid grid(128, 128, 32.0f);
+    auto player = MakePlayer(registry, 0.0f, 0.0f, nodes);
+    auto enemy = MakeEnemy(registry, 40.0f, 0.0f);
+    auto &enemyStats = registry.get<CombatStats>(enemy);
+    enemyStats.block_chance = 0.0f;
+    enemyStats.dodge_chance = 0.0f;
+
+    SkillExecution exec;
+    exec.skill_id = kSkillId;
+    exec.owner = player;
+    exec.target_pos = {100.0f, 0.0f};
+    auto castFunc = SkillBehaviorRegistry::GetCast(kSkillId);
+    REQUIRE(castFunc != nullptr);
+    castFunc(registry, player, exec);
+
+    // 将投射物直接放到敌人身上，确保当帧命中
+    for (auto ent : registry.view<Projectile>()) {
+      auto &proj = registry.get<Projectile>(ent);
+      if (proj.owner != player) continue;
+      registry.get<Position>(ent) = registry.get<Position>(enemy);
+      registry.get<Velocity>(ent) = {0.0f, 0.0f};
+      proj.speed = 0.0f;
+    }
+
+    const float before = registry.get<HealthComponent>(enemy).current;
+    ProjectileSystem::Update(registry, grid, 0.016f);
+    const float after = registry.valid(enemy)
+                            ? registry.get<HealthComponent>(enemy).current
+                            : 0.0f;
+    return before - after;
+  };
+
+  const float base = hitDamage({});
+  const float boosted = hitDamage({{kMomentumNode, 1}});
+  CHECK(base > 0.0f);
+  // 112 1 点：速度 ×1.1 → 距离 400×1.1×0.375=165 → floor(16.5)=16 → More ×1.32
+  CHECK(boosted == doctest::Approx(base * 1.32f).epsilon(0.02f));
+}
+
+// 112 势如破竹（133 移形换位）：端到端验证传送爆炸伤害随实际位移提升。
+TEST_CASE("[Unit] Skill - Flowing Thrust 112 Momentum swap damage reaches hit") {
+  TestSetupScope scope;
+  LoadSkillMechanics();
+  SkillBehaviorRegistry::Initialize();
+
+  auto hitDamage = [&](const std::unordered_map<uint32_t, int> &nodes) {
+    entt::registry registry;
+    systems::SpatialHashGrid grid(128, 128, 32.0f);
+    auto player = MakePlayer(registry, 0.0f, 0.0f, nodes);
+    registry.emplace<PlayerTag>(player);
+    auto enemy = MakeEnemy(registry, 100.0f, 0.0f);
+    auto &enemyStats = registry.get<CombatStats>(enemy);
+    enemyStats.block_chance = 0.0f;
+    enemyStats.dodge_chance = 0.0f;
+
+    SkillExecution exec;
+    exec.skill_id = kSkillId;
+    exec.owner = player;
+    exec.target_pos = {100.0f, 0.0f};
+    exec.active_nodes.set(133 % 100); // 移形换位
+    auto castFunc = SkillBehaviorRegistry::GetCast(kSkillId);
+    REQUIRE(castFunc != nullptr);
+    castFunc(registry, player, exec);
+
+    const float before = registry.get<HealthComponent>(enemy).current;
+    ProjectileSystem::Update(registry, grid, 0.016f);
+    const float after = registry.valid(enemy)
+                            ? registry.get<HealthComponent>(enemy).current
+                            : 0.0f;
+    return before - after;
+  };
+
+  const float base = hitDamage({});
+  const float boosted = hitDamage({{kMomentumNode, 1}});
+  CHECK(base > 0.0f);
+  // 112 1 点：落点 100→110 → floor(110/10)=11 → More ×1.22
+  CHECK(boosted == doctest::Approx(base * 1.22f).epsilon(0.02f));
+}
+
+// 100 迅捷之刃：突进速度 +5%/点，与 112 势如破竹同源缩放 speed（乘算叠加）
+TEST_CASE("[Unit] Skill - Flowing Thrust 100 Swift Blade boosts dash speed") {
+  TestSetupScope scope;
+  LoadSkillMechanics();
+  SkillBehaviorRegistry::Initialize();
+
+  auto castSpeed = [&](const std::unordered_map<uint32_t, int> &nodes) {
+    entt::registry registry;
+    auto player = MakePlayer(registry, 0.0f, 0.0f, nodes);
+    SkillExecution exec;
+    exec.skill_id = kSkillId;
+    exec.owner = player;
+    exec.target_pos = {100.0f, 0.0f};
+    auto castFunc = SkillBehaviorRegistry::GetCast(kSkillId);
+    REQUIRE(castFunc != nullptr);
+    castFunc(registry, player, exec);
+    return registry.get<MobilityComponent>(player).speed;
+  };
+
+  const float baseSpeed = castSpeed({});
+  const float swiftSpeed = castSpeed({{kSwiftBladeNode, 1}});
+  CHECK(baseSpeed > 0.0f);
+  // 1 点 → 突进速度 +5%
+  CHECK(swiftSpeed == doctest::Approx(baseSpeed * 1.05f));
+
+  // 与 112 势如破竹乘算：100 1 点 + 112 1 点 → ×1.05 ×1.10
+  const float bothSpeed = castSpeed({{kSwiftBladeNode, 1}, {kMomentumNode, 1}});
+  CHECK(bothSpeed == doctest::Approx(baseSpeed * 1.05f * 1.10f));
 }
 
 // 135 虚实相生：离开残影判定区 → 获得敏捷比例临时护盾 (Ward)

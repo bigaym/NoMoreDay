@@ -63,7 +63,13 @@ void EffectSystem::update(entt::registry &registry, float dt) {
     }
   }
 
-  // 5. 更新所有 ActiveEffects 的生命周期 (CRITICAL FIX: Buff System Lifecycle)
+  // 5. 统一异常系统 DoT tick
+  // 必须先于 ActiveEffects 生命周期更新执行：异常在持续时间的最后一个 tick 边界
+  // 到期，若先清理过期效果，会在 tick 之前移除效果而吞掉最后一跳
+  // （如 3.0s / 0.5s 的点燃应为 6 跳，否则只剩 5 跳）。
+  AilmentTickDriver::Tick(registry, dt);
+
+  // 6. 更新所有 ActiveEffects 的生命周期 (CRITICAL FIX: Buff System Lifecycle)
   auto buffView = registry.view<ActiveEffectsComponent>();
   // 收集同步状态
   bool playerRooted = false;
@@ -107,9 +113,6 @@ void EffectSystem::update(entt::registry &registry, float dt) {
       stats.isRooted = playerRooted;
       stats.isSilenced = playerSilenced;
   }
-
-  // 6. 统一异常系统 DoT tick
-  AilmentTickDriver::Tick(registry, dt);
 
   // 7. 更新通用视觉特效
   auto viewVisual = registry.view<VisualEffect, Position>();

@@ -542,7 +542,7 @@ TEST_CASE("[Unit] Skill SpecState generated - skill 4 matches expected mapping")
 
 TEST_CASE("[Unit] Skill SpecState generated - skill 1 matches expected mapping") {
   using State = skills::FlowingThrustSpecStateGen;
-  CHECK(skills::kFlowingThrustTableGen.points.size() == 12);
+  CHECK(skills::kFlowingThrustTableGen.points.size() == 13);
   CHECK(skills::kFlowingThrustTableGen.flags.size() == 4);
 
   CHECK(skills::FlowingThrustNodesGen::SwiftBlade == 100);
@@ -574,7 +574,8 @@ TEST_CASE("[Unit] Skill SpecState generated - skill 1 matches expected mapping")
   CHECK(skills::FlowingThrustNodesGen::ElementalErosion == 174);
   CHECK(skills::FlowingThrustNodesGen::ResidualElements == 175);
 
-  const std::array<skills::SpecPointBinding<State>, 12> expectedPoints{{
+  const std::array<skills::SpecPointBinding<State>, 13> expectedPoints{{
+      {100, &State::swiftBladePoints},
       {112, &State::momentumPoints},
       {114, &State::ridingTheWindPoints},
       {115, &State::relentlessPoints},

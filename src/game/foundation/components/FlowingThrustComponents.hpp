@@ -9,10 +9,11 @@ namespace NoMoreDay {
  * @brief 流云刺 170 劫火 余烬带区域实体组件。
  *
  * 实体挂 Position（线段中点，供渲染定位）；区域本身是
- * (start_x,start_y) -> (end_x,end_y) 的线段加半宽，由
+ * (start_x,start_y) -> (end_x,end_y) 的线段加全宽 width，由
  * skills::UpdateFlowingThrustEmbers（SkillSystem::Update 内）驱动：
- *  - 敌人进入线段范围 → 施加点燃（同一余烬对同一敌人只触发一次）；
+ *  - 每 ember_tick_interval（默认 1s）对线段内的敌人施加一次点燃；
  *  - 171 业火焚途分配时，主人站在自己余烬内 → 火焰伤害加成 buff 逐帧刷新。
+ * 仅当由 FlowingThrust::DoCast 且 profile 含 Fire 标签时才生成。
  */
 struct FlowingEmberZoneComponent {
   entt::entity owner = entt::null;
@@ -20,13 +21,11 @@ struct FlowingEmberZoneComponent {
   float start_y = 0.0f;
   float end_x = 0.0f;
   float end_y = 0.0f;
-  float width = 60.0f;      // 线段半宽（码）
+  float width = 60.0f;      // 线段全宽（码）
   float duration = 2.0f;    // 总持续（秒）
   float remaining = 2.0f;   // 剩余时间
-  float tick_interval = 0.25f;
   float tick_accum = 0.0f;
   int infernal_points = 0;  // 171 分配点数（站位火焰伤害加成幅度）
-  std::vector<entt::entity> ignited; // 已被该余烬点燃的敌人（去重）
 };
 
 /**

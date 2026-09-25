@@ -18,6 +18,7 @@
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
@@ -141,20 +142,52 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
       }
     }
 
+    // 112 势如破竹: 位移距离增加 10%...40%（每点 +10%），未分配 112 时倍率为 1。
+    // 普通突进与 133 移形换位传送共用同一倍率：突进以加速等效延长位移，
+    // 传送则沿原目标方向延伸落点；两者的伤害 More 均按实际位移距离结算。
+    const auto &mech = data::SkillMechanicsRegistry::Get();
+    const bool hasMomentum =
+        specState.momentumPoints > 0 || exec.active_nodes.test(FlowingThrustNodes::Momentum % 100);
+    float dashRangeMult = 1.0f;
+    if (hasMomentum) {
+      const float rangePct = mech.GetFloat(kSkillId, FlowingThrustNodes::Momentum, "dash_range_pct_per_point", 10.0f) / 100.0f;
+      dashRangeMult = 1.0f + rangePct * static_cast<float>(specState.momentumPoints);
+    }
+
+    // 170 劫火: 沿突进路径铺设燃烧余烬带（普通突进与 133 移形换位共用）。
+    // 余烬持续/宽度读 skill_mechanics.json，171 每点 +0.5s / 宽度 +25%。
+    auto spawnEmberTrail = [&](Vector2 trailStart, Vector2 trailEnd) {
+      if (!profile || !HasTag(profile->effective_tags, Tag::Fire)) {
+        return;
+      }
+      const int infernalPoints = specState.infernalPathPoints;
+      const float baseDuration =
+          mech.GetFloat(kSkillId, FlowingThrustNodes::Hellfire, "ember_duration", 2.0f);
+      const float baseWidth =
+          mech.GetFloat(kSkillId, FlowingThrustNodes::Hellfire, "ember_width", 60.0f);
+      const float widthPerPointPct =
+          mech.GetFloat(kSkillId, FlowingThrustNodes::InfernalPath, "ember_width_per_point_pct", 25.0f) / 100.0f;
+      const float durationPerPoint =
+          mech.GetFloat(kSkillId, FlowingThrustNodes::InfernalPath, "ember_duration_per_point", 0.5f);
+
+      auto emberEnt = registry.create();
+      registry.emplace<LocalLevelTag>(emberEnt);
+      registry.emplace<Position>(emberEnt, (trailStart.x + trailEnd.x) * 0.5f,
+                                 (trailStart.y + trailEnd.y) * 0.5f);
+      auto &zone = registry.emplace<FlowingEmberZoneComponent>(emberEnt);
+      zone.owner = owner;
+      zone.start_x = trailStart.x;
+      zone.start_y = trailStart.y;
+      zone.end_x = trailEnd.x;
+      zone.end_y = trailEnd.y;
+      zone.width = baseWidth * (1.0f + widthPerPointPct * static_cast<float>(infernalPoints));
+      zone.duration = baseDuration + durationPerPoint * static_cast<float>(infernalPoints);
+      zone.remaining = zone.duration;
+      zone.infernal_points = infernalPoints;
+    };
+
     // 133 移形换位: 流云刺变传送，起终点物理爆炸
     if (isSwap) {
-      // 节点数值统一读取 skill_mechanics.json
-      const auto &mech = data::SkillMechanicsRegistry::Get();
-      // 112 势如破竹: 位移距离增加 10%...40%（每点 +10%），
-      // 读取 skill_mechanics.json 112 节点配置；未分配 112 时倍率为 1。
-      const bool hasMomentum =
-          specState.momentumPoints > 0 || exec.active_nodes.test(FlowingThrustNodes::Momentum % 100);
-      float dashRangeMult = 1.0f;
-      if (hasMomentum) {
-        const int momentumPoints = specState.momentumPoints;
-        const float rangePct = mech.GetFloat(kSkillId, FlowingThrustNodes::Momentum, "dash_range_pct_per_point", 10.0f) / 100.0f;
-        dashRangeMult = 1.0f + rangePct * static_cast<float>(momentumPoints);
-      }
       // 传送落点沿原目标方向按倍率延伸；实际位移距离用于 112 伤害 More 结算
       pos->x = startPos.x + (exec.target_pos.x - startPos.x) * dashRangeMult;
       pos->y = startPos.y + (exec.target_pos.y - startPos.y) * dashRangeMult;
@@ -205,34 +238,17 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
       spawnExplosion(exec.target_pos);
 
       // 170 劫火: 沿传送起点→终点铺设燃烧余烬带
-      // (余烬持续/宽度读 skill_mechanics.json，171 每点 +0.5s / 宽度 +25%)
-      if (profile && HasTag(profile->effective_tags, Tag::Fire)) {
-        const auto &mech = data::SkillMechanicsRegistry::Get();
-        const int infernalPoints = specState.infernalPathPoints;
-        const float baseDuration = mech.GetFloat(kSkillId, FlowingThrustNodes::Hellfire, "ember_duration", 2.0f);
-        const float baseWidth = mech.GetFloat(kSkillId, FlowingThrustNodes::Hellfire, "ember_width", 60.0f);
-        const float widthPerPointPct =
-            mech.GetFloat(kSkillId, FlowingThrustNodes::InfernalPath, "ember_width_per_point_pct", 25.0f) / 100.0f;
-        const float durationPerPoint =
-            mech.GetFloat(kSkillId, FlowingThrustNodes::InfernalPath, "ember_duration_per_point", 0.5f);
-
-        auto emberEnt = registry.create();
-        registry.emplace<LocalLevelTag>(emberEnt);
-        registry.emplace<Position>(emberEnt, (startPos.x + exec.target_pos.x) * 0.5f,
-                                   (startPos.y + exec.target_pos.y) * 0.5f);
-        auto &zone = registry.emplace<FlowingEmberZoneComponent>(emberEnt);
-        zone.owner = owner;
-        zone.start_x = startPos.x;
-        zone.start_y = startPos.y;
-        zone.end_x = exec.target_pos.x;
-        zone.end_y = exec.target_pos.y;
-        zone.width = baseWidth * (1.0f + widthPerPointPct * static_cast<float>(infernalPoints));
-        zone.duration = baseDuration + durationPerPoint * static_cast<float>(infernalPoints);
-        zone.remaining = zone.duration;
-        zone.infernal_points = infernalPoints;
-      }
+      spawnEmberTrail(startPos, {pos->x, pos->y});
       return;
     }
+
+    // 100 迅捷之刃: 突进速度 +5%/点；112 势如破竹: 突进距离 ×(1+10%×点)。
+    // 二者同源缩放 speed（位移距离 = 速度 × 0.375s），乘算叠加；
+    // 112 的「每 10 码 More」按叠加后的实际位移结算，故 100 会同步放大 112 的增伤。
+    const float swiftBladePct =
+        mech.GetFloat(kSkillId, FlowingThrustNodes::SwiftBlade, "dash_speed_pct_per_point", 5.0f) / 100.0f;
+    speed *= (1.0f + swiftBladePct * static_cast<float>(specState.swiftBladePoints));
+    speed *= dashRangeMult;
 
     // 正常突进机动与投射物
     if (auto *vel = registry.try_get<Velocity>(owner)) {
@@ -255,6 +271,10 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
       dash->dashSpeed = speed;
     }
 
+    // 170 劫火: 沿实际突进路径（速度 × 0.375s）铺设燃烧余烬带
+    spawnEmberTrail(startPos,
+                    {startPos.x + dir.x * speed * 0.375f, startPos.y + dir.y * speed * 0.375f});
+
     auto proj_ent = registry.create();
     registry.emplace<LocalLevelTag>(proj_ent);
     registry.emplace<Position>(proj_ent, pos->x + dir.x * 24.0f, pos->y + dir.y * 24.0f);
@@ -270,6 +290,16 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
     proj.max_pierce = 99;
 
     float moreDamageMult = (profile ? profile->more_damage_mult : 1.0f) * (exec.is_empowered ? 1.5f : 1.0f);
+
+    // 112 势如破竹: 每多移动 10 码，该次伤害总增 (More) 2%（按突进实际位移结算；
+    // 100 迅捷之刃放大位移后，此处增伤同步提高）
+    if (hasMomentum) {
+      const float dashDist = speed * 0.375f;
+      const float morePer10yd =
+          mech.GetFloat(kSkillId, FlowingThrustNodes::Momentum, "damage_more_per_10yd", 2.0f) / 100.0f;
+      moreDamageMult *= (1.0f + morePer10yd * std::floor(dashDist / 10.0f));
+    }
+
     if (stats) {
       proj.snapshot = *stats;
       for (auto &mult : proj.snapshot.damage_multipliers) mult *= moreDamageMult;
@@ -648,7 +678,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
           .type = BuffType::DefenseDown,
           .duration = 4.0f,
           .remaining = 4.0f,
-          .source_skill_id = static_cast<int>(kSkillId) // 归属流云刺，仅其伤害受益 (SkillOnly)
+          .source_skill_id = 0 // 目标身上的全局减抗：所有该元素伤害（含余烬点燃 tick）均受益
         };
         erosion.modifiers.push_back({
           .value = -3.0f * static_cast<float>(elementalErosionPoints) * static_cast<float>(newStacks),
@@ -786,10 +816,13 @@ float DistanceToSegment(float px, float py, float ax, float ay, float bx, float 
 } // namespace
 
 // 更新流云刺余烬带 (170 劫火 / 171 业火焚途)：
-//  - 敌人进入/处于余烬内 → 施加点燃（同一余烬对同一敌人只触发一次）；
-//  - 171 分配时主人站在自己余烬内 → 刷新火焰伤害加成 buff（短时长，离开自然过期）。
+//  - 171 分配时主人站在自己余烬内 → 刷新火焰伤害加成 buff（短时长，离开自然过期）；
+//    先于点燃结算，使点燃冻结快照时已包含该加成；
+//  - 每 ember_tick_interval（默认 1s）对余烬内的敌人施加一次点燃；重复施加由点燃
+//    契约决定刷新/叠层。性能：异常结算按 1s 级 tick，且只通过空间网格查询余烬附近的
+//    实体，避免全量敌人遍历与每帧快照重建。
 // 由 SkillSystem::Update 每帧调用。
-void UpdateFlowingThrustEmbers(entt::registry &registry, float dt) {
+void UpdateFlowingThrustEmbers(entt::registry &registry, systems::SpatialHashGrid &grid, float dt) {
   const auto &mech = data::SkillMechanicsRegistry::Get();
   constexpr uint32_t kSkillId = 1;
   constexpr uint32_t kHellfireNode = 170;
@@ -799,7 +832,7 @@ void UpdateFlowingThrustEmbers(entt::registry &registry, float dt) {
   if (zoneView.empty()) {
     return;
   }
-  const float tickInterval = mech.GetFloat(kSkillId, kHellfireNode, "ember_tick_interval", 0.25f);
+  const float tickInterval = mech.GetFloat(kSkillId, kHellfireNode, "ember_tick_interval", 1.0f);
   const float igniteMagnitude = mech.GetFloat(kSkillId, kHellfireNode, "ignite_magnitude", 15.0f);
   const float igniteDuration = mech.GetFloat(kSkillId, kHellfireNode, "ignite_duration", 3.0f);
 
@@ -811,47 +844,30 @@ void UpdateFlowingThrustEmbers(entt::registry &registry, float dt) {
       toDestroy.push_back(zoneEnt);
       continue;
     }
+    // 跨可能创建/销毁实体或增删组件的操作（Apply / get_or_emplace）时，只保留栈上
+    // POD 副本，不继续持有组件池引用（code_standard §5.3 EnTT 安全）。
+    const entt::entity zoneOwner = zone.owner;
+    const float zsx = zone.start_x;
+    const float zsy = zone.start_y;
+    const float zex = zone.end_x;
+    const float zey = zone.end_y;
+    const float halfWidth = zone.width * 0.5f;
+    const int infernalPoints = zone.infernal_points;
     zone.tick_accum += dt;
-    if (zone.tick_accum < tickInterval) {
-      continue;
-    }
-    zone.tick_accum = 0.0f;
-
-    // 敌人进入余烬 → 点燃（同 zone 去重）
-    auto enemyView = registry.view<EnemyTag, Position>();
-    for (auto enemy : enemyView) {
-      if (registry.any_of<KilledTag>(enemy)) continue;
-      bool alreadyIgnited = false;
-      for (const auto e : zone.ignited) {
-        if (e == enemy) {
-          alreadyIgnited = true;
-          break;
-        }
-      }
-      if (alreadyIgnited) continue;
-      const auto &ePos = enemyView.get<Position>(enemy);
-      if (DistanceToSegment(ePos.x, ePos.y, zone.start_x, zone.start_y, zone.end_x, zone.end_y) <= zone.width) {
-        systems::AilmentApplyRequest req{
-          .ailment = AilmentType::Ignite,
-          .source = zone.owner,
-          .magnitude = igniteMagnitude,
-          .duration = igniteDuration,
-          .stacks = 1,
-          .source_skill_id = 1
-        };
-        (void)systems::AilmentApplier::Apply(registry, enemy, req);
-        zone.ignited.push_back(enemy);
-      }
+    const bool tickDue = zone.tick_accum >= tickInterval;
+    if (tickDue) {
+      zone.tick_accum = 0.0f;
     }
 
-    // 171 业火焚途: 主人站在自己余烬上 → 火焰伤害加成 buff（短时长逐帧刷新，离开过期）
-    if (zone.infernal_points > 0 && registry.valid(zone.owner)) {
-      const auto *oPos = registry.try_get<Position>(zone.owner);
-      if (oPos &&
-          DistanceToSegment(oPos->x, oPos->y, zone.start_x, zone.start_y, zone.end_x, zone.end_y) <= zone.width) {
+    // 171 业火焚途: 主人站在自己余烬上 → 火焰伤害加成 buff（短时长逐帧刷新，离开过期）。
+    // 必须每帧刷新且先于 tick 闸门：余烬点燃在施加瞬间冻结伤害快照，而 FireDamage 需经
+    // StatsSystem 聚合；先于闸门刷新可确保点燃那一帧取到的属性已含该加成。
+    if (infernalPoints > 0 && registry.valid(zoneOwner)) {
+      const auto *oPos = registry.try_get<Position>(zoneOwner);
+      if (oPos && DistanceToSegment(oPos->x, oPos->y, zsx, zsy, zex, zey) <= halfWidth) {
         const float firePct =
             mech.GetFloat(kSkillId, kInfernalPathNode, "fire_damage_pct_per_point", 6.0f) *
-            static_cast<float>(zone.infernal_points);
+            static_cast<float>(infernalPoints);
         const float buffDuration = mech.GetFloat(kSkillId, kInfernalPathNode, "standing_buff_duration", 0.25f);
         BuffEffect pathBuff{
           .id = "InfernalPath",
@@ -865,10 +881,40 @@ void UpdateFlowingThrustEmbers(entt::registry &registry, float dt) {
           .type = StatType::FireDamage,
           .mode = ModifierMode::PercentAdd
         });
-        registry.get_or_emplace<ActiveEffectsComponent>(zone.owner).AddOrRefresh(pathBuff);
-        (void)registry.get_or_emplace<StatsDirty>(zone.owner);
+        registry.get_or_emplace<ActiveEffectsComponent>(zoneOwner).AddOrRefresh(pathBuff);
+        (void)registry.get_or_emplace<StatsDirty>(zoneOwner);
       }
     }
+
+    if (!tickDue) {
+      continue;
+    }
+
+    // 余烬内的敌人 → 施加点燃。只查询余烬包围盒附近的实体（空间网格），
+    // 再按到线段中心线的距离（半宽 = width * 0.5）精确判定。
+    const float segDx = zex - zsx;
+    const float segDy = zey - zsy;
+    const float queryRadius =
+        0.5f * std::sqrt(segDx * segDx + segDy * segDy) + halfWidth + 8.0f;
+    const float midX = (zsx + zex) * 0.5f;
+    const float midY = (zsy + zey) * 0.5f;
+    grid.query({midX, midY}, queryRadius, [&](entt::entity enemy, const Position &ePos) {
+      if (!registry.any_of<EnemyTag>(enemy) || registry.any_of<KilledTag>(enemy)) {
+        return;
+      }
+      if (DistanceToSegment(ePos.x, ePos.y, zsx, zsy, zex, zey) > halfWidth) {
+        return;
+      }
+      systems::AilmentApplyRequest req{
+        .ailment = AilmentType::Ignite,
+        .source = zoneOwner,
+        .magnitude = igniteMagnitude,
+        .duration = igniteDuration,
+        .stacks = 1,
+        .source_skill_id = 1
+      };
+      (void)systems::AilmentApplier::Apply(registry, enemy, req);
+    });
   }
   for (auto e : toDestroy) {
     if (registry.valid(e)) {

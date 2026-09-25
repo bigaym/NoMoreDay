@@ -5,6 +5,11 @@
   "entries": [
     [
       1,
+      100,
+      "dash_speed_pct_per_point"
+    ],
+    [
+      1,
       112,
       "damage_more_per_10yd"
     ],

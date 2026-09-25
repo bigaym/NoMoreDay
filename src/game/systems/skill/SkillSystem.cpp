@@ -1427,7 +1427,7 @@ void SkillSystem::Update(entt::registry &registry,
   skills::PersistentFieldSystem::Update(registry, grid, dt);
 
   // Update Flowing Thrust Ember Trails (170 劫火余烬带 / 171 业火焚途站位加成)
-  skills::UpdateFlowingThrustEmbers(registry, dt);
+  skills::UpdateFlowingThrustEmbers(registry, grid, dt);
   // Update Flowing Thrust Phantom Shield (135 虚实相生: 离开残影区触发临时护盾)
   skills::UpdateFlowingThrustPhantomShield(registry, dt);
 

@@ -361,7 +361,8 @@ void SkillSpecializationBaker::ApplyNodeModifiersToProfile(
     // （见 Bake 步骤 3）；节点 154 的赋值式 Keystone 终局覆盖移交 Bake 步骤 4。
     // 以上节点在此不再产生烘焙期副作用。
     if (node_id == 100) {
-      // 迅捷之刃：攻速加成通过 stat_modifiers (t17 AttackSpeed) 由 StatsSystem 交付
+      // 迅捷之刃：突进速度 +5%/点，运行时由 FlowingThrust::DoCast 读取
+      // skill_mechanics.json（dash_speed_pct_per_point）结算，烘焙期无副作用
     } else if (node_id == 112) {
       // 势如破竹：位移距离增加 10%...40%，每多移动 10 码 More +2% (max 4)
       // 仅标记分配（feature_flags 位 256），实际效果在运行时按真实位移结算：

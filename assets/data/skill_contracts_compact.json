@@ -43,7 +43,7 @@
         "174": "TypeB_Shred"
       },
       "scope_policies": {
-        "174": "SkillOnly"
+        "174": "GlobalAlways"
       },
       "keystone_exclusion_groups": {
         "113": 1,

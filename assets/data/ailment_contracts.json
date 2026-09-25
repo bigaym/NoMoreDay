@@ -20,7 +20,7 @@
       "overwrite_policy": "Newest",
       "immunity_and_resistance": 1.0,
       "tick_interval": 0.5,
-      "damage_pool_policy": "Consolidated",
+      "damage_pool_policy": "PerStack",
       "base_duration": 3.0,
       "damage_tag": "Fire",
       "legacy_buff_type": "Burn"

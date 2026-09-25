@@ -47,6 +47,7 @@ struct FlowingThrustSpecStateGen {
   using PointBinding = SpecPointBinding<FlowingThrustSpecStateGen>;
   using FlagBinding = SpecFlagBinding<FlowingThrustSpecStateGen>;
 
+  int swiftBladePoints = 0;
   int momentumPoints = 0;
   int ridingTheWindPoints = 0;
   int relentlessPoints = 0;
@@ -65,7 +66,8 @@ struct FlowingThrustSpecStateGen {
   bool swap = false;
 };
 
-inline constexpr std::array<FlowingThrustSpecStateGen::PointBinding, 12> kFlowingThrustPointBindingsGen{{
+inline constexpr std::array<FlowingThrustSpecStateGen::PointBinding, 13> kFlowingThrustPointBindingsGen{{
+    {FlowingThrustNodesGen::SwiftBlade, &FlowingThrustSpecStateGen::swiftBladePoints},
     {FlowingThrustNodesGen::Momentum, &FlowingThrustSpecStateGen::momentumPoints},
     {FlowingThrustNodesGen::RidingTheWind, &FlowingThrustSpecStateGen::ridingTheWindPoints},
     {FlowingThrustNodesGen::Relentless, &FlowingThrustSpecStateGen::relentlessPoints},

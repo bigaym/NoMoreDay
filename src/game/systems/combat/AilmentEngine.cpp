@@ -432,7 +432,7 @@ void AilmentRegistry::LoadBuiltins() {
               OverwritePolicy::Strongest, 0.5f, DamagePoolPolicy::PerStack, 4.0f,
               Tag::Poison, BuffType::Poison);
   setContract(AilmentType::Ignite, 4, RefreshPolicy::Extend,
-              OverwritePolicy::Newest, 0.5f, DamagePoolPolicy::Consolidated, 3.0f,
+              OverwritePolicy::Newest, 0.5f, DamagePoolPolicy::PerStack, 3.0f,
               Tag::Fire, BuffType::Burn);
   setContract(AilmentType::Bleed, 2, RefreshPolicy::Independent,
               OverwritePolicy::Additive, 0.5f, DamagePoolPolicy::PerStack, 2.5f,
@@ -612,6 +612,12 @@ void SyncAilmentSnapshot(entt::registry &registry, entt::entity target,
           : effect.tick_damage;
   DamagePool pool;
   pool.Add(contract.damage_tag, tickBase);
+  // 载体复用：AttachSnapshotComponent 内部会以 holder 作为 source_entity 跑一次
+  // 仿真，若 holder 上仍留有旧快照，仿真会命中 use_snapshot 分支而沿用旧值
+  // （叠加/换幅后 tick 永远停在首次数值）。先摘除旧快照，保证仿真读到本次 pool。
+  if (registry.any_of<damage::DamageSnapshotComponent>(holder)) {
+    registry.remove<damage::DamageSnapshotComponent>(holder);
+  }
   DamagePipeline::AttachSnapshotComponent(
       registry, holder, source, 0, pool, Tag::DamageOverTime, holder, nullptr,
       DamageOrigin::AilmentTick);

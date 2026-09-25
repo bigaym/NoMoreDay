@@ -23,6 +23,7 @@
 #include "game/foundation/components/LabelCacheComponent.hpp"
 #include "game/systems/world/WorldConstants.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
+#include "game/foundation/components/FlowingThrustComponents.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
@@ -341,6 +342,32 @@ void GameplayRenderAdapter::ExecuteScenePass(render::GameplayRenderFrame &frame)
     DrawCircleGradient({pos.x, pos.y}, radius.value, coreColor, Fade(coreColor, 0.0f));
     DrawRing({pos.x, pos.y}, radius.value * 0.8f, radius.value, 0, 360, 16,
              {255, 50, 0, static_cast<unsigned char>(100 * alpha)});
+  }
+
+  // 170 劫火 / 171 业火焚途: 燃烧余烬带（线段 + 全宽，宽度随 171 点数增加）。
+  // 采用三层叠加绘制模拟火焰辉光，随时间闪烁并在生成/消散时淡入淡出。
+  auto emberView =
+      frame.registry.view<const NoMoreDay::FlowingEmberZoneComponent>();
+  for (auto entity : emberView) {
+    const auto &zone =
+        emberView.get<const NoMoreDay::FlowingEmberZoneComponent>(entity);
+    if (zone.duration <= 0.0f) {
+      continue;
+    }
+    const float fadeIn = std::clamp((zone.duration - zone.remaining) / 0.12f, 0.0f, 1.0f);
+    const float fadeOut = std::clamp(zone.remaining / 0.5f, 0.0f, 1.0f);
+    const float visibility = std::min(fadeIn, fadeOut);
+    const float flicker = 0.85f + 0.15f * std::sin(static_cast<float>(GetTime()) * 18.0f);
+    const float intensity = visibility * flicker;
+    const Vector2 a{zone.start_x, zone.start_y};
+    const Vector2 b{zone.end_x, zone.end_y};
+    const float fullWidth = zone.width;
+    DrawLineEx(a, b, fullWidth,
+               {255, 96, 24, static_cast<unsigned char>(70.0f * intensity)});
+    DrawLineEx(a, b, fullWidth * 0.6f,
+               {255, 150, 48, static_cast<unsigned char>(120.0f * intensity)});
+    DrawLineEx(a, b, fullWidth * 0.22f,
+               {255, 226, 150, static_cast<unsigned char>(170.0f * intensity)});
   }
 
   // 5. Render Portal Vortex (ON TOP of ground tiles, stashes, and archway sprites)

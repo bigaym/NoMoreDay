@@ -23,21 +23,24 @@
         {
           "id": 100,
           "name_key": "迅捷之刃",
-          "desc_key": "攻击速度增加 5%/10%/15%/20%。",
+          "desc_key": "突进速度增加 5%/10%/15%/20%。",
           "max_points": 4,
+          "display_lines": [
+            {
+              "label": "突进速度",
+              "base_value": 0.0,
+              "per_point": 5.0,
+              "is_percent": true,
+              "suffix": "",
+              "display_category": "speed"
+            }
+          ],
           "x": -3.41,
           "y": 1.51,
           "prerequisites": [
             {
               "node_id": 0,
               "required_points": 1
-            }
-          ],
-          "stat_modifiers": [
-            {
-              "type": 17,
-              "mode": 1,
-              "value": 5.0
             }
           ],
           "icon_id": 3972182783
@@ -689,7 +692,7 @@
             "node_id": 174,
             "role": "Passive",
             "resist_model": "TypeB_Shred",
-            "scope_policy": "SkillOnly",
+            "scope_policy": "GlobalAlways",
             "affects_sword_intent": false,
             "affects_sword_step": false,
             "trigger": {

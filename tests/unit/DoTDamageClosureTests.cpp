@@ -200,4 +200,38 @@ TEST_CASE(
         doctest::Approx(expectedDamageA + expectedDamageB).epsilon(0.0001f));
 }
 
+TEST_CASE("[Unit] DoTDamageClosure - final tick fires on the expiry frame") {
+  TestSetupScope scope;
+  entt::registry registry;
+
+  const auto attacker = registry.create();
+  auto &attackerStats = registry.emplace<CombatStats>(attacker);
+  PrepareDeterministicStats(attackerStats);
+
+  const auto target = registry.create();
+  registry.emplace<Position>(target, 12.0f, 8.0f);
+  registry.emplace<HealthComponent>(target, 300.0f, 300.0f);
+  auto &targetStats = registry.emplace<CombatStats>(target);
+  PrepareDeterministicStats(targetStats);
+
+  auto &effects = registry.emplace<ActiveEffectsComponent>(target);
+  BuffEffect ignite = MakeDoTEffect("dot_fire_3s", attacker, Tag::Fire, 10.0f, 0.5f);
+  ignite.duration = 3.0f;
+  ignite.remaining = 3.0f;
+  effects.effects.push_back(ignite);
+
+  const float perTick =
+      SimulateDoTTickDamage(registry, attacker, target, Tag::Fire, 10.0f);
+  const float hpBefore = registry.get<HealthComponent>(target).current;
+
+  // 3.0s / 0.5s = 6 跳；最后一跳落在到期帧，不能被生命周期清理吞掉
+  for (int i = 0; i < 6; ++i) {
+    systems::EffectSystem::update(registry, 0.5f);
+  }
+
+  const float hpAfter = registry.get<HealthComponent>(target).current;
+  CHECK((hpBefore - hpAfter) == doctest::Approx(perTick * 6.0f).epsilon(0.0001f));
+  CHECK(registry.get<ActiveEffectsComponent>(target).effects.empty());
+}
+
 } // namespace NoMoreDay

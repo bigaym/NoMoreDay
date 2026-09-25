@@ -21,6 +21,8 @@
 #include "game/systems/skill/behaviors/FlowingThrust.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/systems/combat/damage/DamageSnapshot.hpp"
+#include "game/contracts/impl/StatsSystem.hpp"
 #include "game/systems/modifier/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/modifier/ModifierRuntimeTypes.hpp"
@@ -1267,6 +1269,8 @@ TEST_CASE("[Unit] FlowingThrust - Runtime Node Behaviors (150, 174, 115, 155)") 
     REQUIRE_FALSE(buff->modifiers.empty());
     CHECK(buff->modifiers[0].value == doctest::Approx(-12.0f));
     CHECK(buff->modifiers[0].type == StatType::ResistFire);
+    // 目标身上的减抗全局生效：source_skill_id 为 0，所有该元素伤害（含余烬点燃 tick）均受益
+    CHECK(buff->source_skill_id == 0);
 
     // Hit 2: 2 stacks (-24 fire resist)
     hitFunc(registry, player, target, Tag::Fire, false);
@@ -1518,8 +1522,10 @@ TEST_CASE("[Unit] FlowingThrust - 170 Hellfire ember trail ignites enemies") {
     CHECK(zone.owner == player);
   }
 
-  // 推进 0.5s：敌人处于余烬内被点燃（同一余烬去重）
-  skills::UpdateFlowingThrustEmbers(registry, 0.5f);
+  // 推进 1s（ember_tick_interval）：敌人处于余烬内被点燃
+  systems::SpatialHashGrid grid(1000, 1000, 50);
+  grid.rebuild(registry.view<Position>(), registry);
+  skills::UpdateFlowingThrustEmbers(registry, grid, 1.0f);
   auto *fx = registry.try_get<ActiveEffectsComponent>(enemy);
   REQUIRE(fx != nullptr);
   bool hasIgnite = false;
@@ -1531,8 +1537,52 @@ TEST_CASE("[Unit] FlowingThrust - 170 Hellfire ember trail ignites enemies") {
   CHECK(hasIgnite);
 
   // 余烬到期后销毁
-  skills::UpdateFlowingThrustEmbers(registry, 2.0f);
+  grid.rebuild(registry.view<Position>(), registry);
+  skills::UpdateFlowingThrustEmbers(registry, grid, 2.0f);
   CHECK(registry.view<FlowingEmberZoneComponent>().empty());
+}
+
+TEST_CASE("[Unit] FlowingThrust - 170 Hellfire ember trail spawns on normal dash") {
+  TestSetupScope scope;
+  SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
+  SkillBehaviorRegistry::Initialize();
+  (void)systems::AilmentRegistry::Get().EnsureLoaded();
+
+  entt::registry registry;
+  const auto player = registry.create();
+  registry.emplace<Position>(player, 0.0f, 0.0f);
+  auto &pStats = registry.emplace<CombatStats>(player);
+  pStats.min_weapon_damage = 30.0f;
+  pStats.max_weapon_damage = 40.0f;
+  pStats.crit_chance = 0.0f;
+  auto &active = registry.emplace<ActiveSkillsComponent>(player);
+  active.slots[0] = SkillSlot{.id = 1, .cooldown = 0.0f, .current_charges = 2};
+  active.specialized_slots[0].skill_id = 1;
+  active.specialized_slots[0].allocated_points[170] = 1; // 劫火（未分配 133 移形换位）
+  SkillSystem::RebakeSkillProfiles(registry, player);
+
+  // 普通突进（非 Swap）同样应沿突进路径铺设余烬带
+  auto castFunc = SkillBehaviorRegistry::GetCast(1);
+  REQUIRE(castFunc != nullptr);
+  SkillExecution exec;
+  exec.skill_id = 1;
+  exec.owner = player;
+  exec.target_pos = {100.0f, 0.0f};
+  exec.active_nodes.set(70); // 170 Hellfire
+  castFunc(registry, player, exec);
+
+  auto zoneView = registry.view<FlowingEmberZoneComponent>();
+  REQUIRE_FALSE(zoneView.empty());
+  for (auto ent : zoneView) {
+    const auto &zone = zoneView.get<FlowingEmberZoneComponent>(ent);
+    CHECK(zone.owner == player);
+    CHECK(zone.start_x == doctest::Approx(0.0f));
+    CHECK(zone.start_y == doctest::Approx(0.0f));
+    CHECK(zone.end_x > 0.0f); // 沿突进方向铺设
+    CHECK(zone.end_y == doctest::Approx(0.0f));
+    CHECK(zone.width == doctest::Approx(60.0f));
+    CHECK(zone.duration == doctest::Approx(2.0f));
+  }
 }
 
 TEST_CASE("[Unit] FlowingThrust - 171 Infernal Path fire damage while standing on embers") {
@@ -1576,7 +1626,9 @@ TEST_CASE("[Unit] FlowingThrust - 171 Infernal Path fire damage while standing o
   }
 
   // 玩家被传送到终点 (100,0)，站在自己余烬上 → 火焰伤害加成 6%×3 = 18%
-  skills::UpdateFlowingThrustEmbers(registry, 0.25f);
+  systems::SpatialHashGrid grid(1000, 1000, 50);
+  grid.rebuild(registry.view<Position>(), registry);
+  skills::UpdateFlowingThrustEmbers(registry, grid, 0.25f);
   auto &fx = registry.get_or_emplace<ActiveEffectsComponent>(player);
   const auto *buff = fx.Get("InfernalPath");
   REQUIRE(buff != nullptr);
@@ -1586,9 +1638,143 @@ TEST_CASE("[Unit] FlowingThrust - 171 Infernal Path fire damage while standing o
 
   // 离开余烬：不再刷新，短时 buff 自然过期
   registry.get<Position>(player).x = 500.0f;
-  skills::UpdateFlowingThrustEmbers(registry, 0.25f);
+  grid.rebuild(registry.view<Position>(), registry);
+  skills::UpdateFlowingThrustEmbers(registry, grid, 0.25f);
   fx.Update(0.3f);
   CHECK(fx.Get("InfernalPath") == nullptr);
+}
+
+TEST_CASE("[Unit] FlowingThrust - 171 Infernal Path bonus bakes into ember ignite tick") {
+  TestSetupScope scope;
+  SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
+  SkillBehaviorRegistry::Initialize();
+  (void)systems::AilmentRegistry::Get().EnsureLoaded();
+
+  entt::registry registry;
+  const auto player = registry.create();
+  registry.emplace<Position>(player, 0.0f, 0.0f);
+  auto &pStats = registry.emplace<CombatStats>(player);
+  pStats.min_weapon_damage = 30.0f;
+  pStats.max_weapon_damage = 40.0f;
+  pStats.crit_chance = 0.0f;
+  auto &active = registry.emplace<ActiveSkillsComponent>(player);
+  active.slots[0] = SkillSlot{.id = 1, .cooldown = 0.0f, .current_charges = 2};
+  active.specialized_slots[0].skill_id = 1;
+  active.specialized_slots[0].allocated_points[133] = 1; // 移形换位
+  active.specialized_slots[0].allocated_points[170] = 1; // 劫火
+  active.specialized_slots[0].allocated_points[171] = 3; // 业火焚途 +18% 火焰伤害
+  SkillSystem::RebakeSkillProfiles(registry, player);
+
+  const auto enemy = registry.create();
+  registry.emplace<EnemyTag>(enemy);
+  registry.emplace<Position>(enemy, 30.0f, 0.0f);
+  registry.emplace<HealthComponent>(enemy, 1000.0f, 1000.0f);
+  registry.emplace<CombatStats>(enemy);
+
+  auto castFunc = SkillBehaviorRegistry::GetCast(1);
+  REQUIRE(castFunc != nullptr);
+  SkillExecution exec;
+  exec.skill_id = 1;
+  exec.owner = player;
+  exec.target_pos = {100.0f, 0.0f};
+  exec.active_nodes.set(33); // 133 Swap
+  exec.active_nodes.set(70); // 170 Hellfire
+  exec.active_nodes.set(71); // 171 Infernal Path
+  castFunc(registry, player, exec);
+
+  // 第 1 帧：站位加成 buff 先于 tick 闸门刷新
+  systems::SpatialHashGrid grid(1000, 1000, 50);
+  grid.rebuild(registry.view<Position>(), registry);
+  skills::UpdateFlowingThrustEmbers(registry, grid, 0.016f);
+  // 真实游戏循环每帧由 StatsSystem 聚合 FireDamage（测试手动触发一次）
+  StatsSystem::Recalculate(registry, player);
+  // 到达 tick 闸门：点燃，冻结快照应已包含 +18% 火焰伤害
+  grid.rebuild(registry.view<Position>(), registry);
+  skills::UpdateFlowingThrustEmbers(registry, grid, 1.0f);
+
+  auto *fx = registry.try_get<ActiveEffectsComponent>(enemy);
+  REQUIRE(fx != nullptr);
+  const BuffEffect *ignite = nullptr;
+  for (const auto &b : fx->effects) {
+    if (b.type == BuffType::Burn && b.id.find("Ignite") != std::string::npos) {
+      ignite = &b;
+      break;
+    }
+  }
+  REQUIRE(ignite != nullptr);
+  REQUIRE(ignite->snapshot_source != entt::null);
+  const auto *snap = registry.try_get<damage::DamageSnapshotComponent>(ignite->snapshot_source);
+  REQUIRE(snap != nullptr);
+  // 基础 15 * (1 + 6% * 3) = 17.7（DamageType::Fire 在 base_damage 中索引为 1）
+  CHECK(snap->snapshot.base_damage[static_cast<size_t>(DamageType::Fire)] ==
+        doctest::Approx(17.7f).epsilon(0.01f));
+}
+
+TEST_CASE("[Unit] FlowingThrust - 174 global resist shred lowers ember ignite tick") {
+  TestSetupScope scope;
+  SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
+  SkillBehaviorRegistry::Initialize();
+  (void)systems::AilmentRegistry::Get().EnsureLoaded();
+
+  entt::registry registry;
+  const auto player = registry.create();
+  registry.emplace<Position>(player, 0.0f, 0.0f);
+  auto &pStats = registry.emplace<CombatStats>(player);
+  pStats.min_weapon_damage = 30.0f;
+  pStats.max_weapon_damage = 40.0f;
+  pStats.crit_chance = 0.0f;
+  auto &active = registry.emplace<ActiveSkillsComponent>(player);
+  active.slots[0] = SkillSlot{.id = 1, .cooldown = 0.0f, .current_charges = 2};
+  active.specialized_slots[0].skill_id = 1;
+  active.specialized_slots[0].allocated_points[133] = 1; // 移形换位
+  active.specialized_slots[0].allocated_points[170] = 1; // 劫火
+  SkillSystem::RebakeSkillProfiles(registry, player);
+
+  const auto enemy = registry.create();
+  registry.emplace<EnemyTag>(enemy);
+  registry.emplace<Position>(enemy, 30.0f, 0.0f);
+  registry.emplace<HealthComponent>(enemy, 1000.0f, 1000.0f);
+  registry.emplace<CombatStats>(enemy);
+
+  auto castFunc = SkillBehaviorRegistry::GetCast(1);
+  REQUIRE(castFunc != nullptr);
+  SkillExecution exec;
+  exec.skill_id = 1;
+  exec.owner = player;
+  exec.target_pos = {100.0f, 0.0f};
+  exec.active_nodes.set(33);
+  exec.active_nodes.set(70);
+  castFunc(registry, player, exec);
+
+  systems::SpatialHashGrid grid(1000, 1000, 50);
+  grid.rebuild(registry.view<Position>(), registry);
+  skills::UpdateFlowingThrustEmbers(registry, grid, 1.0f);
+  auto &enemyFx = registry.get<ActiveEffectsComponent>(enemy);
+  bool hasIgnite = false;
+  for (const auto &b : enemyFx.effects) {
+    if (b.type == BuffType::Burn && b.id.find("Ignite") != std::string::npos) {
+      hasIgnite = true;
+    }
+  }
+  REQUIRE(hasIgnite);
+
+  // 目标身上的全局减抗（source_skill_id=0）：-12 火抗 → 该元素伤害 +12%
+  BuffEffect erosion;
+  erosion.id = "ElementalErosionFire";
+  erosion.name = "Elemental Erosion (Fire)";
+  erosion.type = BuffType::DefenseDown;
+  erosion.duration = 4.0f;
+  erosion.remaining = 4.0f;
+  erosion.source_skill_id = 0;
+  erosion.modifiers.push_back(
+      StatModifier{.value = -12.0f, .type = StatType::ResistFire, .mode = ModifierMode::Flat});
+  enemyFx.effects.push_back(erosion);
+
+  const float before = registry.get<HealthComponent>(enemy).current;
+  systems::AilmentTickDriver::Tick(registry, 0.5f);
+  const float after = registry.get<HealthComponent>(enemy).current;
+  // 15 * (1 - (-0.12)) = 16.8，证明全局减抗对余烬点燃 tick 生效
+  CHECK(before - after == doctest::Approx(16.8f).epsilon(0.01f));
 }
 
 TEST_CASE("[Unit] FlowingThrust - 172 FreezingWind +50% more damage vs frozen") {
