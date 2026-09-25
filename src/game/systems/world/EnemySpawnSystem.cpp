@@ -588,6 +588,70 @@ void EnemySpawnSystem::spawnEnemy(entt::registry &registry,
   data.isAlive = true;
 }
 
+entt::entity EnemySpawnSystem::spawnTrainingDummy(entt::registry &registry,
+                                                  const Position &position,
+                                                  float maxHealth) {
+  using namespace NoMoreDay::Constants::Enemy;
+
+  constexpr EnemyRace::Type kDummyRace = EnemyRace::MACHINE;
+  constexpr int kDummyVariant = 0;
+
+  auto entity = registry.create();
+
+  registry.emplace<Position>(entity, position.x, position.y);
+  registry.emplace<Velocity>(entity, 0.0f, 0.0f);
+  registry.emplace<Radius>(entity, DEFAULT_COLLISION_RADIUS);
+  registry.emplace<GPUIndex>(entity, -1);
+  registry.emplace<IDComponent>(entity, NoMoreDay::Utils::UUID::generate());
+  registry.emplace<LocalLevelTag>(entity);
+
+  auto &aState = registry.emplace<NoMoreDay::AttackState>(entity);
+  aState.baseAttackInterval = DEFAULT_ATTACK_INTERVAL;
+
+  auto &esc = registry.emplace<EnemyStateComponent>(entity, kDummyRace,
+                                                    EnemyArchetype::FODDER);
+  // 侦测/仇恨/脱战范围归零：永不索敌、永不移动、也不会进入休眠被重排。
+  esc.detectionRange = 0.0f;
+  esc.attackRange = 0.0f;
+  esc.activationRange = 0.0f;
+  esc.deactivationRange = 0.0f;
+  esc.speed = 0.0f;
+  esc.level = 1;
+
+  registry.emplace<EnemyTag>(entity);
+  registry.emplace<TrainingDummyTag>(entity);
+
+  auto &cStats = registry.emplace<NoMoreDay::CombatStats>(entity);
+  cStats.min_weapon_damage = 0.0f;
+  cStats.max_weapon_damage = 0.0f;
+  cStats.armor = 0.0f;
+  cStats.accuracy = 1.0f;
+  cStats.attack_speed = 1.0f;
+  registry.emplace<NoMoreDay::StatsDirty>(entity);
+  registry.emplace<EnemyRarityComponent>(entity, EnemyRarityComponent::NORMAL);
+
+  auto &sprite = registry.emplace<SpriteComponent>(entity);
+  sprite.scale = DEFAULT_SPRITE_SCALE;
+  sprite.textureLayerIndex = static_cast<int>(kDummyRace) * 5 + kDummyVariant;
+
+  registry.emplace<ColorComponent>(entity, BROWN);
+  registry.emplace<HealthComponent>(entity, maxHealth, maxHealth);
+
+  // IDLE + 零速度，决策间隔设为极大值以确保永不重新索敌。
+  auto &ai = registry.emplace<AIComponent>(entity, AIType::IDLE, 0.0f, 0.0f,
+                                           0.0f);
+  ai.isAggressive = false;
+  ai.decisionInterval = 1.0e9f;
+  ai.patrolStart = position;
+  ai.patrolEnd = position;
+
+  registry.emplace<NoMoreDay::ActiveEffectsComponent>(entity);
+
+  LOG_INFO("Training dummy spawned at ({:.1f}, {:.1f}) with {:.0f} HP",
+           position.x, position.y, maxHealth);
+  return entity;
+}
+
 void EnemySpawnSystem::despawnEnemy(entt::registry &registry,
                                     EnemySpawnData &data) {
   // If entity is Dormant, do NOT destroy it here, let it persist in pool

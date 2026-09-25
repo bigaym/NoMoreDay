@@ -8,6 +8,7 @@
 #include "game/foundation/data/MosaicData.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "game/foundation/components/WorldState.hpp"
+#include "game/systems/world/EnemyConstants.hpp"
 #include "game/systems/world/WorldConstants.hpp"
 #include <algorithm>
 
@@ -176,6 +177,13 @@ void LevelManager::spawnLevelEntities() {
        m_registry->emplace<NoMoreDay::StashInteractableComponent>(sStash, NoMoreDay::StashType::Shared);
        m_registry->emplace<NoMoreDay::StashPlaceholderRender>(sStash);
        m_registry->emplace<LocalLevelTag>(sStash);
+
+       // 技能测试木桩：置于地图正中央，厚血量、不移动、不攻击。
+       if (m_enemySystem) {
+         m_enemySystem->spawnTrainingDummy(
+             *m_registry, Position{spawnCenterX, spawnCenterY},
+             NoMoreDay::Constants::Enemy::TRAINING_DUMMY_MAX_HP);
+       }
   }
 
   LOG_INFO("Scanning map for exit portals...");

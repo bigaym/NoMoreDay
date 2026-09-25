@@ -1010,6 +1010,8 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
     view.domainId = ToDomainId(monster);
     view.current = hp.current;
     view.max = hp.max;
+    view.isTrainingDummy =
+        registry.template all_of<TrainingDummyTag>(monster);
     if (const auto* position =
             registry.template try_get<const Position>(monster)) {
       view.worldX = position->x;

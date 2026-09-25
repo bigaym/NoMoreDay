@@ -197,6 +197,13 @@ void PhysicsSystem::updatePosition(entt::registry& registry, entt::entity entity
                                    Velocity &vel, float dt, int worldWidth,
                                    int worldHeight) {
 
+  // 训练木桩固定不动：忽略击退、分离与力场，保持在其生成位置。
+  if (registry.any_of<TrainingDummyTag>(entity)) {
+    vel.vx = 0.0f;
+    vel.vy = 0.0f;
+    return;
+  }
+
   // [SAFETY] Clamp velocity to prevent physics explosion (mimic GPU shader)
   float speedSq = vel.vx * vel.vx + vel.vy * vel.vy;
   using namespace NoMoreDay::Constants::Physics;

@@ -73,6 +73,11 @@ public:
   // Spec 2.3: Re-schedule dormant entities
   void updateDormantEntities(entt::registry& registry, const Position& playerPos, int gridW, int gridH);
 
+  // 生成训练木桩：高血量、不移动、不攻击，用于小镇技能测试。
+  // 不进入 m_spawnData，因此不会被常规生成/销毁逻辑回收。
+  entt::entity spawnTrainingDummy(entt::registry &registry,
+                                  const Position &position, float maxHealth);
+
 private:
   // 具体的生成逻辑
   void spawnEnemy(entt::registry &registry, EnemySpawnData &data);

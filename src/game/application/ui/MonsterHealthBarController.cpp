@@ -157,6 +157,7 @@ void MonsterHealthBarController::Update(const GameUiSnapshot& snapshot,
             m_target.max = monster.max > 0.0f ? monster.max : 1.0f;
             m_target.rarity = monster.rarity;
             m_target.raceType = monster.raceType;
+            m_target.isTrainingDummy = monster.isTrainingDummy;
             m_target.affixCount = monster.affixCount;
             for (std::uint8_t i = 0; i < monster.affixCount && i < 4; ++i) {
                 m_target.affixTypes[i] = monster.affixTypes[i];
@@ -253,7 +254,9 @@ void MonsterHealthBarController::Paint(UiDrawList& drawList,
 
     // 3. Name (above the bar; race display name from the static table).
     std::string_view name = "Enemy";
-    if (static_cast<std::size_t>(m_target.raceType) < kRaceData.size()) {
+    if (m_target.isTrainingDummy) {
+        name = "训练木桩";
+    } else if (static_cast<std::size_t>(m_target.raceType) < kRaceData.size()) {
         name = kRaceData[static_cast<std::size_t>(m_target.raceType)].name;
     }
     drawList.Text(UiDrawLayer::Hud, kMonsterHealthBarsRootNode, name,

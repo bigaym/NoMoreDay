@@ -23,6 +23,7 @@ namespace NoMoreDay::Constants
       constexpr uint8_t COST_FLOOR = 1;         // 地板的寻路代价（默认）
       constexpr int TOWN_EXIT_X_OFFSET = 12;      // 城镇出口 X 偏移 (向右移)
 constexpr int TOWN_EXIT_Y_OFFSET = -8;      // 城镇出口 Y 偏移 (稍微向上)
+      constexpr int TOWN_SPAWN_Y_OFFSET = 4;    // 城镇出生点 Y 偏移 (让出正中给训练木桩)
       constexpr int FLOW_FIELD_MAX_DEPTH = 100; // 流场寻路的最大搜索深度
       constexpr float RENDER_PADDING = 4.0f;    // 地图渲染时的额外缓冲距离
     } // namespace Map

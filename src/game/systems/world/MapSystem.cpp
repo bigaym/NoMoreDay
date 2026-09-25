@@ -433,10 +433,14 @@ void MapSystem::generateTownMap(int width, int height) {
     m_mapData.grid[y * width + (width - 1)].type = Tile::Type::WALL;
   }
 
-  // Place spawn point (STAIRS_UP) near center
+  // Place spawn point (STAIRS_UP) near center.
+  // 出生点下移数格，把地图正中央让给技能测试木桩，避免玩家与木桩重叠。
   int cx = width / 2;
   int cy = height / 2;
-  m_mapData.grid[cy * width + cx].type = Tile::Type::STAIRS_UP;
+  int spawnTileY = std::clamp(
+      cy + NoMoreDay::Constants::World::Map::TOWN_SPAWN_Y_OFFSET, 1,
+      height - 2);
+  m_mapData.grid[spawnTileY * width + cx].type = Tile::Type::STAIRS_UP;
 
   // Place exit portal (STAIRS_DOWN) - leads to dungeon
   // Safe bounds check

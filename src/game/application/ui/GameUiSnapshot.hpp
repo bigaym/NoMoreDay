@@ -244,6 +244,7 @@ struct GameUiMonsterHealthView {
   // R5: enemy identity for the target widget text.
   std::uint8_t raceType = 0;    // EnemyRace::Type value.
   std::uint8_t rarity = 0;      // EnemyRarityComponent::Rarity value.
+  bool isTrainingDummy = false; // TrainingDummyTag presence (custom name).
   float radius = 0.0f;          // Radius component (hover pick), 0 = default.
   // R5: monster affixes (bounded: at most 4, the gameplay cap).
   std::array<std::uint8_t, 4> affixTypes{};

@@ -80,6 +80,7 @@ private:
         float max = 1.0f;
         std::uint8_t rarity = 0; // EnemyRarityComponent::Rarity
         std::uint8_t raceType = 0; // EnemyRace::Type
+        bool isTrainingDummy = false; // TrainingDummyTag presence.
         std::array<std::uint8_t, 4> affixTypes{};
         std::uint8_t affixCount = 0;
         float worldX = 0.0f;

@@ -383,7 +383,13 @@ void AttributePipeline::Calculate(entt::registry &registry,
     }
   }
 
-  if (auto *enemy = registry.try_get<EnemyStateComponent>(entity)) {
+  if (registry.all_of<TrainingDummyTag>(entity)) {
+    // 训练木桩：跳过怪物成长与地图词缀，保留生成时指定的厚血量；
+    // 护甲/抗性维持基础 0，保证技能测试的伤害数值真实可读。
+    const auto *dummyHp = registry.try_get<HealthComponent>(entity);
+    calcs[static_cast<size_t>(StatType::MaxHealth)].base =
+        dummyHp != nullptr ? dummyHp->max : 1.0f;
+  } else if (auto *enemy = registry.try_get<EnemyStateComponent>(entity)) {
     auto rarity = registry.all_of<EnemyRarityComponent>(entity)
                       ? registry.get<EnemyRarityComponent>(entity).rarity
                       : EnemyRarityComponent::NORMAL;
