@@ -75,7 +75,7 @@ void SkillSpecializationBaker::Bake(
     // 弹速为相对倍率语义：RendingWave::DoCast 以基准弹速 300 相乘（baseSpeed = 300 × delivery.speed），
     // 1.0 即基准 300 弹速；272 雷光按 speed_bonus_pct 追加至 2.0（弹速 +100%）
     del.speed = 1.0f;
-    del.range = 500.0f;
+    del.range = 100.0f; // 飞行距离调整为原来的 1/3 (基准 300 -> 100)
     out_profile.area_radius = 35.0f;
     break;
   case 3: // 御剑术
@@ -257,6 +257,14 @@ void SkillSpecializationBaker::Bake(
         const float penalty_pct =
             data::SkillMechanicsRegistry::Get().GetFloat(2, 210, key, 0.0f);
         out_profile.more_damage_mult *= (1.0f - penalty_pct);
+      }
+
+      // 234 时空停滞：微型剑气风暴与持续牵引黑洞机制强力，点出后追加冷却时间
+      const auto node234 = spec->allocated_points.find(234);
+      if (node234 != spec->allocated_points.end() && node234->second > 0) {
+        const float cdPenalty = data::SkillMechanicsRegistry::Get().GetFloat(
+            2, 234, "cooldown_add", 5.0f);
+        out_profile.effective_cooldown += cdPenalty;
       }
     } else if (skill_id == 3) {
       // 311 无尽剑匣 / 330 巨剑降临：形态覆盖必须晚于 UMR 增量，保证

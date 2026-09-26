@@ -24,6 +24,7 @@
 #include "game/systems/world/WorldConstants.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/FlowingThrustComponents.hpp"
+#include "game/foundation/components/HazardComponents.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
@@ -512,6 +513,51 @@ void GameplayRenderAdapter::ExecuteVFXPass(render::GameplayRenderFrame &frame) {
       eff.glowColor = {0.8f, 0.8f, 1, 0.5f};
     }
     systems::GPUSkillEffectSystem::Get().Submit(eff);
+  }
+
+  // 技能2 节点234 时空停滞：原地自转剑气风暴 (双月对称旋转)
+  auto hazardSkillView =
+      frame.registry.view<const Position, const Radius, const HazardComponent,
+                          const NoMoreDay::SkillComponent>();
+  for (auto entity : hazardSkillView) {
+    const auto &pos = hazardSkillView.get<const Position>(entity);
+    const auto &radius = hazardSkillView.get<const Radius>(entity);
+    const auto &skillComp =
+        hazardSkillView.get<const NoMoreDay::SkillComponent>(entity);
+    if (skillComp.skill_id == 2u) {
+      const float timeVal = static_cast<float>(GetTime());
+      // 1. 黑洞水墨核心
+      components::GPUSkillEffect holeCore = {};
+      holeCore.position = {pos.x, pos.y};
+      holeCore.velocity = {0.0f, 0.0f};
+      holeCore.coreColor = {0.05f, 0.05f, 0.08f, 0.95f}; // 深黑水墨核心
+      holeCore.glowColor = {0.15f, 0.25f, 0.40f, 0.70f};
+      holeCore.radius = std::max(12.0f, radius.value * 0.35f);
+      holeCore.sectorAngle = 360.0f;
+      holeCore.type = 1.0f; // 核心圆
+      holeCore.flags = render::skillfx::PackSkillEffectFlags(0u, 2u);
+      systems::GPUSkillEffectSystem::Get().Submit(holeCore);
+
+      // 2. 旋转双月剑气风暴
+      components::GPUSkillEffect storm = {};
+      storm.position = {pos.x, pos.y};
+      storm.velocity = {cosf(timeVal * 12.0f), sinf(timeVal * 12.0f)};
+      storm.coreColor = {0.85f, 0.95f, 1.00f, 0.95f}; // 剑气淡青白
+      storm.glowColor = {0.35f, 0.70f, 1.00f, 0.85f};
+      storm.radius = std::max(16.0f, radius.value * 0.75f);
+      storm.sectorAngle = 160.0f;
+      storm.type = 3.0f; // 月牙剑弧 (Crescent blade)
+      storm.flags = render::skillfx::PackSkillEffectFlags(0u, 2u);
+      systems::GPUSkillEffectSystem::Get().Submit(storm);
+
+      components::GPUSkillEffect storm2 = storm;
+      storm2.velocity = {-storm.velocity.x, -storm.velocity.y};
+      systems::GPUSkillEffectSystem::Get().Submit(storm2);
+
+      // 3. 强力引力空间扭曲
+      ::RenderSystem::AddDistortionSource(pos.x, pos.y, radius.value * 0.85f,
+                                          0.28f);
+    }
   }
 
   static thread_local std::vector<

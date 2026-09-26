@@ -1807,7 +1807,7 @@ void SkillSystem::UpdateCooldowns(entt::registry &registry, float dt) {
                                  ? bakedProfile->effective_charges
                                  : data->max_charges;
 
-      if (slot.current_charges < maxCharges) {
+      if (maxCharges > 0 && slot.current_charges < maxCharges) {
         // Paused Cooldown Logic: If channeling THIS skill, do not reduce
         // cooldown. This ensures the cooldown effectively starts AFTER
         // channeling (or duration is added).
@@ -1838,6 +1838,8 @@ void SkillSystem::UpdateCooldowns(entt::registry &registry, float dt) {
             }
           }
         }
+      } else if (maxCharges <= 0 && slot.cooldown > 0.0f) {
+        slot.cooldown = std::max(0.0f, slot.cooldown - dt);
       }
     }
   }
@@ -2032,9 +2034,14 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
     }
   }
 
-  if (slot.current_charges <= 0 && !isSwordArrayRelocate) {
+  if (maxCharges > 0 && slot.current_charges <= 0 && !isSwordArrayRelocate) {
     LOG_TRACE("TryCast: Skill {} has no charges ({} / {})", data->name_key,
               slot.current_charges, maxCharges);
+    return false;
+  }
+  if (maxCharges <= 0 && slot.cooldown > 0.0f && !isSwordArrayRelocate) {
+    LOG_TRACE("TryCast: Skill {} is on cooldown ({:.2f}s)", data->name_key,
+              slot.cooldown);
     return false;
   }
 
@@ -2104,19 +2111,31 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
   }
 
   if (!isSwordArrayRelocate) {
-    if (slot.current_charges >= maxCharges) {
-      float cdr = StatsSystem::GetStatWithTags(registry, entity,
-                                               StatType::CooldownReduction,
-                                               data->tags, slot.id) /
-                  100.0f;
-      float recovery = stats ? stats->cooldown_recovery_speed : 1.0f;
-      // Optimization: For Channeled skills with very long cooldowns (like 60s),
-      // we might NOT want to start cooldown here but when channeling ends?
-      // But preventing abuse is safer.
+    if (maxCharges > 0) {
+      if (slot.current_charges >= maxCharges) {
+        float cdr = StatsSystem::GetStatWithTags(registry, entity,
+                                                 StatType::CooldownReduction,
+                                                 data->tags, slot.id) /
+                    100.0f;
+        float recovery = stats ? stats->cooldown_recovery_speed : 1.0f;
+        // Optimization: For Channeled skills with very long cooldowns (like 60s),
+        // we might NOT want to start cooldown here but when channeling ends?
+        // But preventing abuse is safer.
+        float raw_cooldown = bakedProfile ? bakedProfile->effective_cooldown : data->cooldown;
+        slot.cooldown = (raw_cooldown / recovery) * (1.0f - std::min(0.75f, cdr));
+      }
+      slot.current_charges--;
+    } else {
       float raw_cooldown = bakedProfile ? bakedProfile->effective_cooldown : data->cooldown;
-      slot.cooldown = (raw_cooldown / recovery) * (1.0f - std::min(0.75f, cdr));
+      if (raw_cooldown > 0.0f) {
+        float cdr = StatsSystem::GetStatWithTags(registry, entity,
+                                                 StatType::CooldownReduction,
+                                                 data->tags, slot.id) /
+                    100.0f;
+        float recovery = stats ? stats->cooldown_recovery_speed : 1.0f;
+        slot.cooldown = (raw_cooldown / recovery) * (1.0f - std::min(0.75f, cdr));
+      }
     }
-    slot.current_charges--;
   }
 
   const uint64_t cast_id = SkillSystem::NextCastId();

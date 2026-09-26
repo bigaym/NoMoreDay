@@ -10,6 +10,7 @@
 #include "game/systems/combat/CombatSystem.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 #include "game/systems/combat/EffectSystem.hpp"
+#include "game/systems/skill/StunApplication.hpp"
 #include "game/systems/world/LevelManager.hpp"
 #include "raymath.h"
 #include <algorithm>
@@ -67,6 +68,32 @@ void HazardSystem::ProcessHazards(entt::registry &registry, float dt,
     // 更新生命周期
     hazard.duration -= dt;
     if (hazard.duration <= 0.0f) {
+      // 技能2 233 深渊边缘等：黑洞消散时击晕与爆裂
+      if (hazard.stunOnEnd && hazard.pullRadius > 0.0f) {
+        grid.query({pos.x, pos.y}, hazard.pullRadius,
+                   [&](entt::entity target, const Position &) {
+                     if (!registry.any_of<EnemyTag>(target) ||
+                         registry.any_of<KilledTag>(target)) {
+                       return;
+                     }
+                     (void)ApplyStun(registry, target, hazard.owner, 1.0f,
+                                     "HazardStormStun", 2u);
+                   });
+        for (int i = 0; i < 20; ++i) {
+          float angle = NoMoreDay::utils::ThreadSafeRandom::GetFloat(0.0f, 360.0f) * DEG2RAD;
+          float spd = NoMoreDay::utils::ThreadSafeRandom::GetFloat(150.0f, 350.0f);
+          components::GPUParticle burstP;
+          burstP.position = {pos.x, pos.y};
+          burstP.velocity = {cosf(angle) * spd, sinf(angle) * spd};
+          burstP.color = Color{195, 248, 245, 230};
+          burstP.lifetime = 0.35f;
+          burstP.maxLifetime = 0.35f;
+          burstP.scale = NoMoreDay::utils::ThreadSafeRandom::GetFloat(3.0f, 6.0f);
+          burstP.flags = 2; // Glow
+          systems::GPUParticleSystem::Get().Emit(burstP);
+        }
+      }
+
       // 如果是延迟爆炸，触发爆炸
       if (hazard.isDelayedExplosion) {
         DealAreaDamage(registry, pos, radius.value, hazard.explosionDamage,
@@ -101,6 +128,52 @@ void HazardSystem::ProcessHazards(entt::registry &registry, float dt,
       }
       toDestroy.push_back(entity);
       continue;
+    }
+
+    // 黑洞持续向心牵引处理 (如时空停滞风暴持续吸附敌人)
+    if (hazard.pullRadius > 0.0f && hazard.pullStrength > 0.0f) {
+      grid.query({pos.x, pos.y}, hazard.pullRadius,
+                 [&](entt::entity target, const Position &tpos) {
+                   if (!registry.any_of<EnemyTag>(target) ||
+                       registry.any_of<KilledTag>(target)) {
+                     return;
+                   }
+                   Vector2 toCenter =
+                       Vector2Subtract({pos.x, pos.y}, {tpos.x, tpos.y});
+                   const float dist = Vector2Length(toCenter);
+                   if (dist > 1.0f) {
+                     const Vector2 pullDir =
+                         Vector2Scale(toCenter, 1.0f / dist);
+                     if (auto *tvel = registry.try_get<Velocity>(target)) {
+                       tvel->vx += pullDir.x * hazard.pullStrength * dt;
+                       tvel->vy += pullDir.y * hazard.pullStrength * dt;
+                     }
+                     if (auto *tp = registry.try_get<Position>(target)) {
+                       tp->x += pullDir.x * (hazard.pullStrength * 0.45f) * dt;
+                       tp->y += pullDir.y * (hazard.pullStrength * 0.45f) * dt;
+                     }
+                   }
+                 });
+
+      // 发射向心吸入水墨粒子流
+      for (int p_i = 0; p_i < 2; ++p_i) {
+        float angle = NoMoreDay::utils::ThreadSafeRandom::GetFloat(0.0f, 360.0f) * DEG2RAD;
+        float spawnDist = NoMoreDay::utils::ThreadSafeRandom::GetFloat(hazard.pullRadius * 0.4f, hazard.pullRadius);
+        Vector2 spawnPos = {pos.x + cosf(angle) * spawnDist, pos.y + sinf(angle) * spawnDist};
+        Vector2 toHole = Vector2Subtract({pos.x, pos.y}, spawnPos);
+        float d = Vector2Length(toHole);
+        if (d > 1.0f) {
+          Vector2 pDir = Vector2Scale(toHole, 1.0f / d);
+          components::GPUParticle p;
+          p.position = spawnPos;
+          p.velocity = Vector2Scale(pDir, hazard.pullStrength * 0.9f);
+          p.color = (p_i % 2 == 0) ? Color{195, 248, 245, 220} : Color{26, 26, 26, 200};
+          p.lifetime = 0.25f;
+          p.maxLifetime = 0.25f;
+          p.scale = NoMoreDay::utils::ThreadSafeRandom::GetFloat(2.0f, 4.0f);
+          systems::GPUParticleSystem::Get().Emit(p);
+        }
+      }
     }
 
     // 处理预警阶段

@@ -142,7 +142,7 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
     const int pts_233 = specState.abyssEdgePoints;
     const int pts_235 = specState.swordStepGravityPoints;
     const bool inSwordStep = registry.any_of<PhaseTag>(owner);
-    const float maxRange = (profile && profile->delivery.range > 0.0f) ? profile->delivery.range : 400.0f;
+    const float maxRange = (profile && profile->delivery.range > 0.0f) ? profile->delivery.range : 100.0f;
 
     // 214 星环护体 (Keystone): 环绕周身旋转 3s
     if (isOrbit) {
@@ -151,56 +151,73 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
       const float orbitTick = mech.GetFloat(kSkillId, RendingWaveNodes::Orbit, "orbit_tick_rate", 0.2f);
       const float orbitDmgMult = mech.GetFloat(kSkillId, RendingWaveNodes::Orbit, "orbit_damage_mult", 0.35f);
 
-      auto proj_ent = registry.create();
-      registry.emplace<LocalLevelTag>(proj_ent);
-      registry.emplace<Position>(proj_ent, pos->x + baseDir.x * orbitRad, pos->y + baseDir.y * orbitRad);
-      registry.emplace<Velocity>(proj_ent, 0.0f, 0.0f);
+      const float angVel = 240.0f;
+      const float angVelRad = angVel * DEG2RAD;
+      const float tangentSpeed = angVelRad * orbitRad;
+      const float baseAngleDeg = atan2f(baseDir.y, baseDir.x) * RAD2DEG;
 
-      auto &proj = registry.emplace<Projectile>(proj_ent);
-      proj.owner = owner;
-      proj.cast_id = exec.cast_id;
-      proj.speed = 0.0f;
-      proj.lifeTime = orbitDuration;
-      proj.radius = baseRadius;
-      proj.pierce = true;
-      proj.pierceCount = 99;
-      proj.max_pierce = Projectile::kUnlimitedPiercing;
-      proj.snapshot = *stats;
-      proj.payload_context = {
-        .base_damage_min = stats->min_weapon_damage,
-        .base_damage_max = stats->max_weapon_damage,
-        .crit_chance = stats->crit_chance + extraCritChance,
-        .crit_multiplier = stats->crit_damage,
-        // more_damage 须含玩家全局乘区 damage_multipliers[0] (与 SkillSystem 标准路径一致)，
-        // 否则轨道伤害丢失全局增伤
-        .more_damage = stats->damage_multipliers[0] * moreDamageMult,
-        .effective_tags = effTag,
-        .source_skill_id = kSkillId
-      };
-      registry.emplace<CombatStats>(proj_ent, proj.snapshot);
-      registry.emplace<SkillComponent>(proj_ent, kSkillId, owner);
+      // 若有点亮多重剑气 (210)，则根据波刃数生成多个均匀分布的环绕剑弧（1..4 个）
+      const int bladeCount = std::clamp(1 + specState.multiWavePoints, 1, 4);
+      const float angleStepDeg = 360.0f / static_cast<float>(bladeCount);
 
-      auto &sentinel = registry.emplace<OrbitingSentinelComponent>(proj_ent);
-      sentinel.anchor_entity = owner;
-      sentinel.skill_id = kSkillId;
-      sentinel.count = 1;
-      sentinel.orbit_radius = orbitRad;
-      sentinel.angular_velocity = 240.0f;
-      sentinel.attack_scan_radius = baseRadius * 1.2f;
-      sentinel.attack_interval = orbitTick;
-      // 哨兵伤害乘子同样叠加玩家全局乘区，保持与 payload_context 一致的增伤语义
-      sentinel.damage_mult = orbitDmgMult * stats->damage_multipliers[0] * moreDamageMult;
+      for (int i = 0; i < bladeCount; ++i) {
+        const float currentAngleDeg = baseAngleDeg + static_cast<float>(i) * angleStepDeg;
+        const float rad = currentAngleDeg * DEG2RAD;
+        const Vector2 tangentDir = {-sinf(rad), cosf(rad)};
 
-      // 注意：哨兵周期攻击的 DamageRequest.attacker 锚定为玩家本体
-      // (OrbitingSentinelDeliverySystem)，DoHit 的 255 意念回流标记校验挂在
-      // 投射物实体上，对哨兵命中不适用——星环护体的命中不参与 255 roll
+        auto proj_ent = registry.create();
+        registry.emplace<LocalLevelTag>(proj_ent);
+        registry.emplace<Position>(proj_ent, pos->x + cosf(rad) * orbitRad, pos->y + sinf(rad) * orbitRad);
+        registry.emplace<Velocity>(proj_ent, tangentDir.x * tangentSpeed, tangentDir.y * tangentSpeed);
 
-      if (isCold) {
-        registry.emplace_or_replace<SkillModifierComponent>(proj_ent).damage_modifiers.push_back(
-          {Tag::Physical, Tag::Cold, 1.0f, ModifierType::Convert});
-      } else if (isLightning) {
-        registry.emplace_or_replace<SkillModifierComponent>(proj_ent).damage_modifiers.push_back(
-          {Tag::Physical, Tag::Lightning, 1.0f, ModifierType::Convert});
+        auto &proj = registry.emplace<Projectile>(proj_ent);
+        proj.owner = owner;
+        proj.cast_id = exec.cast_id;
+        proj.speed = tangentSpeed;
+        proj.lifeTime = orbitDuration;
+        proj.radius = baseRadius;
+        proj.visualType = 3; // 新月剑弧形态 (Crescent)
+        proj.pierce = true;
+        proj.pierceCount = 99;
+        proj.max_pierce = Projectile::kUnlimitedPiercing;
+        proj.snapshot = *stats;
+        proj.payload_context = {
+          .base_damage_min = stats->min_weapon_damage,
+          .base_damage_max = stats->max_weapon_damage,
+          .crit_chance = stats->crit_chance + extraCritChance,
+          .crit_multiplier = stats->crit_damage,
+          // more_damage 须含玩家全局乘区 damage_multipliers[0] (与 SkillSystem 标准路径一致)，
+          // 否则轨道伤害丢失全局增伤
+          .more_damage = stats->damage_multipliers[0] * moreDamageMult,
+          .effective_tags = effTag,
+          .source_skill_id = kSkillId
+        };
+        registry.emplace<CombatStats>(proj_ent, proj.snapshot);
+        registry.emplace<SkillComponent>(proj_ent, kSkillId, owner);
+
+        auto &sentinel = registry.emplace<OrbitingSentinelComponent>(proj_ent);
+        sentinel.anchor_entity = owner;
+        sentinel.skill_id = kSkillId;
+        sentinel.count = static_cast<uint8_t>(bladeCount);
+        sentinel.orbit_radius = orbitRad;
+        sentinel.current_angle = currentAngleDeg;
+        sentinel.angular_velocity = angVel;
+        sentinel.attack_scan_radius = baseRadius * 1.2f;
+        sentinel.attack_interval = orbitTick;
+        // 哨兵伤害乘子仅承载机制基础倍率，玩家全局与节点 More 乘区由 payload_context 在流水线统一应用一次
+        sentinel.damage_mult = orbitDmgMult;
+
+        // 注意：哨兵周期攻击的 DamageRequest.attacker 锚定为玩家本体
+        // (OrbitingSentinelDeliverySystem)，DoHit 的 255 意念回流标记校验挂在
+        // 投射物实体上，对哨兵命中不适用——星环护体的命中不参与 255 roll
+
+        if (isCold) {
+          registry.emplace_or_replace<SkillModifierComponent>(proj_ent).damage_modifiers.push_back(
+            {Tag::Physical, Tag::Cold, 1.0f, ModifierType::Convert});
+        } else if (isLightning) {
+          registry.emplace_or_replace<SkillModifierComponent>(proj_ent).damage_modifiers.push_back(
+            {Tag::Physical, Tag::Lightning, 1.0f, ModifierType::Convert});
+        }
       }
       return;
     }
@@ -238,7 +255,52 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
       }
 
       // 击中/死亡机制分支
-      if (isScatter) {
+      if (isTimeLock && isSplit) {
+        // 234 时空停滞 + 211 碎裂之刃 协同:
+        // 首次碰撞或最远端原地停滞旋转 2s 剑气风暴（黑洞），同时生成 3 道较小追踪子剑气，子剑气不再触发黑洞
+        proj.pierce = false;
+        proj.pierceCount = 0;
+        proj.on_death = Projectile::OnDeathBehavior::HoverAndSplit;
+
+        // 1. 时空停滞黑洞风暴参数
+        proj.hover_duration = mech.GetFloat(kSkillId, RendingWaveNodes::TimeLock, "timelock_duration", 2.0f);
+        proj.hover_tick_rate = mech.GetFloat(kSkillId, RendingWaveNodes::TimeLock, "timelock_tick_rate", 0.2f);
+        const float hlDmgMult = mech.GetFloat(kSkillId, RendingWaveNodes::TimeLock, "timelock_damage_mult", 0.5f);
+        proj.hover_damage_mult = stats->damage_multipliers[0] * moreDamageMult * hlDmgMult * scaleEffectiveness;
+        proj.lifeTime = maxRange / baseSpeed;
+        if (inSwordStep && pts_235 > 0) {
+          proj.radius *= (1.0f + 0.15f * static_cast<float>(pts_235));
+        }
+
+        float pullR = (profile && profile->delivery.pull_radius > 0.0f)
+                          ? profile->delivery.pull_radius
+                          : (120.0f * (1.0f + 0.20f * static_cast<float>(pts_233)));
+        if (inSwordStep && pts_235 > 0) {
+          pullR *= (1.0f + 0.15f * static_cast<float>(pts_235));
+        }
+        const float basePullStrength = mech.GetFloat(kSkillId, RendingWaveNodes::GravityWell, "pull_strength", 375.0f);
+        const float pullStr = basePullStrength * (inSwordStep && pts_235 > 0 ? (1.0f + 0.15f * static_cast<float>(pts_235)) : 1.0f);
+        proj.hover_pull_radius = pullR;
+        proj.hover_pull_strength = pullStr;
+        if (specState.abyssEdgePoints > 0) {
+          proj.hover_stun_on_end = true;
+        }
+
+        // 2. 碎裂之刃子剑气参数
+        proj.split_count = 3;
+        const float splitDamageBase = mech.GetFloat(kSkillId, RendingWaveNodes::Fracture, "split_damage_mult", 0.5f);
+        const float splitSpeedBase = mech.GetFloat(kSkillId, RendingWaveNodes::Fracture, "split_speed_mult", 0.8f);
+        proj.split_damage_mult = splitDamageBase;
+        proj.split_speed_mult = splitSpeedBase;
+        proj.split_homing = true;
+        proj.split_turn_rate = 5.0f;
+        if (pts_212 > 0) {
+          const float homingAnglePct = mech.GetFloat(kSkillId, RendingWaveNodes::ChainReaction, "homing_angle_pct_per_point", 15.0f);
+          const float homingSpeedPct = mech.GetFloat(kSkillId, RendingWaveNodes::ChainReaction, "homing_speed_pct_per_point", 10.0f);
+          proj.split_turn_rate = 5.0f * (1.0f + (homingAnglePct / 100.0f) * pts_212);
+          proj.split_speed_mult = splitSpeedBase * (1.0f + (homingSpeedPct / 100.0f) * pts_212);
+        }
+      } else if (isScatter) {
         // 213 万剑归宗-残篇: 命中引爆散落 8 道微型穿刺剑气
         proj.pierce = false;
         proj.on_death = Projectile::OnDeathBehavior::Explode;
@@ -256,20 +318,19 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
         const float splitSpeedBase = mech.GetFloat(kSkillId, RendingWaveNodes::Fracture, "split_speed_mult", 0.8f);
         proj.split_damage_mult = splitDamageBase;
         proj.split_speed_mult = splitSpeedBase;
+        proj.split_homing = true;
+        proj.split_turn_rate = 5.0f;
         proj.lifeTime = maxRange / baseSpeed;
-        registry.emplace<HomingTag>(proj_ent);
-        auto &seeker = registry.emplace<SeekerComponent>(proj_ent);
         if (pts_212 > 0) {
           const float homingAnglePct = mech.GetFloat(kSkillId, RendingWaveNodes::ChainReaction, "homing_angle_pct_per_point", 15.0f);
           const float homingSpeedPct = mech.GetFloat(kSkillId, RendingWaveNodes::ChainReaction, "homing_speed_pct_per_point", 10.0f);
-          seeker.turn_rate = 5.0f * (1.0f + (homingAnglePct / 100.0f) * pts_212);
+          proj.split_turn_rate = 5.0f * (1.0f + (homingAnglePct / 100.0f) * pts_212);
           proj.split_speed_mult = splitSpeedBase * (1.0f + (homingSpeedPct / 100.0f) * pts_212);
         }
       } else if (isTimeLock) {
-        // 234 时空停滞: 最远端原地停滞旋转 2s 剑气风暴，不折返
-        proj.pierce = true;
-        proj.pierceCount = 99;
-        proj.max_pierce = Projectile::kUnlimitedPiercing;
+        // 234 时空停滞: 首次碰撞或最远端原地停滞旋转 2s 剑气风暴，不折返
+        proj.pierce = false;
+        proj.pierceCount = 0;
         proj.on_death = Projectile::OnDeathBehavior::Hover;
         proj.hover_duration = mech.GetFloat(kSkillId, RendingWaveNodes::TimeLock, "timelock_duration", 2.0f);
         proj.hover_tick_rate = mech.GetFloat(kSkillId, RendingWaveNodes::TimeLock, "timelock_tick_rate", 0.2f);
@@ -280,6 +341,21 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
         proj.lifeTime = maxRange / baseSpeed;
         if (inSwordStep && pts_235 > 0) {
           proj.radius *= (1.0f + 0.15f * static_cast<float>(pts_235));
+        }
+
+        // 时空停滞继承黑洞引力牵引效果 (前置节点为引力陷阱 232)
+        float pullR = (profile && profile->delivery.pull_radius > 0.0f)
+                          ? profile->delivery.pull_radius
+                          : (120.0f * (1.0f + 0.20f * static_cast<float>(pts_233)));
+        if (inSwordStep && pts_235 > 0) {
+          pullR *= (1.0f + 0.15f * static_cast<float>(pts_235));
+        }
+        const float basePullStrength = mech.GetFloat(kSkillId, RendingWaveNodes::GravityWell, "pull_strength", 375.0f);
+        const float pullStr = basePullStrength * (inSwordStep && pts_235 > 0 ? (1.0f + 0.15f * static_cast<float>(pts_235)) : 1.0f);
+        proj.hover_pull_radius = pullR;
+        proj.hover_pull_strength = pullStr;
+        if (specState.abyssEdgePoints > 0) {
+          proj.hover_stun_on_end = true;
         }
       } else {
         // 普通穿透波刃
@@ -346,7 +422,13 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
             pullR *= (1.0f + 0.15f * static_cast<float>(pts_235));
           }
           bc.pull_radius = pullR;
-          bc.pull_strength = 250.0f * (inSwordStep && pts_235 > 0 ? (1.0f + 0.15f * static_cast<float>(pts_235)) : 1.0f);
+          const float basePullStrength = mech.GetFloat(kSkillId, RendingWaveNodes::GravityWell, "pull_strength", 375.0f);
+          bc.pull_strength = basePullStrength * (inSwordStep && pts_235 > 0 ? (1.0f + 0.15f * static_cast<float>(pts_235)) : 1.0f);
+          bc.hover_duration = 0.5f;
+          bc.apex_on_first_hit = true; // 黑洞build：首次碰撞目标时立即就地产生黑洞并停驻
+        } else {
+          bc.hover_duration = 0.0f;
+          bc.apex_on_first_hit = false;
         }
       }
     };

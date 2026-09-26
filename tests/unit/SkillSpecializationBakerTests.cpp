@@ -291,7 +291,7 @@ TEST_CASE("[Unit] SkillSpecializationBaker - Skill 2 UMR Delivery Baking") {
     BakedSkillProfile profile{};
     SkillSpecializationBaker::Bake(registry, player, 2, &spec, profile, nullptr);
     CHECK(profile.area_radius == doctest::Approx(42.0f)); // 基础 35 × 1.2（2 点 × +10%）= 42
-    CHECK(profile.delivery.range == doctest::Approx(600.0f)); // 基础 500 × 1.2（2 点 × +10%）= 600
+    CHECK(profile.delivery.range == doctest::Approx(100.0f * 1.2f)); // 基础 100 × 1.2（2 点 × +10%）= 120
   }
 
   // 201 凝神：法耗平减 -1/点（flat 语义）
@@ -662,7 +662,7 @@ TEST_CASE("[Unit] SkillSpecializationBaker - BakedDeliveryParams Dedicated Field
     CHECK((profile.delivery.feature_flags & 1) != 0); // Boomerang morph
     CHECK(profile.delivery.pull_radius == 120.0f);
     CHECK((profile.delivery.feature_flags & 16) != 0);
-    CHECK(profile.delivery.range == 500.0f); // Default ballistic range preserved
+    CHECK(profile.delivery.range == doctest::Approx(100.0f)); // Default ballistic range preserved (1/3 base)
   }
 
   // Skill 5 nodes 502 (more damage), 555 (crit dmg) & 574 (armor pen)

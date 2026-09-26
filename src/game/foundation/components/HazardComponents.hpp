@@ -39,6 +39,11 @@ struct HazardComponent {
     
     // 爆炸伤害 (仅用于 isDelayedExplosion = true)
     float explosionDamage = 0.0f;
+
+    // 黑洞牵引与结束控制 (用于技能2 时空停滞等风暴效果)
+    float pullRadius = 0.0f;
+    float pullStrength = 0.0f;
+    bool stunOnEnd = false;
 };
 
 /**

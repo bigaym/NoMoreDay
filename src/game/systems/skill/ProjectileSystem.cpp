@@ -8,6 +8,7 @@
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/systems/skill/ProjectileConstants.hpp"
 #include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/HazardComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
@@ -455,7 +456,8 @@ void ProjectileSystem::Update(entt::registry &registry,
       auto onDeath = proj.on_death;
       if (onDeath != Projectile::OnDeathBehavior::None) {
         OnProjectileDeath(registry, entity, proj, DeathReason::Expired);
-        if (onDeath == Projectile::OnDeathBehavior::Hover)
+        if (onDeath == Projectile::OnDeathBehavior::Hover ||
+            onDeath == Projectile::OnDeathBehavior::HoverAndSplit)
           return true;
       }
       actions.push_back({DeferredAction::Destroy, entity});
@@ -463,6 +465,11 @@ void ProjectileSystem::Update(entt::registry &registry,
     }
 
     // 7. Collision (Phase 4: Use QueryWorld)
+    // 环绕哨兵（如星环护体）由 OrbitingSentinelDeliverySystem 统一接管位移与周期伤害，跳过投射物单次碰撞与瞬态自毁
+    if (registry.any_of<OrbitingSentinelComponent>(entity)) {
+      return hasAction;
+    }
+
     bool hit = false;
     using namespace NoMoreDay::Constants::Skill;
     float check_radius = proj.radius + PROJECTILE_COLLISION_RADIUS_OFFSET;
@@ -539,6 +546,21 @@ void ProjectileSystem::Update(entt::registry &registry,
 
             bool pierceLimitReached = false;
             proj.TryRecordHit(target, pierceLimitReached);
+
+            if (auto *bc = registry.try_get<BoomerangComponent>(entity)) {
+              if (bc->apex_on_first_hit && bc->phase == BoomerangPhase::Outward) {
+                // 黑洞build：首次碰撞目标时立即就地产生黑洞并停驻
+                bc->apex_position = {pos.x, pos.y};
+                bc->phase = (bc->hover_duration > 0.0f) ? BoomerangPhase::HoverApex : BoomerangPhase::Returning;
+                bc->hover_timer = bc->hover_duration;
+                bc->returnTimer = 0.0f;
+                vel.vx = 0.0f;
+                vel.vy = 0.0f;
+                hit = true;
+                return false; // 首次命中后立即停滞，不再穿透更多敌人
+              }
+            }
+
             if (!proj.pierce) {
               hit = true;
               proj.hitLimitReached = true;
@@ -556,17 +578,23 @@ void ProjectileSystem::Update(entt::registry &registry,
         });
 
     // 静态 AoE Hitbox（如技能 7 切割 hitbox）在单帧内完成全部候选目标结算后立即标记销毁，杜绝跨帧重复判定
-    if (proj.speed <= 0.001f && proj.IsUnlimitedPiercing()) {
+    // 排除携带持续逻辑（如环绕哨兵）的实体
+    if (proj.speed <= 0.001f && proj.IsUnlimitedPiercing() &&
+        !registry.any_of<OrbitingSentinelComponent>(entity)) {
       proj.hitLimitReached = true;
       proj.lifeTime = 0.0f;
     }
 
-    if (proj.hitLimitReached && (proj.hasRendered || proj.lifeTime <= 0.0f)) {
+    if (proj.hitLimitReached && (proj.hasRendered || proj.lifeTime <= 0.0f || proj.on_death != Projectile::OnDeathBehavior::None)) {
       auto onDeath = proj.on_death;
       if (onDeath != Projectile::OnDeathBehavior::None) {
         OnProjectileDeath(registry, entity, proj, DeathReason::Collision);
-        if (onDeath == Projectile::OnDeathBehavior::Hover)
+        if (onDeath == Projectile::OnDeathBehavior::Hover ||
+            onDeath == Projectile::OnDeathBehavior::HoverAndSplit)
           return true;
+      }
+      if (registry.any_of<BoomerangComponent>(entity)) {
+        return true; // 回旋体由 BoomerangDeliverySystem 接管生命周期，不能直接销毁
       }
       actions.push_back({DeferredAction::Destroy, entity});
       hasAction = true;
@@ -888,11 +916,13 @@ void ProjectileSystem::OnProjectileDeath(entt::registry &registry,
     // Plan assumes Explode on hit/death.
     SpawnExplosionProjectiles(registry, entity, proj);
   } else if (proj.on_death == Projectile::OnDeathBehavior::Hover) {
-    // Only convert on Expiry ? Or collision too?
-    // Usually Hover happens at end of flight (Expiry).
-    if (reason == DeathReason::Expired) {
-      ConvertToHoveringHazard(registry, entity, proj);
-    }
+    // 无论是首次触碰敌人 (Collision) 还是到达射程最远端 (Expired)，
+    // 均就地停止并转化为持续的悬停黑洞危区/风暴
+    ConvertToHoveringHazard(registry, entity, proj);
+  } else if (proj.on_death == Projectile::OnDeathBehavior::HoverAndSplit) {
+    // 协同机制：先生成分裂追踪子剑气，再将主剑气就地转化为悬停黑洞危区
+    SpawnSplitProjectiles(registry, entity, proj);
+    ConvertToHoveringHazard(registry, entity, proj);
   }
 }
 
@@ -932,17 +962,26 @@ void ProjectileSystem::SpawnSplitProjectiles(entt::registry &registry,
       p.payload_context->more_damage *= parent.split_damage_mult;
     }
     // Homing projectiles need flight time to seek and acquire enemies
-    const bool isHoming = registry.any_of<HomingTag>(parent_ent);
+    const bool isHoming = parent.split_homing || registry.any_of<HomingTag>(parent_ent);
     p.lifeTime = isHoming ? 1.2f : 0.6f;
     p.hitLimitReached = false;
     p.hasRendered = false;
     p.ClearHits();
 
+    // 清理子剑气的黑洞悬停与牵引字段，确保子剑气绝不再触发黑洞
+    p.hover_duration = 0.0f;
+    p.hover_pull_radius = 0.0f;
+    p.hover_pull_strength = 0.0f;
+    p.hover_stun_on_end = false;
+
     if (isHoming) {
       registry.emplace<HomingTag>(child);
-    }
-    if (auto *parent_seeker = registry.try_get<SeekerComponent>(parent_ent)) {
-      auto &seeker = registry.emplace<SeekerComponent>(child, *parent_seeker);
+      auto &seeker = registry.emplace<SeekerComponent>(child);
+      if (auto *parent_seeker = registry.try_get<SeekerComponent>(parent_ent)) {
+        seeker = *parent_seeker;
+      } else {
+        seeker.turn_rate = parent.split_turn_rate;
+      }
       seeker.target = entt::null;
     }
 
@@ -1018,6 +1057,9 @@ void ProjectileSystem::ConvertToHoveringHazard(entt::registry &registry,
   float tick = proj.hover_tick_rate;
   float dmgMult = proj.hover_damage_mult;
   float rad = proj.radius * 1.5f;
+  float pullR = proj.hover_pull_radius;
+  float pullStr = proj.hover_pull_strength;
+  bool stunEnd = proj.hover_stun_on_end;
   entt::entity owner = proj.owner;
 
   registry.remove<Projectile>(proj_ent); // proj reference is now invalid!
@@ -1032,13 +1074,20 @@ void ProjectileSystem::ConvertToHoveringHazard(entt::registry &registry,
   hazard.hitsEnemies = true;
   hazard.hitsPlayers = false;
   hazard.damageType = DamageType::Physical;
+  hazard.pullRadius = pullR;
+  hazard.pullStrength = pullStr;
+  hazard.stunOnEnd = stunEnd;
+
+  // 必须挂载 Radius 组件，否则 HazardSystem::ProcessHazards 无法检索到该实体，导致生命周期永远不递减、实体永久泄漏
+  registry.emplace_or_replace<Radius>(proj_ent, rad);
 
   // Check if Visual Component already exists, if not add it
+  // 不再发射向上漂移的散落光斑粒子，由专用风暴着色器与特效管线驱动视觉
   if (!registry.any_of<HazardVisualComponent>(proj_ent)) {
     auto &vis = registry.emplace<HazardVisualComponent>(proj_ent);
-    vis.tintColor = Color{100, 200, 255, 200};
-    vis.particlesPerEmit = 2;
-    vis.particleEmitInterval = 0.1f;
+    vis.tintColor = Color{100, 200, 255, 0};
+    vis.particlesPerEmit = 0;
+    vis.particleEmitInterval = 1.0f;
   }
 
   // Stop movement

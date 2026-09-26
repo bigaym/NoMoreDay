@@ -11,12 +11,16 @@
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
+#include "game/systems/combat/damage/DamageSnapshot.hpp"
 #include "game/systems/skill/ElementPathSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/StunApplication.hpp"
 #include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
 #include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "core/math/ThreadSafeRandom.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
+#include "engine/render/GPUSkillEffectSystem.hpp"
+#include "engine/render/RenderSystem.hpp"
 
 #include "raymath.h"
 
@@ -293,11 +297,18 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
     if (auto *proj = registry.try_get<Projectile>(e)) {
       proj->ClearHits();
       if (b.returning_damage_mult != 1.0f) {
-        if (proj->payload_context.has_value()) {
+        // 保持单一口径：若投射物拥有 DamageSnapshotComponent，只缩放快照基础伤害；
+        // 仅在无快照时才修改 payload_context->more_damage，杜绝两者同时乘算导致的平方叠加
+        if (auto *snap = registry.try_get<damage::DamageSnapshotComponent>(e)) {
+          for (auto &dmg : snap->snapshot.base_damage) {
+            dmg *= b.returning_damage_mult;
+          }
+        } else if (proj->payload_context.has_value()) {
           proj->payload_context->more_damage *= b.returning_damage_mult;
-        }
-        for (auto &m : proj->snapshot.damage_multipliers) {
-          m *= b.returning_damage_mult;
+        } else {
+          for (auto &m : proj->snapshot.damage_multipliers) {
+            m *= b.returning_damage_mult;
+          }
         }
       }
     }
@@ -379,32 +390,85 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
           ApplyHoverCut(registry, grid, entity, bc, {pos.x, pos.y});
         }
       } else if (bc.pull_radius > 0.0f && bc.pull_strength > 0.0f) {
-        // 技能2顶点的引力牵引保持不变
+        // 技能2顶点的引力牵引
         grid.query({pos.x, pos.y}, bc.pull_radius,
                    [&](entt::entity target, const Position &tpos) {
                      if (!registry.any_of<EnemyTag>(target) ||
                          registry.any_of<KilledTag>(target)) {
                        return;
                      }
-                     if (auto *tvel = registry.try_get<Velocity>(target)) {
-                       Vector2 toCenter =
-                           Vector2Subtract({pos.x, pos.y}, {tpos.x, tpos.y});
-                       const float dist = Vector2Length(toCenter);
-                       if (dist > 1.0f) {
-                         const Vector2 pullDir =
-                             Vector2Scale(toCenter, 1.0f / dist);
+                     Vector2 toCenter =
+                         Vector2Subtract({pos.x, pos.y}, {tpos.x, tpos.y});
+                     const float dist = Vector2Length(toCenter);
+                     if (dist > 1.0f) {
+                       const Vector2 pullDir =
+                           Vector2Scale(toCenter, 1.0f / dist);
+                       if (auto *tvel = registry.try_get<Velocity>(target)) {
                          tvel->vx += pullDir.x * bc.pull_strength * dt;
                          tvel->vy += pullDir.y * bc.pull_strength * dt;
                        }
+                       // 直接叠加微量位移补偿，克服速度阻尼与 AI 覆盖，增强吸附手感
+                       if (auto *tp = registry.try_get<Position>(target)) {
+                         tp->x += pullDir.x * (bc.pull_strength * 0.45f) * dt;
+                         tp->y += pullDir.y * (bc.pull_strength * 0.45f) * dt;
+                       }
                      }
                    });
+
+        // 黑洞视觉表现：
+        // 1. 引力透镜空间扭曲
+        ::RenderSystem::AddDistortionSource(pos.x, pos.y, bc.pull_radius * 0.75f, 0.28f);
+
+        // 2. 黑洞核心（深黑水墨圆）
+        components::GPUSkillEffect holeCore = {};
+        holeCore.position = {pos.x, pos.y};
+        holeCore.velocity = {0.0f, 0.0f};
+        holeCore.coreColor = {0.05f, 0.05f, 0.08f, 0.95f}; // 深黑水墨
+        holeCore.glowColor = {0.10f, 0.15f, 0.25f, 0.70f};
+        holeCore.radius = bc.pull_radius * 0.35f;
+        holeCore.sectorAngle = 360.0f;
+        holeCore.type = 1.0f; // 核心圆
+        holeCore.flags = NoMoreDay::render::skillfx::PackSkillEffectFlags(0u, bc.skill_id);
+        systems::GPUSkillEffectSystem::Get().Submit(holeCore);
+
+        // 3. 黑洞吸附流光环（淡青白水墨流光）
+        components::GPUSkillEffect holeRing = {};
+        holeRing.position = {pos.x, pos.y};
+        holeRing.velocity = {0.0f, 0.0f};
+        holeRing.coreColor = {0.40f, 0.85f, 1.00f, 0.90f}; // 淡青
+        holeRing.glowColor = {0.75f, 0.95f, 1.00f, 0.80f};
+        holeRing.radius = bc.pull_radius * 0.65f;
+        holeRing.sectorAngle = 360.0f;
+        holeRing.type = 4.0f; // 环形流光
+        holeRing.flags = NoMoreDay::render::skillfx::PackSkillEffectFlags(0u, bc.skill_id);
+        systems::GPUSkillEffectSystem::Get().Submit(holeRing);
+
+        // 4. 每帧向中心汇聚的水墨吸入粒子
+        for (int p_i = 0; p_i < 2; ++p_i) {
+          float angle = NoMoreDay::utils::ThreadSafeRandom::GetFloat(0.0f, 360.0f) * DEG2RAD;
+          float spawnDist = NoMoreDay::utils::ThreadSafeRandom::GetFloat(bc.pull_radius * 0.4f, bc.pull_radius);
+          Vector2 spawnPos = {pos.x + cosf(angle) * spawnDist, pos.y + sinf(angle) * spawnDist};
+          Vector2 toHole = Vector2Subtract({pos.x, pos.y}, spawnPos);
+          float d = Vector2Length(toHole);
+          if (d > 1.0f) {
+            Vector2 pDir = Vector2Scale(toHole, 1.0f / d);
+            components::GPUParticle p;
+            p.position = spawnPos;
+            p.velocity = Vector2Scale(pDir, bc.pull_strength * 0.9f);
+            p.color = (p_i % 2 == 0) ? Color{195, 248, 245, 220} : Color{26, 26, 26, 200}; // Pale Cyan & Ink Black
+            p.lifetime = 0.25f;
+            p.maxLifetime = 0.25f;
+            p.scale = NoMoreDay::utils::ThreadSafeRandom::GetFloat(2.0f, 4.0f);
+            systems::GPUParticleSystem::Get().Emit(p);
+          }
+        }
       }
 
       if (bc.hover_timer > 0.0f) {
         break;
       }
 
-      // 技能2：悬停结束时按需眩晕（回归不变）
+      // 技能2：悬停结束时按需眩晕（深渊边缘 233）
       if (!isBladeBoomerang && bc.stun_on_apex_end && bc.pull_radius > 0.0f) {
         grid.query({pos.x, pos.y}, bc.pull_radius,
                    [&](entt::entity target, const Position &) {
@@ -415,6 +479,20 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
                      (void)ApplyStun(registry, target, bc.owner, 1.0f,
                                      "BladeBoomerangApexStun", bc.skill_id);
                    });
+        // 5. 深渊边缘（233）黑洞消散时的爆裂特效
+        for (int i = 0; i < 20; ++i) {
+          float angle = NoMoreDay::utils::ThreadSafeRandom::GetFloat(0.0f, 360.0f) * DEG2RAD;
+          float spd = NoMoreDay::utils::ThreadSafeRandom::GetFloat(150.0f, 350.0f);
+          components::GPUParticle burstP;
+          burstP.position = {pos.x, pos.y};
+          burstP.velocity = {cosf(angle) * spd, sinf(angle) * spd};
+          burstP.color = Color{195, 248, 245, 230};
+          burstP.lifetime = 0.35f;
+          burstP.maxLifetime = 0.35f;
+          burstP.scale = NoMoreDay::utils::ThreadSafeRandom::GetFloat(3.0f, 6.0f);
+          burstP.flags = 2; // Glow
+          systems::GPUParticleSystem::Get().Emit(burstP);
+        }
       }
       enterReturning(entity, bc, vel);
       break;

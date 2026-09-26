@@ -41,6 +41,9 @@ public:
     m_buckets.resize(m_bucketCount);
   }
 
+  [[nodiscard]] bool empty() const noexcept { return m_entries.empty(); }
+  [[nodiscard]] size_t size() const noexcept { return m_entries.size(); }
+
   // “黑魔法”构建步骤
   // O(N log N) 但对缓存极其友好，每帧零分配
   template <typename View>

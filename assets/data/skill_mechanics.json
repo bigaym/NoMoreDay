@@ -94,7 +94,7 @@
     },
     "232": {
       "pull_radius": 120.0,
-      "pull_strength": 250.0
+      "pull_strength": 375.0
     },
     "233": {
       "pull_radius_pct_per_point": 20.0,
@@ -103,7 +103,8 @@
     "234": {
       "timelock_duration": 2.0,
       "timelock_tick_rate": 0.2,
-      "timelock_damage_mult": 0.5
+      "timelock_damage_mult": 0.5,
+      "cooldown_add": 5.0
     },
     "235": {
       "sword_step_pull_bonus_pct": 15.0,

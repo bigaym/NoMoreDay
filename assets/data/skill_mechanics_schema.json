@@ -225,6 +225,16 @@
     ],
     [
       2,
+      232,
+      "pull_strength"
+    ],
+    [
+      2,
+      234,
+      "cooldown_add"
+    ],
+    [
+      2,
       234,
       "timelock_damage_mult"
     ],
@@ -2244,11 +2254,6 @@
       2,
       232,
       "pull_radius"
-    ],
-    [
-      2,
-      232,
-      "pull_strength"
     ],
     [
       2,

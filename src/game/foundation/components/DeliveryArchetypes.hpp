@@ -86,6 +86,7 @@ struct BoomerangComponent {
   entt::entity returnTarget = entt::null;
   float returning_damage_mult = 1.0f; // 折返阶段伤害系数 (技能2 Node 230/231; 技能8 Node 803)
   bool stun_on_apex_end = false;      // 顶点黑洞消散时击晕 (技能2 Node 233)
+  bool apex_on_first_hit = false;     // 首次碰撞目标时立即就地产生黑洞并停驻 (技能2 Node 232)
 
   // 技能 8 御剑·回旋运行时状态
   float bleed_damage_pool = 0.0f;        // 815 风眼: 该次飞行施加的流血伤害累计

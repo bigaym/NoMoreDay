@@ -109,9 +109,10 @@ struct Projectile {
   // --- NEW: Lifecycle Callbacks (Phase 2) ---
   enum class OnDeathBehavior : uint8_t {
     None = 0,
-    Split,   // Split into multiple projectiles in a cone
-    Explode, // Explode radially
-    Hover    // Stop and deal Area Damage
+    Split,         // Split into multiple projectiles in a cone
+    Explode,       // Explode radially
+    Hover,         // Stop and deal Area Damage
+    HoverAndSplit  // Stop, convert to Hover Hazard, and spawn split projectiles
   };
   OnDeathBehavior on_death = OnDeathBehavior::None;
 
@@ -121,6 +122,8 @@ struct Projectile {
   float split_speed_mult = 0.8f;
   float split_radius_mult = 0.6f;
   float split_spread = 0.6f; // Radians
+  bool split_homing = false;
+  float split_turn_rate = 5.0f;
 
   // Explode Config
   uint8_t explode_count = 8;
@@ -130,6 +133,9 @@ struct Projectile {
   float hover_duration = 1.0f;
   float hover_tick_rate = 0.2f;
   float hover_damage_mult = 0.3f;
+  float hover_pull_radius = 0.0f;    // 停滞风暴黑洞牵引半径 (技能2 Node 234)
+  float hover_pull_strength = 0.0f;  // 停滞风暴黑洞牵引力度
+  bool hover_stun_on_end = false;    // 停滞风暴结束时击晕 (技能2 Node 233)
 
   // 技能2 湮灭波 (Node 253) 无视物理护甲/抗性标志：生成方 (RendingWave) 在满层
   // 巨波上设置，消费方 (DamageMitigationService) 读取后将有效护甲减半。
