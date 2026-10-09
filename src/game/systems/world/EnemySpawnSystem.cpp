@@ -19,6 +19,7 @@
 #include "game/foundation/data/MosaicData.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/utils/MonsterScaling.hpp"
+#include "game/foundation/utils/EntityUtils.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
@@ -618,8 +619,11 @@ entt::entity EnemySpawnSystem::spawnTrainingDummy(entt::registry &registry,
   esc.speed = 0.0f;
   esc.level = 1;
 
-  registry.emplace<EnemyTag>(entity);
+  // 训练木桩默认关闭：以“无法选中”状态生成（duration=0 永久）。该状态抑制
+  // EnemyTag（所有战斗/AI/血条系统的统一索敌标记），使木桩不被选中；关闭状态
+  // 下仅保留渲染与交互，靠近后由交互按键切换启用。
   registry.emplace<TrainingDummyTag>(entity);
+  NoMoreDay::EntityUtils::ApplyUntargetable(registry, entity, 0.0f);
 
   auto &cStats = registry.emplace<NoMoreDay::CombatStats>(entity);
   cStats.min_weapon_damage = 0.0f;

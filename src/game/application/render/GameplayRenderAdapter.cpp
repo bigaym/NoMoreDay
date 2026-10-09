@@ -20,6 +20,7 @@
 #include "engine/render/core/QualityTierManager.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/LabelCacheComponent.hpp"
 #include "game/systems/world/WorldConstants.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
@@ -211,6 +212,28 @@ void GameplayRenderAdapter::ExecuteScenePass(render::GameplayRenderFrame &frame)
       if (dx * dx + dy * dy < 100.0f * 100.0f) {
         DrawText("Press E", static_cast<int>(pos.x),
                  static_cast<int>(pos.y) - 45, 24, YELLOW);
+      }
+    }
+  }
+
+  // 训练木桩状态标签：木桩始终渲染（关闭状态下仅渲染与交互），靠近时提示
+  // 交互按键可切换启用/关闭。
+  auto dummyView =
+      frame.registry.view<const Position, const TrainingDummyTag>();
+  for (auto entity : dummyView) {
+    const auto &pos = dummyView.get<Position>(entity);
+    const bool enabled = frame.registry.any_of<EnemyTag>(entity);
+    const char *label =
+        enabled ? "Training Dummy: ON" : "Training Dummy: OFF";
+    DrawText(label, static_cast<int>(pos.x), static_cast<int>(pos.y) - 20, 20,
+             enabled ? YELLOW : LIGHTGRAY);
+    if (m_hasPlayer) {
+      const float dx = pos.x - m_playerPos.x;
+      const float dy = pos.y - m_playerPos.y;
+      if (dx * dx + dy * dy < 100.0f * 100.0f) {
+        DrawText(enabled ? "Press E to disable" : "Press E to enable",
+                 static_cast<int>(pos.x), static_cast<int>(pos.y) - 45, 24,
+                 YELLOW);
       }
     }
   }

@@ -9,6 +9,7 @@
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/DamagePopupManager.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"
+#include "game/foundation/utils/EntityUtils.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "raymath.h"
 #include <vector>
@@ -105,6 +106,9 @@ void EffectSystem::update(entt::registry &registry, float dt) {
           playerSilenced = hasSilence;
       }
   }
+
+  // 更新“无法选中”状态的生命周期：到期移除并恢复 EnemyTag（永久状态不受影响）。
+  EntityUtils::UpdateUntargetable(registry, dt);
 
   // 同步到 PlayerStats
   auto playerView = registry.view<PlayerTag, PlayerStats>();

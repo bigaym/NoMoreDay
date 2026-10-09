@@ -1,6 +1,11 @@
 #include "game/application/ui/GameUiCommandHandler.hpp"
 #include "game/application/ui/GameUiCommandHandlerInternal.hpp"
 
+#include "game/foundation/components/AIComponent.hpp"    // EnemyTag
+#include "game/foundation/components/EnemyComponent.hpp" // TrainingDummyTag
+#include "game/foundation/components/UntargetableComponent.hpp"
+#include "game/foundation/utils/EntityUtils.hpp"
+
 using namespace NoMoreDay::ui::detail;
 
 namespace NoMoreDay::ui {
@@ -84,11 +89,42 @@ GameUiResult GameUiCommandHandler::Execute(Registry& registry,
     return ExecuteAstrolabeAddPoint(registry, intent.payload);
   case GameUiIntentKind::AstrolabeTakeVow:
     return ExecuteAstrolabeTakeVow(registry, intent.payload);
+  case GameUiIntentKind::ToggleTrainingDummy:
+    return ExecuteToggleTrainingDummy(registry, intent.payload);
   case GameUiIntentKind::Count:
     break;
   }
   return {false, GameUiResultCode::DomainPrecondition, "Unknown intent kind",
           {}};
+}
+
+// 训练木桩启用/关闭。切换走统一的“无法选中”机制（UntargetableComponent）：
+// 关闭时施加永久无法选中，由其抑制 EnemyTag（全战斗/AI/血条系统的统一索敌标记），
+// 木桩仅保留渲染与交互；开启时解除该状态、补回 EnemyTag、回满血量并标记重算。
+template <typename Registry>
+GameUiResult GameUiCommandHandler::ExecuteToggleTrainingDummy(
+    Registry& registry, const GameUiIntentPayload& payload) const {
+  const entt::entity dummy = ToEntity(payload.sourceDomainId);
+  if (!registry.valid(dummy) ||
+      !registry.template all_of<TrainingDummyTag>(dummy)) {
+    return {false, GameUiResultCode::InvalidTarget, "Not a training dummy", {}};
+  }
+
+  if (registry.template all_of<EnemyTag>(dummy)) {
+    // 关闭：施加永久“无法选中”，统一抑制 EnemyTag。
+    NoMoreDay::EntityUtils::ApplyUntargetable(registry, dummy, 0.0f);
+  } else {
+    // 开启：解除“无法选中”，恢复战斗目标身份并回满血量。
+    if (registry.template all_of<UntargetableComponent>(dummy)) {
+      registry.template remove<UntargetableComponent>(dummy);
+    }
+    registry.template emplace<EnemyTag>(dummy);
+    if (auto* health = registry.template try_get<HealthComponent>(dummy)) {
+      health->current = health->max;
+    }
+    registry.template emplace_or_replace<StatsDirty>(dummy);
+  }
+  return {true, GameUiResultCode::Success, "", {}};
 }
 
 

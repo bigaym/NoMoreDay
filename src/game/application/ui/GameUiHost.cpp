@@ -12,6 +12,7 @@
 #include "engine/resource/AssetLoadingSystem.hpp"
 #include "engine/resource/UIAssetRegistry.hpp"
 #include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -452,9 +453,10 @@ void GameUiHost::Update(entt::registry &registry,
     m_skillTree.Toggle();
   }
 
-  // Stash Interaction (E): R8 reads the player position from the frame
-  // snapshot (the registry read is gone; Update stays registry-free for the
-  // gameplay-state queries).
+  // Stash / training-dummy Interaction (E): R8 reads the player position from
+  // the frame snapshot (the registry read is gone; Update stays registry-free
+  // for the gameplay-state queries). The dummy toggle only enqueues an intent
+  // (no ECS write in the host); the gameplay Update phase applies it.
   if (IsKeyPressed(KEY_E)) {
     if (m_snapshot.player.hasPlayer) {
       const float pPosX = m_snapshot.player.worldX;
@@ -469,6 +471,22 @@ void GameUiHost::Update(entt::registry &registry,
           const auto &interact =
               stashView.get<StashInteractableComponent>(entity);
           m_stash.Open(interact.type);
+          break;
+        }
+      }
+
+      // 训练木桩交互：靠近后按 E 切换启用/关闭（默认关闭）。关闭状态下仅渲染
+      // 与交互，启用后才参与战斗。
+      auto dummyView = registry.view<TrainingDummyTag, Position>();
+      for (auto entity : dummyView) {
+        const auto &iPos = dummyView.get<Position>(entity);
+        float dx = iPos.x - pPosX;
+        float dy = iPos.y - pPosY;
+        if (dx * dx + dy * dy < 100.0f * 100.0f) {
+          GameUiIntent intent;
+          intent.kind = GameUiIntentKind::ToggleTrainingDummy;
+          intent.payload.sourceDomainId = entt::to_integral(entity);
+          EnqueueIntent(intent);
           break;
         }
       }

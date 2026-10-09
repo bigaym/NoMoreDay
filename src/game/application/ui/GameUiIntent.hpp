@@ -72,6 +72,8 @@ enum class GameUiIntentKind : std::uint8_t {
   SkillSetDebugUnlock,      // Toggle the hub debug unlock override.
   AstrolabeAddPoint,        // Spend one astrolabe point on a talent node.
   AstrolabeTakeVow,         // Take the irreversible profession vow.
+  // World interaction.
+  ToggleTrainingDummy, // Toggle the town training dummy enable/disable.
   Count,
 };
 

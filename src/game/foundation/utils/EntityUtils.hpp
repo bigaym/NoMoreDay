@@ -5,6 +5,8 @@
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
+#include "game/foundation/components/Combat.hpp"
+#include "game/foundation/components/UntargetableComponent.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "core/logging/Logger.hpp"
 #include <entt/entt.hpp>
@@ -236,6 +238,56 @@ inline void UpdateInvulnerable(entt::registry& registry, float dt) {
         // 检查是否超时
         if (invuln.elapsed >= invuln.duration) {
             registry.remove<InvulnerableComponent>(entity);
+        }
+    }
+}
+
+/**
+ * @brief 施加“无法选中”状态
+ *
+ * 生效期间抑制 EnemyTag（本仓库统一的索敌/可命中标记），使实体被所有战斗、
+ * AI、血条等系统排除。若实体当前持有 EnemyTag，则移除并记录以便到期恢复；
+ * 非敌对实体不会产生副作用。
+ *
+ * @param registry ECS注册表
+ * @param entity 目标实体
+ * @param duration 持续时间（秒），0 = 永久
+ */
+inline void ApplyUntargetable(entt::registry& registry, entt::entity entity,
+                              float duration) {
+    auto& state = registry.get_or_emplace<UntargetableComponent>(entity);
+    state.duration = duration;
+    state.elapsed = 0.0f;
+    if (registry.all_of<EnemyTag>(entity)) {
+        registry.remove<EnemyTag>(entity);
+        state.restoreEnemyTag = true;
+    }
+}
+
+/**
+ * @brief 更新“无法选中”状态 - 处理持续时间
+ *
+ * 到期移除状态；若施加时移除了 EnemyTag 且实体仍存活，则恢复其敌对身份。
+ */
+inline void UpdateUntargetable(entt::registry& registry, float dt) {
+    auto view = registry.view<UntargetableComponent>();
+
+    for (auto entity : view) {
+        auto& state = view.get<UntargetableComponent>(entity);
+
+        // 永久无法选中 (duration == 0) 不处理
+        if (state.duration == 0.0f) continue;
+
+        state.elapsed += dt;
+
+        if (state.elapsed >= state.duration) {
+            const bool restore = state.restoreEnemyTag;
+            registry.remove<UntargetableComponent>(entity);
+            // 死亡实体不再恢复敌对身份（CombatSystem 死亡时已移除 EnemyTag）。
+            if (restore && registry.valid(entity) &&
+                !registry.all_of<KilledTag>(entity)) {
+                registry.emplace<EnemyTag>(entity);
+            }
         }
     }
 }

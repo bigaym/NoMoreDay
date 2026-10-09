@@ -153,6 +153,16 @@ private:
   template <typename Registry>
   GameUiResult ExecuteAstrolabeTakeVow(Registry& registry,
                                        const GameUiIntentPayload& payload) const;
+
+  // World interaction domain.
+  // Toggles the town training dummy on/off via the shared UntargetableComponent
+  // mechanic. Disabling applies permanent untargetability (suppressing EnemyTag,
+  // the universal combat/AI/health-bar gate) so the dummy still renders and can
+  // be interacted with but takes no damage; enabling clears it, restores EnemyTag
+  // and refills HealthComponent.
+  template <typename Registry>
+  GameUiResult ExecuteToggleTrainingDummy(
+      Registry& registry, const GameUiIntentPayload& payload) const;
 };
 
 } // namespace NoMoreDay::ui
