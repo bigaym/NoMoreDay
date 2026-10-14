@@ -1143,6 +1143,45 @@ TEST_CASE("[Integration] SkillSystem - BladeWard interception counter loop") {
   CHECK(registry.get<HealthComponent>(attacker).current < 100.0f);
 }
 
+TEST_CASE("[Integration] SkillSystem - BladeWard 434 perfect parry negates projectile") {
+  entt::registry registry;
+  systems::SpatialHashGrid grid(100, 100, 50);
+
+  auto defender = registry.create();
+  registry.emplace<PlayerTag>(defender);
+  registry.emplace<Position>(defender, 0.0f, 0.0f);
+  registry.emplace<CombatStats>(defender);
+  registry.emplace<HealthComponent>(defender, 100.0f, 100.0f);
+  auto &ward = registry.emplace<BladeWardComponent>(defender);
+  ward.sword_count = 3;
+  ward.interception_chance = 0.0f; // 排除几率拦截路径，单独验证 434 完全招架
+  ward.perfect_parry_ready = true;
+
+  auto attacker = registry.create();
+  registry.emplace<EnemyTag>(attacker);
+  registry.emplace<Position>(attacker, 2.0f, 0.0f);
+  registry.emplace<CombatStats>(attacker);
+
+  auto projEnt = registry.create();
+  registry.emplace<Position>(projEnt, 0.0f, 0.0f);
+  registry.emplace<Velocity>(projEnt, 0.0f, 0.0f);
+  auto &proj = registry.emplace<Projectile>(projEnt);
+  proj.owner = attacker;
+  proj.radius = 20.0f;
+  proj.speed = 0.0f;
+  proj.lifeTime = 1.0f;
+  registry.emplace<SkillComponent>(projEnt, 2u, attacker);
+
+  ProjectileSystem::Update(registry, grid, 0.016f);
+
+  // 434 无瑕之御：完全抵消本次投射物命中（不消耗飞剑、投射物被消解、玩家无伤）
+  CHECK_FALSE(ward.perfect_parry_ready);
+  CHECK(ward.sword_count == 3);
+  CHECK_FALSE(registry.valid(projEnt));
+  CHECK(registry.get<HealthComponent>(defender).current == doctest::Approx(100.0f));
+}
+
+
 TEST_CASE("[Integration] SkillSystem - BladeWard 412 is_solidified prevents sword consumption") {
   entt::registry registry;
   systems::SpatialHashGrid grid(100, 100, 50);

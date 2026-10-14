@@ -30,8 +30,9 @@ struct DeferredAction {
   entt::entity entity;     // Subject (Projectile or Target)
   entt::entity target;     // Target for damage/pull
   float value;             // Damage amount or Pull strength
-  bool flag;               // Critical hit or specialized flag
-  entt::entity instigator; // Who caused it
+  bool flag;                  // Critical hit or specialized flag
+  bool perfect_parry = false; // 434 完全招架：不消耗飞剑
+  entt::entity instigator;    // Who caused it
   Vector2 pos;
 };
 
@@ -515,6 +516,23 @@ void ProjectileSystem::Update(entt::registry &registry,
           if (dx * dx + dy * dy <= check_radius * check_radius) {
             // Interception Logic
             if (auto *ward = registry.try_get<BladeWardComponent>(target)) {
+              // 434 无瑕之御：充能就绪时完全招架本次投射物命中并消费充能，不消耗飞剑。
+              if (ward->perfect_parry_ready) {
+                ward->perfect_parry_ready = false;
+                ward->perfect_parry_timer = 0.0f;
+                DeferredAction parryAct;
+                parryAct.type = DeferredAction::Damage;
+                parryAct.entity = entity;
+                parryAct.target = target;
+                parryAct.instigator = proj.owner;
+                parryAct.pos = {pos.x, pos.y};
+                parryAct.flag = true;
+                parryAct.perfect_parry = true;
+                actions.push_back(parryAct);
+                hit = true;
+                proj.hitLimitReached = true;
+                return false;
+              }
               const float chance = std::clamp(static_cast<float>(ward->sword_count) * ward->interception_chance, 0.0f, 1.0f);
               // 必中边缘保护：GetRandomValue(0,1000) 为闭区间，除以 1000 后可达 1.0，
               // 使 100% 拦截概率在 roll==1000 时被 `<` 判负而漏拦截；对 >=1.0 的概率直接判定生效
@@ -712,7 +730,8 @@ void ProjectileSystem::Update(entt::registry &registry,
       const bool intercepted = act.flag;
       if (intercepted) {
         if (auto *ward = registry.try_get<BladeWardComponent>(target)) {
-          if (!ward->is_solidified && ward->sword_count > 0) {
+          // 434 完全招架不计入灵剑消耗；仅几率拦截才扣减 sword_count。
+          if (!act.perfect_parry && !ward->is_solidified && ward->sword_count > 0) {
             ward->sword_count--;
           }
           particleSys.Emit(systems::InkEffectHelper::CreateGoldParticle(

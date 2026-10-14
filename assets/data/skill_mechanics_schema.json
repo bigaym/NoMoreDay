@@ -370,6 +370,11 @@
     ],
     [
       3,
+      311,
+      "damage_penalty"
+    ],
+    [
+      3,
       312,
       "mana_regen_per_sword_per_point"
     ],
@@ -392,6 +397,11 @@
       3,
       333,
       "taken_phys_pct_per_point"
+    ],
+    [
+      3,
+      334,
+      "stun_chance_pct_per_point"
     ],
     [
       3,
@@ -2302,11 +2312,6 @@
     ],
     [
       3,
-      311,
-      "damage_penalty"
-    ],
-    [
-      3,
       313,
       "attack_speed_scale"
     ],
@@ -2324,11 +2329,6 @@
       3,
       330,
       "giant_size_mult"
-    ],
-    [
-      3,
-      334,
-      "stun_chance_pct_per_point"
     ],
     [
       3,

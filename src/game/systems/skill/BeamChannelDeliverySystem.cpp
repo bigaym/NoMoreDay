@@ -253,7 +253,9 @@ bool UpdateMindBladeBeam(entt::registry &registry, systems::SpatialHashGrid &gri
   auto computeMore = [&](entt::entity victim, bool isolated) -> float {
     float more = profile ? profile->more_damage_mult : 1.0f;
     if (HasNode7(710)) {
+      // 710 心流叠加：每层 More 随专精点数成长（基值 5%/点/层，层数上限由数据键 max_stacks 决定）
       more *= (1.0f + mech.GetFloat(7u, 710u, "more_per_stack", 0.05f) *
+                           static_cast<float>(pts710) *
                            static_cast<float>(beam.charge_stacks));
     }
     if (has753) {
@@ -858,8 +860,10 @@ bool UpdateMindBladeBeam(entt::registry &registry, systems::SpatialHashGrid &gri
           const float len = Vector2Length(to);
           if (len > 0.001f) {
             to = Vector2Scale(to, 1.0f / len);
-            vel->vx += to.x * pullStrength;
-            vel->vy += to.y * pullStrength;
+            // 750 位于 tick 结算块内（每 tick 触发一次），此处 dt 为帧长；
+            // 直接乘帧长会引入帧率依赖，故按本次 tick 间隔折算，与逐帧生效的 712 量纲一致。
+            vel->vx += to.x * pullStrength * beam.tick_interval;
+            vel->vy += to.y * pullStrength * beam.tick_interval;
           }
         }
       });
@@ -1173,10 +1177,13 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
 
       if (beam.mode == BeamChannelMode::BarrageEmitter) {
         Vector2 dirToTarget = Vector2Normalize(Vector2Subtract(targetPos, {pos.x, pos.y}));
-        const auto *profile = SkillSystem::GetValidBakedSkillProfile(registry, entity, beam.skill_id ? beam.skill_id : 5);
+        const uint32_t barrageSkillId = beam.skill_id ? beam.skill_id : 5u;
+        const auto *profile = SkillSystem::GetValidBakedSkillProfile(registry, entity, barrageSkillId);
 
         // 533 巨剑术: 数量减半 (3 -> 1), 体积+100% (radius 35 -> giant_radius)
-        bool isColossal = profile && ((profile->delivery.feature_flags & 4096) != 0);
+        // 4096 位被多个技能复用，须限定技能5 档案，避免他技能同位置位被误判为巨剑术。
+        bool isColossal = profile && barrageSkillId == 5u &&
+                          ((profile->delivery.feature_flags & 4096) != 0);
         int count = isColossal ? 1 : (beam.is_empowered ? 4 : 3);
         float proj_radius = isColossal
                                 ? data::SkillMechanicsRegistry::Get().GetFloat(5u, 533, "giant_radius", 70.0f)
@@ -1206,7 +1213,7 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
         // 511「无处遁形」已分配时下落弹速单源读取烘焙值；未分配或未烘焙时沿用
         // 基准 1000（与 Baker 步骤 1 写入的引导基准一致），该字面量仅为无档案回退。
         float finalSpeed = 1000.0f;
-        if (beam.skill_id == 5 && profile != nullptr &&
+        if (barrageSkillId == 5u && profile != nullptr &&
             (profile->delivery.feature_flags & 16) != 0) {
           finalSpeed = profile->delivery.speed;
         }

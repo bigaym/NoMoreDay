@@ -701,10 +701,10 @@ TEST_CASE("[Functional] Skill 3 - Node 334 Crush Stun and Armor Shred") {
   auto player = CreateTestPlayer(registry, {{330, 1}, {334, 3}});
   CastBladeFormation(registry, player);
 
-  // 缓存字段一致性：3 点碎岩击晕几率封顶 100%
+  // 缓存字段一致性：3 点碎岩击晕几率 = 数据 33.33%/点 × 3 = 0.9999（旧实现硬编码 pts>=3 时为 1.0）
   const auto *formation = registry.try_get<BladeFormationComponent>(player);
   REQUIRE(formation != nullptr);
-  CHECK(formation->crush_stun_chance == doctest::Approx(1.0f));
+  CHECK(formation->crush_stun_chance == doctest::Approx(0.9999f));
 
   auto enemy = registry.create();
   registry.emplace<EnemyTag>(enemy);
@@ -723,6 +723,33 @@ TEST_CASE("[Functional] Skill 3 - Node 334 Crush Stun and Armor Shred") {
   REQUIRE(!shred->modifiers.empty());
   CHECK(shred->modifiers[0].type == StatType::Armor);
   CHECK(shred->modifiers[0].value == doctest::Approx(-10.0f));
+}
+
+TEST_CASE("[Functional] Skill 3 - Node 311 Infinite Sheath Damage Penalty") {
+  TestSetupScope scope;
+  EnsureSkillMechanics();
+
+  // 说明：311 数据键 damage_penalty=0.40 → 乘子 0.6，与旧硬编码 0.6 数值等价，
+  // 故本用例为特征测试（characterization），锁定「数据键 → 乘子」的映射结果；
+  // 数据驱动性本身由 schema 键名门禁（SkillMechanicsKeySchema）保障。
+  // 点满 311 无尽剑匣：单发伤害降低 40%（乘子 = 1 - 0.40 = 0.6）
+  {
+    entt::registry registry;
+    auto player = CreateTestPlayer(registry, {{311, 1}});
+    CastBladeFormation(registry, player);
+    const auto *formation = registry.try_get<BladeFormationComponent>(player);
+    REQUIRE(formation != nullptr);
+    CHECK(formation->damage_penalty == doctest::Approx(0.6f));
+  }
+  // 未点 311：无伤害惩罚
+  {
+    entt::registry registry;
+    auto player = CreateTestPlayer(registry);
+    CastBladeFormation(registry, player);
+    const auto *formation = registry.try_get<BladeFormationComponent>(player);
+    REQUIRE(formation != nullptr);
+    CHECK(formation->damage_penalty == doctest::Approx(1.0f));
+  }
 }
 
 TEST_CASE("[Functional] Skill 3 - Node 354 Spell Echo Simultaneous Firing") {

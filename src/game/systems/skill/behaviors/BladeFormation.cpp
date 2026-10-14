@@ -150,11 +150,17 @@ struct BladeFormation : SkillBehaviorBase<BladeFormation> {
     }
     formation.current_swords = formation.max_swords;
 
-    // 伤害与单发倍率 (Node 330 巨剑: 1.25f 即基底 0.5f 的 2.5 倍 / +150% 伤害; Node 311: 0.6f 衰减; Node 302: 锋灵 moreMult)
+    // 伤害与单发倍率 (Node 330 巨剑: 1.25f 即基底 0.5f 的 2.5 倍 / +150% 伤害; Node 311: 由数据键 damage_penalty 决定衰减; Node 302: 锋灵 moreMult)
     const float baseDamageScale = formation.has_giant_sword ? 1.25f : 0.5f;
     const bool hasInfiniteSheath =
         HasNodeFlag(profile, specState.infiniteSheath, exec, BladeFormationNodes::InfiniteSheath);
-    formation.damage_penalty = hasInfiniteSheath ? 0.6f : 1.0f;
+    // 311 无尽剑匣：单发伤害降低 N%；数据键为「罚值比例」，故伤害乘子取 1 - 罚值
+    formation.damage_penalty =
+        hasInfiniteSheath
+            ? std::clamp(
+                  1.0f - mech.GetFloat(kSkillId, BladeFormationNodes::InfiniteSheath, "damage_penalty", 0.40f),
+                  0.0f, 1.0f)
+            : 1.0f;
     const float moreMult = profile ? profile->more_damage_mult : (1.0f + 0.10f * static_cast<float>(pts302));
     const float finalDamageScale = baseDamageScale * formation.damage_penalty * moreMult;
 
@@ -163,7 +169,10 @@ struct BladeFormation : SkillBehaviorBase<BladeFormation> {
     formation.taken_phys_pct = (pts333 > 0)
         ? mech.GetFloat(kSkillId, BladeFormationNodes::SwordPressure, "taken_phys_pct_per_point", 5.0f) * static_cast<float>(pts333)
         : 0.0f;
-    formation.crush_stun_chance = (pts334 >= 3) ? 1.0f : (0.3333f * static_cast<float>(pts334));
+    // 334 碎岩：每点 X% 眩晕几率，累计以 100% 封顶（数据 33.33%/点 × 3 点 ≈ 99.99%）
+    formation.crush_stun_chance = std::min(
+        1.0f, (mech.GetFloat(kSkillId, BladeFormationNodes::Crush, "stun_chance_pct_per_point", 33.33f) / 100.0f) *
+                  static_cast<float>(pts334));
     formation.crush_stun_duration = mech.GetFloat(kSkillId, BladeFormationNodes::Crush, "stun_duration", 0.5f);
     formation.ignite_base_duration = mech.GetFloat(kSkillId, BladeFormationNodes::ElementFire, "ignite_duration", 3.0f);
     formation.ignite_duration_mult = 1.0f + (mech.GetFloat(kSkillId, BladeFormationNodes::BlazingDance, "ignite_duration_pct_per_point", 20.0f) / 100.0f) * static_cast<float>(pts371);

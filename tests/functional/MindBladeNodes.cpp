@@ -775,6 +775,71 @@ TEST_CASE("[Functional] MindBlade - 735 孤立增伤按真实敌数判定 (M5)")
   }
 }
 
+// 用例17：710 心流叠加 — More 随专精点数成长（修复 M3：旧实现与点数无关，恒为 5%/层）
+TEST_CASE("[Functional] MindBlade - 710 per-point per-stack more scaling (M3)") {
+  TestSetupScope setup;
+  EnsureSkillMechanics();
+
+  auto tickDamage = [](int pts710) {
+    entt::registry registry;
+    systems::SpatialHashGrid grid(1024, 1024, 64.0f);
+    auto player = CreateTestPlayer(registry, {{710, pts710}});
+    registry.get<CombatStats>(player).crit_chance = 0.0f; // 消除随机暴击，保证可比
+    auto enemy = CreateTestEnemy(registry, 100.0f, 0.0f, 5000.0f);
+    CastMindBlade(registry, player, {100.0f, 0.0f});
+    auto *beam = registry.try_get<BeamChannelComponent>(player);
+    REQUIRE(beam != nullptr);
+    beam->tick_timer = 0.0f;
+    beam->charge_timer = 0.0f;
+    beam->charge_stacks = 4; // 固定满层，隔离每点因子
+    const float hp0 = HpOf(registry, enemy);
+    StepBeam(registry, grid, player, 0.05f);
+    return hp0 - HpOf(registry, enemy);
+  };
+
+  const float onePoint = tickDamage(1);
+  const float fivePoints = tickDamage(5);
+  REQUIRE(onePoint > 0.0f);
+  // 期望比 = (1 + 0.05*5*4) / (1 + 0.05*1*4) = 2.0 / 1.2 ≈ 1.6667
+  CHECK(fivePoints == doctest::Approx(onePoint * (2.0f / 1.2f)).epsilon(0.05));
+}
+
+// 用例18：750 引力坍缩 — 牵引冲量按 tick 间隔折算，与帧长无关（修复 L3）
+TEST_CASE("[Functional] MindBlade - 750 pull impulse is frame-rate independent (L3)") {
+  TestSetupScope setup;
+  EnsureSkillMechanics();
+
+  auto pullImpulse = [](float dt, float &tickIntervalOut) {
+    entt::registry registry;
+    systems::SpatialHashGrid grid(1024, 1024, 64.0f);
+    auto player = CreateTestPlayer(registry, {{750, 4}}); // 4 点 = 100% 拉扯几率
+    auto enemy = CreateTestEnemy(registry, 100.0f, 60.0f, 5000.0f);
+    auto &vel = registry.emplace<Velocity>(enemy);
+    vel.vx = 0.0f;
+    vel.vy = 0.0f;
+    CastMindBlade(registry, player, {100.0f, 0.0f});
+    auto *beam = registry.try_get<BeamChannelComponent>(player);
+    REQUIRE(beam != nullptr);
+    beam->tick_timer = 0.0f;
+    beam->charge_timer = 0.0f;
+    tickIntervalOut = beam->tick_interval;
+    StepBeam(registry, grid, player, dt);
+    return -vel.vy; // 落点(100,0) → 敌人(100,60)：牵引沿 -y，冲量幅值取 -vy
+  };
+
+  float tickShort = 0.0f;
+  float tickLong = 0.0f;
+  const float impulseShort = pullImpulse(0.05f, tickShort);
+  const float impulseLong = pullImpulse(0.10f, tickLong);
+  REQUIRE(impulseShort > 0.0f);
+  REQUIRE(tickShort > 0.0f);
+  CHECK(tickLong == doctest::Approx(tickShort));
+  // 冲量按本次 tick 间隔折算，与帧长无关：dt 翻倍，冲量不应变化（旧实现缺折算会翻倍）
+  CHECK(impulseLong == doctest::Approx(impulseShort).epsilon(0.02f));
+  // 幅度 = pullStrength(默认 150) × tick 间隔
+  CHECK(impulseShort == doctest::Approx(150.0f * tickShort).epsilon(0.05f));
+}
+
 // 用例16：730 次级撕裂以自身中心判定 775 — 次级撕裂中心取 secPos 而非主 cutPos（修复 Major）
 // 对比点：旧实现 applyHit 一律用主 cutPos 算中心距离，位于主落点外圈、却恰好是次级撕裂中心的
 //         敌人会因距 cutPos 远而不挂压制；构造唯一候选保证 730 随机抽取确定性。
