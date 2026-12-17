@@ -20,6 +20,10 @@
     {
       "domain": "monster",
       "path": "monster_modifiers.json"
+    },
+    {
+      "domain": "status_skill",
+      "path": "status_skill_modifiers.json"
     }
   ]
 }

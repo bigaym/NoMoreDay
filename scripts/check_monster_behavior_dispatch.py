@@ -10,7 +10,7 @@ import gen_map_monster_modifier_v2 as gen_map
 REPO_ROOT = Path(__file__).resolve().parent.parent
 MODIFIER_CONTEXT = REPO_ROOT / "src/game/systems/modifier/ModifierContext.hpp"
 MONSTER_AFFIX_SYSTEM = REPO_ROOT / "src/game/systems/combat/MonsterAffixSystem.hpp"
-RUNTIME_GENERATOR = REPO_ROOT / "scripts/gen_modifier_runtime_v2.py"
+RUNTIME_GENERATOR = REPO_ROOT / "scripts/gen_modifier_runtime.py"
 
 OPCODE_RE = re.compile(r"\bMONSTER_BEHAVIOR_[A-Z0-9_]+\b")
 DISPATCH_OPCODE_RE = re.compile(r"ModifierOpCode::(MONSTER_BEHAVIOR_[A-Z0-9_]+)")
@@ -56,7 +56,7 @@ def main() -> int:
     missing_runtime = sorted(expected - runtime_mapped)
     if missing_runtime:
         failures.append(
-            "missing opcode mappings in gen_modifier_runtime_v2.py: "
+            "missing opcode mappings in gen_modifier_runtime.py: "
             + ", ".join(missing_runtime)
         )
 

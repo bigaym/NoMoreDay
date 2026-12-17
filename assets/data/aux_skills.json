@@ -1,0 +1,412 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "id": 1001,
+      "name_key": "多重散射箭",
+      "desc_key": "向前方扇形射出多支箭矢，覆盖大范围敌人。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Physical",
+        "Projectile",
+        "Attack",
+        "Hit"
+      ],
+      "mana_cost": 8.0,
+      "cooldown": 1.5,
+      "base_damage": 6.0,
+      "weapon_damage_mult": 0.7,
+      "added_damage_effectiveness": 0.8,
+      "charge_count": 1,
+      "icon_id": 1001,
+      "delivery": {
+        "kind": "Projectile",
+        "count": 5,
+        "spread_deg": 35.0,
+        "pierce_count": 0,
+        "speed": 900.0,
+        "range": 650.0,
+        "damage_mult": 0.85,
+        "per_level_damage_mult": 0.08,
+        "vfx_id": "vfx_multi_arrow"
+      }
+    },
+    {
+      "id": 1002,
+      "name_key": "弹射穿透箭",
+      "desc_key": "射出可穿透敌人并在墙面与敌人之间弹射的箭矢。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Physical",
+        "Projectile",
+        "Attack",
+        "Hit"
+      ],
+      "mana_cost": 10.0,
+      "cooldown": 2.0,
+      "base_damage": 8.0,
+      "weapon_damage_mult": 0.9,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 1002,
+      "delivery": {
+        "kind": "Projectile",
+        "count": 1,
+        "spread_deg": 0.0,
+        "pierce_count": 2,
+        "wall_bounce_count": 2,
+        "enemy_chain_bounce_count": 2,
+        "speed": 1000.0,
+        "range": 700.0,
+        "damage_mult": 1.1,
+        "per_level_damage_mult": 0.1,
+        "vfx_id": "vfx_ricochet_arrow"
+      }
+    },
+    {
+      "id": 1003,
+      "name_key": "扇形环刃",
+      "desc_key": "掷出多枚回旋环刃，短暂悬停后折返并贯穿敌人。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Physical",
+        "Projectile",
+        "Attack",
+        "Return",
+        "Hit"
+      ],
+      "mana_cost": 12.0,
+      "cooldown": 2.5,
+      "base_damage": 9.0,
+      "weapon_damage_mult": 0.8,
+      "added_damage_effectiveness": 0.9,
+      "charge_count": 1,
+      "icon_id": 1003,
+      "delivery": {
+        "kind": "Boomerang",
+        "count": 3,
+        "spread_deg": 45.0,
+        "hover_duration": 0.25,
+        "speed": 800.0,
+        "range": 600.0,
+        "pierce_count": 99,
+        "damage_mult": 0.9,
+        "return_damage_mult": 0.7,
+        "per_level_damage_mult": 0.08,
+        "vfx_id": "vfx_fan_chakram"
+      }
+    },
+    {
+      "id": 1004,
+      "name_key": "连锁闪电",
+      "desc_key": "释放连锁闪电在敌人之间跳跃，并施加感电。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Lightning",
+        "Spell",
+        "Area",
+        "Hit"
+      ],
+      "mana_cost": 14.0,
+      "cooldown": 2.0,
+      "base_damage": 10.0,
+      "weapon_damage_mult": 0.6,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 1004,
+      "delivery": {
+        "kind": "Chain",
+        "chain_jumps": 5,
+        "chain_range": 220.0,
+        "chain_falloff": 0.15,
+        "damage_mult": 1.2,
+        "per_level_damage_mult": 0.12,
+        "ailment": "Shock",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "vfx_id": "vfx_chain_lightning"
+      }
+    },
+    {
+      "id": 1005,
+      "name_key": "陨石爆弹",
+      "desc_key": "召唤陨石砸击目标点，落地引发炼狱爆裂并留下燃烧地表。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Fire",
+        "Area",
+        "Spell",
+        "Hit"
+      ],
+      "mana_cost": 18.0,
+      "cooldown": 2.5,
+      "base_damage": 12.0,
+      "weapon_damage_mult": 0.8,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 1005,
+      "delivery": {
+        "kind": "Skyfall",
+        "radius": 110.0,
+        "delay": 0.45,
+        "wave_count": 1,
+        "damage_mult": 2.2,
+        "per_level_damage_mult": 0.2,
+        "on_arrive_skill_id": 2001,
+        "vfx_id": "vfx_meteor_fall"
+      }
+    },
+    {
+      "id": 1006,
+      "name_key": "天雷轰顶",
+      "desc_key": "在目标区域召唤多道天雷，分波轰击范围内敌人。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Lightning",
+        "Area",
+        "Spell",
+        "Hit"
+      ],
+      "mana_cost": 22.0,
+      "cooldown": 4.0,
+      "base_damage": 14.0,
+      "weapon_damage_mult": 0.7,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 1006,
+      "delivery": {
+        "kind": "Skyfall",
+        "radius": 130.0,
+        "delay": 0.5,
+        "wave_count": 4,
+        "wave_interval": 0.2,
+        "spread_radius": 160.0,
+        "damage_mult": 1.3,
+        "per_level_damage_mult": 0.12,
+        "ailment": "Shock",
+        "ailment_stacks": 1,
+        "vfx_id": "vfx_thunder_strike"
+      }
+    },
+    {
+      "id": 1007,
+      "name_key": "极寒冰雨",
+      "desc_key": "在目标区域降下寒冰之雨，持续伤害并减速敌人。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Cold",
+        "Area",
+        "Spell",
+        "DamageOverTime"
+      ],
+      "mana_cost": 16.0,
+      "cooldown": 3.5,
+      "base_damage": 7.0,
+      "weapon_damage_mult": 0.3,
+      "added_damage_effectiveness": 0.5,
+      "charge_count": 1,
+      "icon_id": 1007,
+      "delivery": {
+        "kind": "GroundField",
+        "radius": 150.0,
+        "duration": 4.0,
+        "tick_interval": 0.4,
+        "damage_mult": 0.6,
+        "per_level_damage_mult": 0.06,
+        "ailment": "Chill",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "vfx_id": "vfx_ice_rain"
+      }
+    },
+    {
+      "id": 1008,
+      "name_key": "环绕雷球",
+      "desc_key": "召唤环绕自身的雷球，持续电击靠近的敌人。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Lightning",
+        "Spell",
+        "Area",
+        "Hit"
+      ],
+      "mana_cost": 15.0,
+      "cooldown": 3.0,
+      "base_damage": 8.0,
+      "weapon_damage_mult": 0.5,
+      "added_damage_effectiveness": 0.8,
+      "charge_count": 1,
+      "icon_id": 1008,
+      "delivery": {
+        "kind": "Orbit",
+        "count": 3,
+        "orbit_radius": 80.0,
+        "angular_velocity": 180.0,
+        "duration": 5.0,
+        "radius": 24.0,
+        "tick_interval": 0.5,
+        "damage_mult": 0.7,
+        "per_level_damage_mult": 0.07,
+        "ailment": "Shock",
+        "ailment_stacks": 1,
+        "vfx_id": "vfx_orbit_lightning"
+      }
+    },
+    {
+      "id": 1009,
+      "name_key": "烈焰光束",
+      "desc_key": "持续引导烈焰光束扫射敌人，造成火焰伤害。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Fire",
+        "Spell",
+        "Channeled",
+        "Area",
+        "DamageOverTime"
+      ],
+      "mana_cost": 14.0,
+      "cooldown": 2.0,
+      "base_damage": 9.0,
+      "weapon_damage_mult": 0.4,
+      "added_damage_effectiveness": 0.7,
+      "charge_count": 1,
+      "icon_id": 1009,
+      "delivery": {
+        "kind": "Beam",
+        "range": 520.0,
+        "radius": 26.0,
+        "duration": 3.0,
+        "tick_interval": 0.2,
+        "turn_rate": 240.0,
+        "damage_mult": 0.75,
+        "per_level_damage_mult": 0.08,
+        "ailment": "Ignite",
+        "ailment_stacks": 1,
+        "vfx_id": "vfx_flame_beam"
+      }
+    },
+    {
+      "id": 1010,
+      "name_key": "熔岩火柱",
+      "desc_key": "在目标地点喷发熔岩火柱，造成范围爆炸并留下燃烧地表。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Fire",
+        "Area",
+        "Spell",
+        "Hit"
+      ],
+      "mana_cost": 20.0,
+      "cooldown": 3.5,
+      "base_damage": 12.0,
+      "weapon_damage_mult": 0.7,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 1010,
+      "delivery": {
+        "kind": "Nova",
+        "radius": 160.0,
+        "delay": 0.35,
+        "damage_mult": 1.8,
+        "per_level_damage_mult": 0.18,
+        "ailment": "Ignite",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "on_arrive_skill_id": 2002,
+        "vfx_id": "vfx_lava_pillar"
+      }
+    },
+    {
+      "id": 2001,
+      "name_key": "炼狱爆裂",
+      "desc_key": "陨石落地引发的炼狱爆裂，并在原地留下燃烧地表。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Fire",
+        "Area",
+        "Spell",
+        "Hit",
+        "SecondaryHit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 0.0,
+      "charge_count": 1,
+      "icon_id": 2001,
+      "delivery": {
+        "kind": "Nova",
+        "radius": 180.0,
+        "damage_mult": 1.5,
+        "per_level_damage_mult": 0.15,
+        "ailment": "Ignite",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "on_expire_skill_id": 2002,
+        "vfx_id": "vfx_fire_nova_small"
+      }
+    },
+    {
+      "id": 2002,
+      "name_key": "燃烧地表",
+      "desc_key": "炽热地表持续灼烧范围内敌人并施加点燃。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Fire",
+        "Area",
+        "Spell",
+        "DamageOverTime"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 0.0,
+      "charge_count": 1,
+      "icon_id": 2002,
+      "delivery": {
+        "kind": "GroundField",
+        "radius": 120.0,
+        "duration": 3.0,
+        "tick_interval": 0.5,
+        "damage_mult": 0.5,
+        "per_level_damage_mult": 0.05,
+        "ailment": "Ignite",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "vfx_id": "vfx_burning_ground"
+      }
+    },
+    {
+      "id": 2003,
+      "name_key": "涅槃爆焰",
+      "desc_key": "涅槃重生时释放的爆发烈焰，灼烧周围敌人。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Fire",
+        "Area",
+        "Spell",
+        "Hit",
+        "SecondaryHit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 0.0,
+      "charge_count": 1,
+      "icon_id": 2003,
+      "delivery": {
+        "kind": "Nova",
+        "radius": 240.0,
+        "damage_mult": 2.5,
+        "per_level_damage_mult": 0.2,
+        "ailment": "Ignite",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "vfx_id": "vfx_phoenix_burst"
+      }
+    }
+  ]
+}

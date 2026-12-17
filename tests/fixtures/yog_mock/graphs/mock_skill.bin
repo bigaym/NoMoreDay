@@ -1,0 +1,47 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<rule _wid="mock_rule">
+  <triggers>
+    <trigger key="7" name="mock_skill trigger 1001" group="mock">
+      <define-robot-skill-action key="1001">
+        <action class="multi-action">
+          <use-action key="mock_arrow" />
+        </action>
+      </define-robot-skill-action>
+      <use-action key="mock_arrow" />
+    </trigger>
+    <trigger key="9" name="unrelated trigger">
+      <action class="multi-action">
+        <use-action key="mock_unrelated" />
+      </action>
+    </trigger>
+  </triggers>
+  <commons>
+    <common-action key="mock_arrow" name="mock arrow template">
+      <action class="multi-action">
+        <use-action key="mock_chain" />
+      </action>
+    </common-action>
+    <common-action key="mock_chain" name="mock chain template">
+      <action class="multi-action">
+        <use-action key="mock_leaf" />
+      </action>
+    </common-action>
+    <common-action key="mock_leaf" name="mock leaf template">
+      <action class="multi-action" />
+    </common-action>
+    <common-action key="mock_unrelated" name="mock unrelated template">
+      <action class="multi-action" />
+    </common-action>
+    <common-action key="mock_cycle_a" name="mock cycle a">
+      <action class="multi-action">
+        <use-action key="mock_cycle_b" />
+      </action>
+    </common-action>
+    <common-action key="mock_cycle_b" name="mock cycle b">
+      <action class="multi-action">
+        <use-action key="mock_cycle_a" />
+      </action>
+    </common-action>
+  </commons>
+  <components />
+</rule>

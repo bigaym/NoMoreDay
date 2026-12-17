@@ -1,0 +1,7 @@
+<table>
+  <row>
+    <id>9001</id>
+    <name>msgpack_skill</name>
+    <note>离线合成 MessagePack 夹具记录</note>
+  </row>
+</table>

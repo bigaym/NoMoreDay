@@ -2,6 +2,7 @@ import copy
 import json
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -11,7 +12,7 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
-import gen_modifier_runtime_v2  # noqa: E402
+import gen_modifier_runtime  # noqa: E402
 import gen_skill_spec_modifier_contract  # noqa: E402
 import migrate_skill_spec_modifier_slice  # noqa: E402
 import validate_skill_spec_modifiers  # noqa: E402
@@ -122,7 +123,7 @@ class SkillSpecBatch4GateTest(unittest.TestCase):
     def test_batch4_opcodes_registered_in_both_directions(self) -> None:
         # 运行时 OpCode 字典与迁移切片的算子登记必须同时覆盖本批使用的 OpCode。
         for _record_id, _skill, _node, opcode, _value in BATCH4_RECORDS:
-            self.assertIn(opcode, gen_modifier_runtime_v2.OPCODE_VALUES)
+            self.assertIn(opcode, gen_modifier_runtime.OPCODE_VALUES)
             self.assertIn(
                 opcode,
                 migrate_skill_spec_modifier_slice.SUPPORTED_OPCODE_TO_OPERATION,
@@ -328,18 +329,86 @@ class SkillSpecBatch4GateTest(unittest.TestCase):
 
     def _assert_generator_check_passes(self, script_name: str) -> None:
         # 以子进程运行生成器 --check，断言退出码为 0（漂移时生成器返回 1）。
-        # gen_modifier_runtime_v2.py 的 --check 比对的是 gitignore 的本地产物
-        # assets/generated/modifier_runtime_v2.bin：干净检出场下产物不存在，
-        # 须跳过而非误报失败。
-        if script_name == "gen_modifier_runtime_v2.py":
-            artifact = REPO_ROOT / "assets" / "generated" / "modifier_runtime_v2.bin"
-            if not artifact.exists():
-                self.skipTest(f"{artifact} 不存在（未构建），跳过生成器 --check")
+        if script_name == "gen_modifier_runtime.py":
+            # 干净检出不保证生成本地产物：在临时目录先构建，再校验 --check，
+            # 并确认缺失产物时 --check 明确失败而不是跳过或假绿。
+            with tempfile.TemporaryDirectory() as temp_dir:
+                temp_root = Path(temp_dir)
+                output_bin = temp_root / "modifier_runtime_v3.bin"
+                output_debug = temp_root / "modifier_runtime_v3.debug.json"
+                common_args = [
+                    "--input-dir",
+                    str(REPO_ROOT / "assets" / "data" / "modifier_v2"),
+                    "--output-bin",
+                    str(output_bin),
+                    "--output-debug",
+                    str(output_debug),
+                ]
+                build = subprocess.run(
+                    [
+                        sys.executable,
+                        str(SCRIPTS_DIR / script_name),
+                        "--build",
+                        *common_args,
+                    ],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                self.assertEqual(
+                    build.returncode,
+                    0,
+                    f"{script_name} --build 退出码 {build.returncode}\n"
+                    f"stdout:\n{build.stdout}\nstderr:\n{build.stderr}",
+                )
+                check = subprocess.run(
+                    [
+                        sys.executable,
+                        str(SCRIPTS_DIR / script_name),
+                        "--check",
+                        *common_args,
+                    ],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                self.assertEqual(
+                    check.returncode,
+                    0,
+                    f"{script_name} --check 退出码 {check.returncode}\n"
+                    f"stdout:\n{check.stdout}\nstderr:\n{check.stderr}",
+                )
+                output_bin.unlink()
+                missing = subprocess.run(
+                    [
+                        sys.executable,
+                        str(SCRIPTS_DIR / script_name),
+                        "--check",
+                        *common_args,
+                    ],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                )
+                self.assertNotEqual(
+                    missing.returncode,
+                    0,
+                    "缺失运行产物时 --check 必须失败，不能静默通过",
+                )
+            return
         completed = subprocess.run(
             [sys.executable, str(SCRIPTS_DIR / script_name), "--check"],
             cwd=REPO_ROOT,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
         )
         self.assertEqual(
             completed.returncode,
@@ -352,7 +421,7 @@ class SkillSpecBatch4GateTest(unittest.TestCase):
         self._assert_generator_check_passes("gen_skill_spec_modifier_contract.py")
 
     def test_modifier_runtime_generator_check(self) -> None:
-        self._assert_generator_check_passes("gen_modifier_runtime_v2.py")
+        self._assert_generator_check_passes("gen_modifier_runtime.py")
 
 
 if __name__ == "__main__":

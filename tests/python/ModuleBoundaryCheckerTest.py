@@ -31,6 +31,16 @@ def make_fixture_ledger() -> dict[str, object]:
                     "forbidden_include_prefixes": ["game/", "app/"],
                 },
                 {
+                    "path": "src/game/systems/world",
+                    "candidate_target": "NoMoreDayGameWorld",
+                    "candidate_layer": "World",
+                    "forbidden_include_prefixes": [
+                        "app/",
+                        "game/application/persistence/",
+                        "application/persistence/",
+                    ],
+                },
+                {
                     "path": "src/game",
                     "candidate_target": "NoMoreDayGame",
                     "candidate_layer": "Game",
@@ -114,6 +124,7 @@ def _scaffold_repo(root: Path) -> None:
     (root / "src" / "core").mkdir(parents=True)
     (root / "src" / "engine").mkdir(parents=True)
     (root / "src" / "game").mkdir(parents=True)
+    (root / "src" / "game" / "systems" / "world").mkdir(parents=True)
     (root / "src" / "pch.hpp").write_text("#pragma once\n", encoding="utf-8")
 
 
@@ -430,7 +441,7 @@ class ModuleBoundaryCheckerTest(unittest.TestCase):
                 if case == "missing_candidate_roots":
                     del scope["candidate_roots"]
                 elif case == "wrong_game_forbidden_prefixes":
-                    scope["candidate_roots"][2][
+                    scope["candidate_roots"][3][
                         "forbidden_include_prefixes"
                     ] = ["app/", "game/"]
                 elif case == "missing_candidate_layer":

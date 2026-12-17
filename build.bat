@@ -302,23 +302,26 @@ if /i "!ENABLE_PRECHECKS!"=="ON" (
     call :run_quiet_step "Validating assets" "Asset validation failed! Aborting." "python scripts\validate_json.py"
     if errorlevel 1 exit /b 1
 
-    REM UMR safety net: the first two steps are hard gates (version-controlled JSON / C++ contract); the third generates the runtime binary.
-    REM The .bin is a local artifact ignored by .gitignore, so it must not be a hard check; otherwise a clean checkout would always fail.
+    REM UMR safety net: all three steps are read-only --check hard gates.
+    REM The first two validate version-controlled source/contract data; the third recompiles
+    REM the runtime binary in memory and compares it with the local artifact without writing files.
     call :run_quiet_step "Validating Map/Monster modifier generation" "Map/Monster modifier drift detected! Aborting." "python scripts\gen_map_monster_modifier_v2.py --check"
     if errorlevel 1 exit /b 1
 
     call :run_quiet_step "Checking monster behavior dispatch contract" "Monster behavior dispatch contract broken! Aborting." "python scripts\check_monster_behavior_dispatch.py"
     if errorlevel 1 exit /b 1
 
-    REM Skill gates must run before the runtime binary is generated, otherwise already-drifted
-    REM source data gets baked into the .bin. Both steps below are read-only --check gates;
+    REM Skill gates and the runtime freshness check are read-only --check gates and must run
+    REM before any compilation so source data drift is reported instead of baked into artifacts.
     REM run_quiet_step forwards the exit code, the trailing `if errorlevel 1 exit /b 1` is intentional.
     call :run_quiet_step "Validating skill spec modifiers" "Skill spec modifier validation failed! Aborting." "python scripts\validate_skill_spec_modifiers.py --check"
     if errorlevel 1 exit /b 1
     call :run_quiet_step "Checking skill mechanics schema" "Skill mechanics schema check failed! Aborting." "python scripts\gen_skill_mechanics_schema.py --check"
     if errorlevel 1 exit /b 1
 
-    call :run_quiet_step "Generating modifier runtime binary" "Modifier runtime binary generation failed! Aborting." "python scripts\gen_modifier_runtime_v2.py"
+    REM --ensure generates missing local artifacts only in a clean checkout.
+    REM Existing artifacts use read-only --check, so drift fails instead of being overwritten.
+    call :run_quiet_step "Ensuring modifier runtime binary freshness" "Modifier runtime binary is stale or missing! Aborting." "python scripts\gen_modifier_runtime.py --ensure"
     if errorlevel 1 exit /b 1
 ) else (
     echo [Build] Pre-check scripts skipped ^(novalidate^).

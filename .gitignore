@@ -73,6 +73,8 @@ canonical
 # Generated modifier runtime artifacts
 assets/generated/modifier_runtime_v2.bin
 assets/generated/modifier_runtime_v2.debug.json
+assets/generated/modifier_runtime_v3.bin
+assets/generated/modifier_runtime_v3.debug.json
 Snipaste*.png
 
 .opencode/

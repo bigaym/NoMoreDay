@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<table>
+  <row>
+    <id>1001</id>
+    <name>mock_skill</name>
+    <cd>2.5</cd>
+    <effectValue>10|20|30</effectValue>
+    <note>离线合成夹具记录</note>
+  </row>
+  <row>
+    <id>1002</id>
+    <name>mock_secondary</name>
+    <cd>4.0</cd>
+    <effectValue>5</effectValue>
+  </row>
+  <row>
+    <id>2002</id>
+    <name>unrelated_entry</name>
+    <cd>1.0</cd>
+    <effectValue>1</effectValue>
+  </row>
+</table>

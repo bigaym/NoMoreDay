@@ -226,11 +226,11 @@ add_custom_target(GenerateSpecState DEPENDS ${SPECSTATE_GENERATED_HEADERS})
 #
 # NOTE: GLOB_RECURSE is required so the canonical/ subdirectory JSONs are tracked
 # as inputs; a flat glob would silently drop the canonical catalog dependency.
-set(MODIFIER_GEN_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/gen_modifier_runtime_v2.py")
+set(MODIFIER_GEN_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/gen_modifier_runtime.py")
 set(MODIFIER_DATA_DIR "${CMAKE_SOURCE_DIR}/assets/data/modifier_v2")
-set(MODIFIER_BIN_OUTPUT "${CMAKE_SOURCE_DIR}/assets/generated/modifier_runtime_v2.bin")
+set(MODIFIER_BIN_OUTPUT "${CMAKE_SOURCE_DIR}/assets/generated/modifier_runtime_v3.bin")
 set(MODIFIER_DEBUG_OUTPUT
-    "${CMAKE_SOURCE_DIR}/assets/generated/modifier_runtime_v2.debug.json")
+    "${CMAKE_SOURCE_DIR}/assets/generated/modifier_runtime_v3.debug.json")
 
 file(GLOB_RECURSE MODIFIER_JSON_INPUTS CONFIGURE_DEPENDS
     "${MODIFIER_DATA_DIR}/*.json")
@@ -240,7 +240,7 @@ add_custom_command(
     COMMAND Python3::Interpreter ${MODIFIER_GEN_SCRIPT} --build
     WORKING_DIRECTORY ${CMAKE_SOURCE_DIR}
     DEPENDS ${MODIFIER_GEN_SCRIPT} ${MODIFIER_JSON_INPUTS}
-    COMMENT "Building UMR binary blob (modifier_runtime_v2.bin) from JSON assets..."
+    COMMENT "Building UMR binary blob (modifier_runtime_v3.bin) from JSON assets..."
 )
 
 add_custom_target(GenerateModifierRuntime DEPENDS ${MODIFIER_BIN_OUTPUT})

@@ -1,0 +1,107 @@
+{
+  "schema_version": 3,
+  "domain": "status_skill",
+  "records": [
+    {
+      "id": 5003003,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3003
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "Armor",
+          "source_u32": 3003,
+          "param_f32": 0.1
+        },
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "ResistAll",
+          "source_u32": 3003,
+          "param_f32": 10.0
+        }
+      ],
+      "debug": {
+        "name": "Status_FortressStance",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003005,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3005
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "DYNAMIC_SCALE_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByDynamicSource"
+          ],
+          "target": "PhysicalDamage",
+          "source": "MissingHpPercent",
+          "param_f32": 0.01
+        },
+        {
+          "opcode": "STAT_CONVERT_TO_FLAT",
+          "target": "PhysicalDamage",
+          "source": "Dexterity",
+          "param_f32": 1.0
+        }
+      ],
+      "debug": {
+        "name": "Status_BerserkerRage",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003006,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3008
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "target": "DodgeChance",
+          "param_f32": 0.1
+        }
+      ],
+      "debug": {
+        "name": "Status_DodgeAuraChild",
+        "source": "status_skill"
+      }
+    }
+  ]
+}

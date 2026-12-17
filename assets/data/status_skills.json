@@ -1,0 +1,171 @@
+{
+  "schema_version": 1,
+  "status_skills": [
+    {
+      "id": 3001,
+      "key": "status_infernal_touch",
+      "name_key": "炼狱之触",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9001,
+          "listen_event": "OnCrit",
+          "action": "CastSkill",
+          "base_chance": 1.0,
+          "internal_cooldown": 4.0,
+          "cast_skill_id": 2001,
+          "effectiveness": 1.0,
+          "target_mode": "Victim"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3002,
+      "key": "status_static_charge",
+      "name_key": "静电积蓄",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 100,
+      "stack_policy": "AddStackAndRefresh",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9002,
+          "listen_event": "OnMoveDistance",
+          "action": "ModifyStatusStacks",
+          "base_chance": 1.0,
+          "internal_cooldown": 0.0,
+          "target_status_skill_id": 3002,
+          "status_stack_delta": 10,
+          "target_mode": "Self"
+        },
+        {
+          "rule_id": 9003,
+          "listen_event": "OnSkillHit",
+          "action": "CastSkill",
+          "base_chance": 1.0,
+          "internal_cooldown": 0.0,
+          "required_status_skill_id": 3002,
+          "required_min_stacks": 100,
+          "consume_status_stacks": true,
+          "cast_skill_id": 1004,
+          "effectiveness": 1.0,
+          "target_mode": "Victim"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3003,
+      "key": "status_fortress_stance",
+      "name_key": "移动堡垒",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 5,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003003
+      ],
+      "triggers": [],
+      "mechanisms": [
+        {
+          "mechanism_id": 300301,
+          "kind": "StanceAccumulator",
+          "require_stationary": true,
+          "interval": 1.0,
+          "decay_delay": 2.0,
+          "max_stacks": 5,
+          "target_status_skill_id": 3003
+        }
+      ]
+    },
+    {
+      "id": 3004,
+      "key": "status_phoenix_rebirth",
+      "name_key": "凤凰涅槃",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9004,
+          "listen_event": "None",
+          "action": "InterceptLethal",
+          "base_chance": 1.0,
+          "internal_cooldown": 120.0,
+          "restore_hp_pct": 0.5,
+          "cast_skill_id": 2003,
+          "target_mode": "Self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3005,
+      "key": "status_berserker_rage",
+      "name_key": "狂战士之怒",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003005
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3006,
+      "key": "status_dodge_aura",
+      "name_key": "闪避光环",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [
+        {
+          "mechanism_id": 300601,
+          "kind": "AuraEmitter",
+          "radius": 250.0,
+          "interval": 0.25,
+          "decay_delay": 0.0,
+          "max_stacks": 1,
+          "target_status_skill_id": 3008,
+          "target_mode": "SelfAndAllies",
+          "faction": "Player"
+        }
+      ]
+    },
+    {
+      "id": 3008,
+      "key": "status_dodge_aura_child",
+      "name_key": "闪避光环",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "is_aura_child": true,
+      "default_duration": 0.6,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003006
+      ],
+      "triggers": [],
+      "mechanisms": []
+    }
+  ]
+}
