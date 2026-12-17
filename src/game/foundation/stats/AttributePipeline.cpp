@@ -1,4 +1,5 @@
 #include "game/foundation/stats/AttributePipeline.hpp"
+#include "game/foundation/stats/EntityModifierState.hpp"
 #include "core/utils/FrameRateUtils.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
@@ -7,6 +8,7 @@
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/EliteModifierComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
+#include "game/foundation/components/EntityModifierRuntimeComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
@@ -34,6 +36,7 @@
 #include <cmath>
 #include <functional>
 #include <spdlog/spdlog.h>
+#include <tracy/Tracy.hpp>
 #include <vector>
 
 
@@ -157,6 +160,20 @@ static void ApplyModifierDeltaToCalcs(
       calcs[statType].percent_mult *= value;
     }
   }
+}
+
+// 将栈上属性累加缓冲合入属性计算表，保持与 ModifierDelta 路径一致的取值语义。
+static void ApplyStatAccumBufferToCalcs(
+    std::array<StatCalculation, static_cast<size_t>(StatType::Count)> &calcs,
+    const StatAccumBuffer &buffer) {
+  if (buffer.Empty()) {
+    return;
+  }
+  buffer.ForEachTouched([&](const uint32_t i) {
+    calcs[i].flat += buffer.GetFlat(i);
+    calcs[i].percent_add += buffer.GetPercentAdd(i);
+    calcs[i].percent_mult *= buffer.GetPercentMult(i);
+  });
 }
 
 struct AffixContext {
@@ -323,6 +340,7 @@ static float MapPercentPointsBonus(const ModifierDelta &delta, StatType stat) {
 
 void AttributePipeline::Calculate(entt::registry &registry,
                                   entt::entity entity) {
+  ZoneScopedN("AttributePipeline::Calculate");
   auto components = registry.try_get<CombatStats, GlobalModifierComponent, ActiveSkillsComponent, EquipmentComponent, PrimaryStats, MovementStanceComponent>(entity);
   auto* statsPtr = std::get<0>(components);
   if (!statsPtr) return;
@@ -649,6 +667,34 @@ void AttributePipeline::Calculate(entt::registry &registry,
     }
   }
 
+  // UMR v3 Pass 1：实体生效的 Stats 类记录写入属性桶，再计算主属性与派生属性。
+  // 动态来源快照只构建一次，Pass 2 复用同一上下文并填入 pass1 只读快照，
+  // 避免热路径重复读取状态/生命/法力/护盾等组件。
+  ModifierEvalContext umrEvalCtx;
+  const EntityModifierRuntimeComponent *umrRecords = nullptr;
+  bool hasUmrEvalCtx = false;
+  if ((umrRecords =
+           registry.try_get<EntityModifierRuntimeComponent>(entity)) !=
+      nullptr) {
+    auto &modifierRegistry = ModifierRuntimeRegistry::Get();
+    // UMR 数据由加载期或显式 Reload/LoadFromBytes 一次性发布；热路径只读
+    // 无锁快照探针，不再每实体做路径比较或触发文件加载。
+    if (modifierRegistry.IsLoaded()) {
+      ModifierRuntimeState::EvalContextPrefetch prefetch;
+      prefetch.combat = statsPtr;
+      prefetch.equipment = std::get<3>(components);
+      prefetch.stance = std::get<5>(components);
+      ModifierRuntimeState::FillEvalContext(registry, entity, umrEvalCtx,
+                                            nullptr, &prefetch);
+      hasUmrEvalCtx = true;
+      StatAccumBuffer statsBuffer;
+      ModifierEvaluator::EvaluateStatsInto(
+          modifierRegistry, umrRecords->Requests(), umrEvalCtx,
+          ModifierOpCategory::Stats, statsBuffer);
+      ApplyStatAccumBufferToCalcs(calcs, statsBuffer);
+    }
+  }
+
   float str = calcs[static_cast<size_t>(StatType::Strength)].Result();
   float dex = calcs[static_cast<size_t>(StatType::Dexterity)].Result();
   float intel = calcs[static_cast<size_t>(StatType::Intelligence)].Result();
@@ -742,6 +788,33 @@ void AttributePipeline::Calculate(entt::registry &registry,
                     dex * Attribute::DEX_TO_CRIT_CHANCE);
   ApplyStatModifier(calcs, StatType::Accuracy, ModifierMode::Flat,
                     dex * Attribute::DEX_TO_ACCURACY);
+
+  // UMR v3 Pass 2：以 Pass 1 全量终值为只读快照，单跳求值 DynamicStats 记录。
+  // 快照在 Pass 1 派生属性写入后生成；Pass 2 内部不再二次级联，记录顺序无关。
+  std::array<float, static_cast<size_t>(StatType::Count)> pass1_stats{};
+  for (uint32_t i = 0; i < static_cast<uint32_t>(StatType::Count); ++i) {
+    pass1_stats[i] = calcs[i].Result();
+  }
+  if (hasUmrEvalCtx && umrRecords != nullptr) {
+    auto &modifierRegistry = ModifierRuntimeRegistry::Get();
+    umrEvalCtx.pass1_stats = pass1_stats.data();
+    StatAccumBuffer dynamicBuffer;
+    ModifierEvaluator::EvaluateStatsInto(
+        modifierRegistry, umrRecords->Requests(), umrEvalCtx,
+        ModifierOpCategory::DynamicStats, dynamicBuffer);
+    ApplyStatAccumBufferToCalcs(calcs, dynamicBuffer);
+    // effective_* 的契约：导出 Pass 2 单跳后的主属性终值，供 UI/外部读取；
+    // 派生属性（护甲、生命上限、暴击等）仍按 Pass 1 快照计算且不回写级联，
+    // 因此不能把 effective_strength 当作派生属性的反推依据。
+    stats.effective_strength =
+        calcs[static_cast<size_t>(StatType::Strength)].Result();
+    stats.effective_dexterity =
+        calcs[static_cast<size_t>(StatType::Dexterity)].Result();
+    stats.effective_intelligence =
+        calcs[static_cast<size_t>(StatType::Intelligence)].Result();
+    stats.effective_vitality =
+        calcs[static_cast<size_t>(StatType::Vitality)].Result();
+  }
 
   int al = (registry.all_of<EnemyStateComponent>(entity))
                ? registry.get<EnemyStateComponent>(entity).level

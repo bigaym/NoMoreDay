@@ -50,7 +50,7 @@ std::vector<uint8_t> BuildSkillSpecRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_PERCENT_MULT);
-  op.param_u32 = static_cast<uint32_t>(NoMoreDay::StatType::PhysicalDamage);
+  op.target_u32 = static_cast<uint32_t>(NoMoreDay::StatType::PhysicalDamage);
   op.param_f32 = 0.35f;
 
   constexpr uint32_t kSkillWhitelist = 77u;
@@ -65,6 +65,7 @@ std::vector<uint8_t> BuildSkillSpecRuntimeBlob() {
   AppendStruct(blob, op);
   AppendStruct(blob, kSkillWhitelist);
   AppendStruct(blob, kNodeWhitelist);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -102,13 +103,13 @@ std::vector<uint8_t> BuildMixedOpSkillSpecRuntimeBlob() {
   NoMoreDay::ModifierRuntimeOp deliveryOp;
   deliveryOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::SKILL_MANA_COST_MULT);
-  deliveryOp.param_u32 = 1u;
+  deliveryOp.target_u32 = 1u;
   deliveryOp.param_f32 = 0.15f;
 
   NoMoreDay::ModifierRuntimeOp statOp;
   statOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::MANA_COST_MULT);
-  statOp.param_u32 = 1u;
+  statOp.target_u32 = 1u;
   statOp.param_f32 = 0.5f;
 
   constexpr uint32_t kSkillWhitelist = 1u;
@@ -124,6 +125,7 @@ std::vector<uint8_t> BuildMixedOpSkillSpecRuntimeBlob() {
   AppendStruct(blob, statOp);
   AppendStruct(blob, kSkillWhitelist);
   AppendStruct(blob, kNodeWhitelist);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 

@@ -23,7 +23,7 @@ std::vector<uint8_t> CompileModifierFixtureToBytes(const std::string &fixturePat
   const fs::path outDebug = fs::path("bin") / "tmp_modifier_fixture.debug.json";
 
   const std::string command =
-      "python scripts/gen_modifier_runtime_v2.py --input-dir \"" +
+      "python scripts/gen_modifier_runtime.py --input-dir \"" +
       fs::path(fixturePath).generic_string() + "\" --output-bin \"" +
       outBin.generic_string() + "\" --output-debug \"" +
       outDebug.generic_string() + "\" --build > NUL 2>&1";

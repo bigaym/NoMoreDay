@@ -1,5 +1,7 @@
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 
+#include "game/foundation/stats/EntityModifierState.hpp"
+
 #include <algorithm>
 
 namespace NoMoreDay {
@@ -94,6 +96,71 @@ bool MatchesFilters(const ModifierFilter &filter, const ModifierEvalContext &ctx
   return ContainsAnyNode(filter.node_id_whitelist, ctx.active_node_ids);
 }
 
+// v3 过滤器条件判定：required_status_skill_id、condition_flags 与 condition_threshold。
+// 条件语义（AND 组合，全部满足才通过）：
+// - required_status_skill_id != 0：实体必须激活该状态技能（层数 > 0）。
+// - LowHealth：current_hp_pct/100 <= 阈值（阈值 <= 0 时回退设计默认低血线 0.35f），
+//   或 ctx.condition_flags 已置 LowHealth。
+// - FullHealth：current_hp_pct/100 >= 阈值（阈值 <= 0 时视为 1.0 即满血），
+//   或 ctx.condition_flags 已置 FullHealth。
+// - Stationary / Moving / SwordRiding：直接检查 ctx.condition_flags 对应位。
+// - HasBarrier：ctx.condition_flags 置位或 ctx.current_barrier > 0。
+bool MatchesFilterV3Conditions(const ModifierRuntimeFilter &filter,
+                               const ModifierEvalContext &ctx) {
+  if (filter.required_status_skill_id != 0u &&
+      ctx.GetStatusStacks(filter.required_status_skill_id) <= 0) {
+    return false;
+  }
+
+  const uint32_t flags = filter.condition_flags;
+  if (flags == 0u) {
+    return true;
+  }
+
+  const float hpFraction = ctx.current_hp_pct / 100.0f;
+  const float threshold = filter.condition_threshold;
+
+  if (HasConditionFlag(flags, ModifierConditionFlags::LowHealth)) {
+    const bool byThreshold =
+        hpFraction <= (threshold > 0.0f ? threshold : 0.35f);
+    const bool byFlag =
+        HasConditionFlag(ctx.condition_flags, ModifierConditionFlags::LowHealth);
+    if (!byThreshold && !byFlag) {
+      return false;
+    }
+  }
+  if (HasConditionFlag(flags, ModifierConditionFlags::FullHealth)) {
+    const bool byThreshold =
+        hpFraction >= (threshold > 0.0f ? threshold : 1.0f);
+    const bool byFlag =
+        HasConditionFlag(ctx.condition_flags, ModifierConditionFlags::FullHealth);
+    if (!byThreshold && !byFlag) {
+      return false;
+    }
+  }
+  if (HasConditionFlag(flags, ModifierConditionFlags::Stationary) &&
+      !HasConditionFlag(ctx.condition_flags,
+                        ModifierConditionFlags::Stationary)) {
+    return false;
+  }
+  if (HasConditionFlag(flags, ModifierConditionFlags::Moving) &&
+      !HasConditionFlag(ctx.condition_flags, ModifierConditionFlags::Moving)) {
+    return false;
+  }
+  if (HasConditionFlag(flags, ModifierConditionFlags::SwordRiding) &&
+      !HasConditionFlag(ctx.condition_flags,
+                        ModifierConditionFlags::SwordRiding)) {
+    return false;
+  }
+  if (HasConditionFlag(flags, ModifierConditionFlags::HasBarrier) &&
+      !HasConditionFlag(ctx.condition_flags,
+                        ModifierConditionFlags::HasBarrier) &&
+      !(ctx.current_barrier > 0.0f)) {
+    return false;
+  }
+  return true;
+}
+
 bool MatchesFilters(const ModifierRuntimeFilter &filter,
                     const std::span<const uint32_t> skillWhitelist,
                     const std::span<const uint32_t> nodeWhitelist,
@@ -132,7 +199,11 @@ bool MatchesFilters(const ModifierRuntimeFilter &filter,
     return false;
   }
 
-  return ContainsAnyNode(nodeWhitelist, ctx.active_node_ids);
+  if (!ContainsAnyNode(nodeWhitelist, ctx.active_node_ids)) {
+    return false;
+  }
+
+  return MatchesFilterV3Conditions(filter, ctx);
 }
 
 float ReadOr(const std::unordered_map<uint32_t, float> &map,
@@ -215,18 +286,39 @@ ModifierOpCategory CategoryOfOp(const ModifierOpCode opcode) {
   case ModifierOpCode::SKILL_DURATION_FLAT:
   case ModifierOpCode::SKILL_SPEED_MULT:
     return ModifierOpCategory::SkillDelivery;
+  case ModifierOpCode::STAT_CONVERT_TO_FLAT:
+  case ModifierOpCode::STAT_CONVERT_TO_PERCENT_ADD:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_FLAT:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_ADD:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_MULT:
+    return ModifierOpCategory::DynamicStats;
   }
   return ModifierOpCategory::None;
 }
 
-// 施加单条算子：effectivePercentMult 仅替代 ADD_STAT_PERCENT_MULT 的数值
-// （命中运行时覆盖时为滚值，否则为离线模板值）；points 仅作用于技能交付算子，
-// 既有属性/事件/行为算子忽略 points。运行时记录路径与静态记录路径共用本函数，
-// 避免两处 switch 漂移。
+// 属性桶算子判定：仅这些算子可写入 StatAccumBuffer 的 flat/percent_add/percent_mult。
+bool IsStatAccumOpCode(const ModifierOpCode opcode) {
+  switch (opcode) {
+  case ModifierOpCode::ADD_STAT_FLAT:
+  case ModifierOpCode::ADD_STAT_PERCENT_ADD:
+  case ModifierOpCode::ADD_STAT_PERCENT_MULT:
+  case ModifierOpCode::STAT_CONVERT_TO_FLAT:
+  case ModifierOpCode::STAT_CONVERT_TO_PERCENT_ADD:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_FLAT:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_ADD:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_MULT:
+    return true;
+  default:
+    return false;
+  }
+}
+
+// 施加单条非属性桶算子：effectivePercentMult 替代 ADD_STAT_PERCENT_MULT 数值
+// （命中运行时覆盖时为滚值，否则为离线模板值）；scale 为该算子的幅度缩放因子
+// （旧路径技能交付算子传节点点数，v3 flags 路径传按 flags 解析的缩放值）。
 void ApplyOp(const ModifierOpCode opcode, const uint32_t paramU32,
-             const float paramF32, const uint16_t points,
+             const float paramF32, const float scale,
              const float effectivePercentMult, ModifierDelta &out) {
-  const float pts = static_cast<float>(points);
   switch (opcode) {
   case ModifierOpCode::ADD_STAT_FLAT:
     out.AddFlat(paramU32, paramF32);
@@ -283,53 +375,173 @@ void ApplyOp(const ModifierOpCode opcode, const uint32_t paramU32,
   // 不截断，每点幅度按线性外推，节点点数上限由加点/存档校验层保证；此处截断
   // 反而会掩盖加点越界错误。三个算子共用此语义。
   case ModifierOpCode::SKILL_MORE_DAMAGE_MULT:
-    out.AddSkillMoreDamageMult(paramU32, 1.0f + paramF32 * pts);
+    out.AddSkillMoreDamageMult(paramU32, 1.0f + paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_COOLDOWN_FLAT:
-    out.AddSkillCooldownFlat(paramU32, paramF32 * pts);
+    out.AddSkillCooldownFlat(paramU32, paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_COOLDOWN_MULT:
-    out.AddSkillCooldownMult(paramU32, 1.0f + paramF32 * pts);
+    out.AddSkillCooldownMult(paramU32, 1.0f + paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_CHARGES_ADD:
-    out.AddSkillCharges(paramU32, static_cast<int>(paramF32 * pts));
+    out.AddSkillCharges(paramU32, static_cast<int>(paramF32 * scale));
     break;
   case ModifierOpCode::SKILL_BONUS_CRIT:
-    out.AddSkillBonusCrit(paramU32, paramF32 * pts);
+    out.AddSkillBonusCrit(paramU32, paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_AREA_MULT:
-    out.AddSkillAreaMult(paramU32, 1.0f + paramF32 * pts);
+    out.AddSkillAreaMult(paramU32, 1.0f + paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_MANA_COST_MULT:
     // 仅法耗下限 0：负数法力消耗物理上无意义；该下限不构成对其余交付算子的截断。
-    out.AddManaCostMultiplier(paramU32, std::max(0.0f, 1.0f - paramF32 * pts));
+    out.AddManaCostMultiplier(paramU32, std::max(0.0f, 1.0f - paramF32 * scale));
     break;
   case ModifierOpCode::SKILL_PROJECTILES_ADD:
-    out.AddSkillProjectiles(paramU32, static_cast<int>(paramF32 * pts));
+    out.AddSkillProjectiles(paramU32, static_cast<int>(paramF32 * scale));
     break;
   case ModifierOpCode::SKILL_MANA_COST_FLAT:
-    out.AddSkillManaCostFlat(paramU32, paramF32 * pts);
+    out.AddSkillManaCostFlat(paramU32, paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_BONUS_CRIT_DAMAGE:
-    out.AddSkillBonusCritDamage(paramU32, paramF32 * pts);
+    out.AddSkillBonusCritDamage(paramU32, paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_RANGE_MULT:
-    out.AddSkillRangeMult(paramU32, 1.0f + paramF32 * pts);
+    out.AddSkillRangeMult(paramU32, 1.0f + paramF32 * scale);
     break;
   // Batch 2 交付算子：持续时间每点秒数按加性缩放，弹速每点相对偏移按
   // 1 + param_f32 * pts 线性外推为乘性系数；同样不做上限截断，
   // 数值下限（如持续时间/弹速不为负）由消费端负责。
   case ModifierOpCode::SKILL_DURATION_FLAT:
-    out.AddSkillDurationFlat(paramU32, paramF32 * pts);
+    out.AddSkillDurationFlat(paramU32, paramF32 * scale);
     break;
   case ModifierOpCode::SKILL_SPEED_MULT:
-    out.AddSkillSpeedMult(paramU32, 1.0f + paramF32 * pts);
+    out.AddSkillSpeedMult(paramU32, 1.0f + paramF32 * scale);
+    break;
+  default:
     break;
   }
 }
 
-// 对单条 registry 记录做 filter 匹配并按类别掩码累积算子。
-// request 非空时，其 overrides 仅作用于 op.param_u32 == target_stat 的乘算算子。
+// 按 op.flags 解析运行时缩放因子（零堆、零分配）。
+// 语义按计划 §2.1 伪代码：多个 flag 同时存在时按 NodePoints -> StatusStacks ->
+// DynamicSource 顺序依次覆盖（后置 flag 优先）；无 flag 返回 1.0f。
+float ResolveOpScale(const ModifierRuntimeOp &op,
+                     const ModifierRuntimeFilter &filter,
+                     const ModifierEvalContext &ctx,
+                     const std::span<const uint32_t> nodeWhitelist) {
+  float scale = 1.0f;
+  if (HasOpFlag(op.flags, ModifierOpFlags::ScaleByNodePoints)) {
+    scale = static_cast<float>(ctx.ResolveEffectivePoints(nodeWhitelist));
+  }
+  if (HasOpFlag(op.flags, ModifierOpFlags::ScaleByStatusStacks)) {
+    scale = static_cast<float>(ctx.GetStatusStacks(op.source_u32));
+  }
+  if (HasOpFlag(op.flags, ModifierOpFlags::ScaleByDynamicSource)) {
+    // 52..54 号动态源 OpCode 在 ApplyStatOpCore 内已按动态源缩放一次，
+    // 此处跳过以避免同一动态源被重复乘算；仅普通 Op 通过该 Flag 缩放。
+    const auto opcode = static_cast<ModifierOpCode>(op.opcode);
+    const bool dynamic_source_opcode =
+        opcode == ModifierOpCode::DYNAMIC_SCALE_STAT_FLAT ||
+        opcode == ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_ADD ||
+        opcode == ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_MULT;
+    if (!dynamic_source_opcode) {
+      // ActiveStatusStacks 源按 filter.required_status_skill_id 取层数，其余源忽略该参数。
+      scale = ctx.GetDynamicSourceValue(op.source_u32,
+                                        filter.required_status_skill_id);
+    }
+  }
+  return scale;
+}
+
+// 属性桶算子核心实现（模板复用：同时供零堆 StatAccumBuffer 与 ModifierDelta 兼容路径使用）。
+// Out 需提供 AddFlatRaw / AddPercentAddRaw / MultiplyPercentMultRaw。
+template <typename Out>
+void ApplyStatOpCore(const ModifierRuntimeOp &op, const float scale,
+                     const ModifierRecordRequest *request,
+                     const uint32_t statusSkillId, const ModifierEvalContext &ctx,
+                     Out &out) {
+  const ModifierOpCode opcode = static_cast<ModifierOpCode>(op.opcode);
+  switch (opcode) {
+  case ModifierOpCode::ADD_STAT_FLAT:
+    out.AddFlatRaw(op.target_u32, op.param_f32 * scale);
+    break;
+  case ModifierOpCode::ADD_STAT_PERCENT_ADD:
+    out.AddPercentAddRaw(op.target_u32, op.param_f32 * scale);
+    break;
+  case ModifierOpCode::ADD_STAT_PERCENT_MULT: {
+    // request override 只替换乘算算子数值，且不参与 flags 缩放（与既有 API 一致）。
+    bool overridden = false;
+    float value = op.param_f32;
+    if (request != nullptr && request->override_percent_mult &&
+        (request->target_stat == kAllStatTargets ||
+         request->target_stat == op.target_u32)) {
+      value = request->param_f32;
+      overridden = true;
+    }
+    if (!overridden) {
+      value *= scale;
+    }
+    out.MultiplyPercentMultRaw(op.target_u32, 1.0f + value);
+    break;
+  }
+  case ModifierOpCode::STAT_CONVERT_TO_FLAT:
+  case ModifierOpCode::STAT_CONVERT_TO_PERCENT_ADD: {
+    // 读取 Pass 1 只读快照；空指针或源越界时安全跳过（视为 0 贡献）。
+    if (ctx.pass1_stats == nullptr ||
+        op.source_u32 >= Detail::kStatAccumCount) {
+      break;
+    }
+    const float delta = ctx.pass1_stats[op.source_u32] * op.param_f32 * scale;
+    if (opcode == ModifierOpCode::STAT_CONVERT_TO_FLAT) {
+      out.AddFlatRaw(op.target_u32, delta);
+    } else {
+      out.AddPercentAddRaw(op.target_u32, delta);
+    }
+    break;
+  }
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_FLAT:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_ADD:
+  case ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_MULT: {
+    const float sourceValue =
+        ctx.GetDynamicSourceValue(op.source_u32, statusSkillId);
+    const float delta = sourceValue * op.param_f32 * scale;
+    if (opcode == ModifierOpCode::DYNAMIC_SCALE_STAT_FLAT) {
+      out.AddFlatRaw(op.target_u32, delta);
+    } else if (opcode == ModifierOpCode::DYNAMIC_SCALE_STAT_PERCENT_ADD) {
+      out.AddPercentAddRaw(op.target_u32, delta);
+    } else {
+      // 54：按 (1 + delta) 叠乘进 percent_mult 桶。
+      out.MultiplyPercentMultRaw(op.target_u32, 1.0f + delta);
+    }
+    break;
+  }
+  default:
+    break;
+  }
+}
+
+// ModifierDelta 属性桶适配器：让旧 API 与新零堆入口共享同一算子核心逻辑。
+struct DeltaStatAccum {
+  ModifierDelta &delta;
+
+  void AddFlatRaw(const uint32_t statType, const float value) {
+    delta.flat[statType] += value;
+  }
+  void AddPercentAddRaw(const uint32_t statType, const float value) {
+    delta.percent_add[statType] += value;
+  }
+  void MultiplyPercentMultRaw(const uint32_t statType, const float factor) {
+    const auto it = delta.percent_mult.find(statType);
+    if (it == delta.percent_mult.end()) {
+      delta.percent_mult.emplace(statType, factor);
+      return;
+    }
+    it->second *= factor;
+  }
+};
+
+// 对单条 registry 记录做 v3 filter 匹配并按类别掩码累积到 ModifierDelta。
+// request 非空时，其 overrides 仅作用于 op.target_u32 == target_stat 的乘算算子。
 void EvaluateRuntimeRecord(const ModifierRuntimeRegistry &registry,
                            const ModifierRuntimeRecord &record,
                            const ModifierEvalContext &ctx,
@@ -352,22 +564,90 @@ void EvaluateRuntimeRecord(const ModifierRuntimeRegistry &registry,
     return;
   }
 
+  const float pointsScale = static_cast<float>(effectivePoints);
+  DeltaStatAccum statOut{out};
   for (const auto &op : registry.GetOps(record)) {
     const ModifierOpCode opcode = static_cast<ModifierOpCode>(op.opcode);
     if (!HasOpCategory(categories, CategoryOfOp(opcode))) {
       continue;
     }
 
-    float effectivePercentMult = op.param_f32;
-    if (request != nullptr && request->override_percent_mult &&
-        opcode == ModifierOpCode::ADD_STAT_PERCENT_MULT &&
-        (request->target_stat == kAllStatTargets ||
-         request->target_stat == op.param_u32)) {
-      effectivePercentMult = request->param_f32;
+    const float flagsScale = ResolveOpScale(op, *filter, ctx, nodeWhitelist);
+    if (IsStatAccumOpCode(opcode)) {
+      if (flagsScale == 0.0f) {
+        continue;
+      }
+      const float statScale = op.flags != 0u ? flagsScale : 1.0f;
+      ApplyStatOpCore(op, statScale, request, filter->required_status_skill_id,
+                      ctx, statOut);
+      continue;
     }
 
-    ApplyOp(opcode, op.param_u32, op.param_f32, effectivePoints,
-            effectivePercentMult, out);
+    if (op.flags != 0u && flagsScale == 0.0f) {
+      continue;
+    }
+    const float nonStatScale =
+        op.flags != 0u
+            ? flagsScale
+            : (IsSkillDeliveryOpCode(opcode) ? pointsScale : 1.0f);
+    ApplyOp(opcode, op.target_u32, op.param_f32, nonStatScale, op.param_f32,
+            out);
+  }
+}
+
+// 单条记录的零堆属性桶求值：不分配任何堆内存，只写入 StatAccumBuffer。
+void EvaluateRuntimeRecordStats(const ModifierRuntimeRegistry &registry,
+                                const ModifierRuntimeRecord &record,
+                                const ModifierEvalContext &ctx,
+                                const ModifierRecordRequest *request,
+                                const ModifierOpCategory categories,
+                                StatAccumBuffer &out) {
+  // 记录若不含本次请求类别（Stats / DynamicStats）的算子，直接跳过，
+  // 避免两阶段求值中为无关记录重复做过滤器与状态层数判定。
+  const auto ops = registry.GetOps(record);
+  bool hasCategoryOp = false;
+  for (const auto &op : ops) {
+    if (HasOpCategory(categories,
+                      CategoryOfOp(static_cast<ModifierOpCode>(op.opcode)))) {
+      hasCategoryOp = true;
+      break;
+    }
+  }
+  if (!hasCategoryOp) {
+    return;
+  }
+  const ModifierRuntimeFilter *filter = registry.GetFilter(record);
+  if (filter == nullptr) {
+    return;
+  }
+  const auto skillWhitelist = registry.GetSkillWhitelist(*filter);
+  const auto nodeWhitelist = registry.GetNodeWhitelist(*filter);
+  if (!MatchesFilters(*filter, skillWhitelist, nodeWhitelist, ctx)) {
+    return;
+  }
+  // 与 ModifierDelta 路径保持一致：记录级有效点数为 0（白名单节点全未加点）
+  // 时整条记录跳过，避免两条入口对同一 ctx 给出不同结果。
+  if (ResolveEffectivePoints(nodeWhitelist, ctx) == 0) {
+    return;
+  }
+  // 复用首轮取得的算子 span，避免同一记录重复查找快照。
+  for (const auto &op : ops) {
+    const ModifierOpCode opcode = static_cast<ModifierOpCode>(op.opcode);
+    if (!HasOpCategory(categories, CategoryOfOp(opcode))) {
+      continue;
+    }
+    if (!IsStatAccumOpCode(opcode)) {
+      continue;
+    }
+    float statScale = 1.0f;
+    if (op.flags != 0u) {
+      statScale = ResolveOpScale(op, *filter, ctx, nodeWhitelist);
+      if (statScale == 0.0f) {
+        continue;
+      }
+    }
+    ApplyStatOpCore(op, statScale, request, filter->required_status_skill_id,
+                    ctx, out);
   }
 }
 
@@ -646,8 +926,11 @@ ModifierDelta ModifierEvaluator::Evaluate(
       continue;
     }
     for (const auto &op : record.ops) {
-      ApplyOp(op.opcode, op.param_u32, op.param_f32, effectivePoints,
-              op.param_f32, out);
+      const float opScale = IsSkillDeliveryOpCode(op.opcode)
+                                ? static_cast<float>(effectivePoints)
+                                : 1.0f;
+      ApplyOp(op.opcode, op.param_u32, op.param_f32, opScale, op.param_f32,
+              out);
     }
   }
   return out;
@@ -682,6 +965,76 @@ ModifierDelta ModifierEvaluator::Evaluate(
     EvaluateRuntimeRecord(registry, *record, ctx, nullptr, categories, out);
   }
   return out;
+}
+
+void ModifierEvaluator::EvaluateStatsInto(
+    const ModifierRuntimeRegistry &registry,
+    const std::span<const ModifierRecordRequest> requests,
+    const ModifierEvalContext &ctx, const ModifierOpCategory categories,
+    StatAccumBuffer &out) {
+  for (const auto &request : requests) {
+    const ModifierRuntimeRecord *record =
+        registry.FindRecordById(request.record_id);
+    if (record == nullptr) {
+      continue;
+    }
+    EvaluateRuntimeRecordStats(registry, *record, ctx, &request, categories,
+                               out);
+  }
+}
+
+void ModifierEvaluator::EvaluateStatsInto(
+    const ModifierRuntimeRegistry &registry,
+    const std::span<const uint32_t> recordIds, const ModifierEvalContext &ctx,
+    const ModifierOpCategory categories, StatAccumBuffer &out) {
+  for (const uint32_t recordId : recordIds) {
+    const ModifierRuntimeRecord *record =
+        registry.FindRecordById(recordId);
+    if (record == nullptr) {
+      continue;
+    }
+    EvaluateRuntimeRecordStats(registry, *record, ctx, nullptr, categories,
+                               out);
+  }
+}
+
+ModifierDelta ModifierEvaluator::EvaluateForEntity(
+    const ModifierRuntimeRegistry &registry, entt::registry &entityRegistry,
+    const entt::entity target,
+    const std::span<const ModifierRecordRequest> requests,
+    const ModifierOpCategory categories) {
+  // 线程局部上下文复用容器容量；每次调用由 FillEvalContext 完整覆盖当前状态。
+  static thread_local ModifierEvalContext ctx;
+  ModifierRuntimeState::FillEvalContext(entityRegistry, target, ctx, nullptr);
+  return Evaluate(registry, requests, ctx, categories);
+}
+
+ModifierDelta ModifierEvaluator::EvaluateForEntity(
+    const ModifierRuntimeRegistry &registry, entt::registry &entityRegistry,
+    const entt::entity target, const std::span<const uint32_t> recordIds,
+    const ModifierOpCategory categories) {
+  static thread_local ModifierEvalContext ctx;
+  ModifierRuntimeState::FillEvalContext(entityRegistry, target, ctx, nullptr);
+  return Evaluate(registry, recordIds, ctx, categories);
+}
+
+void ModifierEvaluator::EvaluateStatsIntoForEntity(
+    const ModifierRuntimeRegistry &registry, entt::registry &entityRegistry,
+    const entt::entity target,
+    const std::span<const ModifierRecordRequest> requests,
+    const ModifierOpCategory categories, StatAccumBuffer &out) {
+  static thread_local ModifierEvalContext ctx;
+  ModifierRuntimeState::FillEvalContext(entityRegistry, target, ctx, nullptr);
+  EvaluateStatsInto(registry, requests, ctx, categories, out);
+}
+
+void ModifierEvaluator::EvaluateStatsIntoForEntity(
+    const ModifierRuntimeRegistry &registry, entt::registry &entityRegistry,
+    const entt::entity target, const std::span<const uint32_t> recordIds,
+    const ModifierOpCategory categories, StatAccumBuffer &out) {
+  static thread_local ModifierEvalContext ctx;
+  ModifierRuntimeState::FillEvalContext(entityRegistry, target, ctx, nullptr);
+  EvaluateStatsInto(registry, recordIds, ctx, categories, out);
 }
 
 float ModifierEvaluator::ApplyStat(const float baseValue, const uint32_t statType,

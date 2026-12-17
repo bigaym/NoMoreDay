@@ -6,6 +6,8 @@
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EliteModifierComponents.hpp"
+#include "game/foundation/components/DynamicStatWatchComponent.hpp"
+#include "game/foundation/components/EntityModifierRuntimeComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
@@ -23,7 +25,9 @@
 #include "game/contracts/impl/CombatTelemetry.hpp"
 #include "game/contracts/impl/CombatAntiMeta.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
+#include "game/foundation/stats/EntityModifierState.hpp"
 #include "game/foundation/utils/MonsterScaling.hpp"
+#include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include <Taskflow/algorithm/for_each.hpp>
 #include <Taskflow/taskflow.hpp>
 #include <algorithm>
@@ -551,6 +555,229 @@ void StatsSystem::update(entt::registry &registry) {
     Recalculate(registry, entity);
   }
   registry.clear<StatsDirty>();
+}
+
+void StatsSystem::UpdateDynamicWatches(entt::registry &registry, float dt) {
+  constexpr float kCheckIntervalSeconds = 0.2f;
+  auto view = registry.view<DynamicStatWatchComponent>();
+  for (auto entity : view) {
+    auto &watch = view.get<DynamicStatWatchComponent>(entity);
+    if (watch.watch_mask == 0) {
+      continue;
+    }
+
+    watch.check_timer -= dt;
+    if (watch.check_timer > 0.0f) {
+      continue;
+    }
+    watch.check_timer = kCheckIntervalSeconds;
+
+    const auto snapshot =
+        ModifierRuntimeState::ReadEntityDynamicSnapshot(registry, entity);
+    const uint32_t mask = watch.watch_mask;
+    const bool watchesHp =
+        (mask & (DynamicStatWatch::kWatchMissingHpPercent |
+                 DynamicStatWatch::kWatchCurrentHpPercent)) != 0u;
+    const bool watchesCondition =
+        (mask & DynamicStatWatch::kWatchConditionMask) != 0u;
+    const bool watchesMana =
+        (mask & DynamicStatWatch::kWatchCurrentMana) != 0u;
+    const bool watchesBarrier =
+        (mask & (DynamicStatWatch::kWatchCurrentBarrier |
+                 DynamicStatWatch::kWatchHasBarrier)) != 0u;
+    const bool watchesStatus =
+        (mask & DynamicStatWatch::kWatchActiveStatusStacks) != 0u;
+    const bool watchesAura =
+        (mask & DynamicStatWatch::kWatchActiveAuraCount) != 0u;
+
+    // 千分之一刻度定点值：避免 1% floor 档位漏检，同时保持 POD 紧凑。
+    const auto quantizeMilli = [](const float value) -> int32_t {
+      if (!std::isfinite(value)) {
+        return 0;
+      }
+      const double scaled = std::llround(
+          static_cast<double>(std::clamp(value, -2000000.0f, 2000000.0f)) *
+          1000.0);
+      return static_cast<int32_t>(scaled);
+    };
+
+    bool changed = false;
+
+    const float hpPct = snapshot.hp_pct;
+    const float prevHpPct = watch.last_hp_pct;
+    // 负值/非有限值/次正规位模式（兼容旧 int32 哨兵别名）均视为未初始化。
+    const bool hasPrevHp = std::isfinite(prevHpPct) &&
+                           (prevHpPct == 0.0f || prevHpPct >= 1e-30f) &&
+                           prevHpPct <= 100.0f;
+    const bool watchesHpThreshold =
+        watchesCondition &&
+        (mask & (DynamicStatWatch::kWatchLowHealth |
+                 DynamicStatWatch::kWatchFullHealth)) != 0u;
+    if (watchesHp) {
+      if (!hasPrevHp) {
+        watch.last_hp_pct = hpPct;
+      } else if (prevHpPct != hpPct) {
+        watch.last_hp_pct = hpPct;
+        changed = true;
+      }
+    } else if (!hasPrevHp) {
+      // 即使只监听条件位，也需要上一次生命值用于精确阈值跨越判定。
+      watch.last_hp_pct = hpPct;
+    }
+
+    if (watchesMana) {
+      const int32_t value = quantizeMilli(snapshot.mana);
+      if (watch.last_mana_bucket < 0) {
+        watch.last_mana_bucket = value;
+      } else if (watch.last_mana_bucket != value) {
+        watch.last_mana_bucket = value;
+        changed = true;
+      }
+    }
+
+    if (watchesBarrier) {
+      const int32_t value = quantizeMilli(snapshot.barrier);
+      if (watch.last_barrier_bucket < 0) {
+        watch.last_barrier_bucket = value;
+      } else if (watch.last_barrier_bucket != value) {
+        watch.last_barrier_bucket = value;
+        changed = true;
+      }
+    }
+
+    if (watchesCondition) {
+      // 仅比较 watch_mask 声明的条件位；Low/Full 位按默认血线（35%/99.999%）
+      // 精确比较，自定义 condition_threshold 的跨越另行精确判定并合并置脏。
+      const uint32_t conditionMask =
+          (mask & DynamicStatWatch::kWatchConditionMask) >>
+          DynamicStatWatch::kWatchConditionShift;
+      const uint32_t currentFlags = snapshot.condition_flags & conditionMask;
+      const uint32_t previousFlags =
+          watch.last_condition_flags == 0xFFFFFFFFu
+              ? 0xFFFFFFFFu
+              : (watch.last_condition_flags & conditionMask);
+      if (previousFlags == 0xFFFFFFFFu) {
+        watch.last_condition_flags = snapshot.condition_flags;
+      } else if (previousFlags != currentFlags) {
+        watch.last_condition_flags = snapshot.condition_flags;
+        changed = true;
+      }
+    }
+
+    // 精确阈值跨越：按 UMR 记录 filter 中的 condition_threshold（HP 百分比若
+    // 未配置则回退默认 35% / 99.999%）与上一次生命值浮点值直接比较，
+    // 只有真实跨越边界才置脏；多个不同阈值记录分别判定，避免合并 OR 后
+    // 错过中间阈值。即使 watch_mask 未声明条件位，只要监听 Low/Full 阈值位
+    // 或条件位对比未置脏，也在这里兜底判定。
+    if (watchesHpThreshold && hasPrevHp && !changed) {
+      auto crossedLow = [&](const float thresholdPct) {
+        return (prevHpPct <= thresholdPct) != (hpPct <= thresholdPct);
+      };
+      auto crossedFull = [&](const float thresholdPct) {
+        return (prevHpPct >= thresholdPct) != (hpPct >= thresholdPct);
+      };
+      const bool watchLow =
+          (mask & DynamicStatWatch::kWatchLowHealth) != 0u;
+      const bool watchFull =
+          (mask & DynamicStatWatch::kWatchFullHealth) != 0u;
+
+      bool crossed = false;
+      bool sawLowRecord = false;
+      bool sawFullRecord = false;
+      if (const auto *umr =
+              registry.try_get<EntityModifierRuntimeComponent>(entity);
+          umr != nullptr) {
+        const auto &runtimeRegistry = ModifierRuntimeRegistry::Get();
+        if (runtimeRegistry.IsLoaded()) {
+          for (const auto &request : umr->Requests()) {
+            const auto *record = runtimeRegistry.FindRecordById(request.record_id);
+            const auto *filter =
+                record != nullptr ? runtimeRegistry.GetFilter(*record) : nullptr;
+            if (filter == nullptr) {
+              continue;
+            }
+            const uint32_t conditionFlags = filter->condition_flags;
+            if (watchLow &&
+                (conditionFlags &
+                 static_cast<uint32_t>(ModifierConditionFlags::LowHealth)) !=
+                    0u) {
+              sawLowRecord = true;
+              const float thresholdPct =
+                  filter->condition_threshold > 0.0f
+                      ? filter->condition_threshold * 100.0f
+                      : ModifierRuntimeState::kLowHealthThresholdPct;
+              crossed = crossed || crossedLow(thresholdPct);
+            }
+            if (watchFull &&
+                (conditionFlags &
+                 static_cast<uint32_t>(ModifierConditionFlags::FullHealth)) !=
+                    0u) {
+              sawFullRecord = true;
+              const float thresholdPct =
+                  filter->condition_threshold > 0.0f
+                      ? filter->condition_threshold * 100.0f
+                      : ModifierRuntimeState::kFullHealthThresholdPct;
+              crossed = crossed || crossedFull(thresholdPct);
+            }
+          }
+        }
+      }
+      // 无 UMR 记录时回退默认阈值，保证独立监听组件仍能精确跨越。
+      if (watchLow && !sawLowRecord) {
+        crossed = crossed ||
+                  crossedLow(ModifierRuntimeState::kLowHealthThresholdPct);
+      }
+      if (watchFull && !sawFullRecord) {
+        crossed = crossed ||
+                  crossedFull(ModifierRuntimeState::kFullHealthThresholdPct);
+      }
+      if (crossed) {
+        changed = true;
+      }
+    }
+    if (!watchesHp) {
+      watch.last_hp_pct = hpPct;
+    }
+
+    if (watchesStatus || watchesAura) {
+      // 状态栈签名：覆盖 active_statuses 有效项 + 溢出计数，顺序稳定。
+      uint32_t signature = 2166136261u;
+      const auto mix = [&signature](const uint32_t v) {
+        signature ^= v;
+        signature *= 16777619u;
+      };
+      mix(snapshot.active_status_count);
+      for (uint8_t i = 0; i < snapshot.active_status_count; ++i) {
+        mix(snapshot.active_statuses[i].status_skill_id);
+        mix(static_cast<uint32_t>(
+            static_cast<int32_t>(snapshot.active_statuses[i].stacks)));
+      }
+      mix(snapshot.overflow_status_count);
+      mix(static_cast<uint32_t>(snapshot.active_aura_count));
+
+      if (watchesStatus) {
+        if (watch.last_status_signature == 0xFFFFFFFFu) {
+          watch.last_status_signature = signature;
+        } else if (watch.last_status_signature != signature) {
+          watch.last_status_signature = signature;
+          changed = true;
+        }
+      }
+      if (watchesAura) {
+        const uint32_t aura = snapshot.active_aura_count;
+        if (watch.last_aura_count == 0xFFFFFFFFu) {
+          watch.last_aura_count = aura;
+        } else if (watch.last_aura_count != aura) {
+          watch.last_aura_count = aura;
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      registry.get_or_emplace<StatsDirty>(entity);
+    }
+  }
 }
 
 void StatsSystem::UpdateBuffs(entt::registry &registry, float dt) {

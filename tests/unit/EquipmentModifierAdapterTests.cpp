@@ -50,7 +50,7 @@ std::vector<uint8_t> BuildSkillLevelRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_SKILL_LEVEL);
-  op.param_u32 = 1u;
+  op.target_u32 = 1u;
   op.param_f32 = 2.0f;
 
   const uint32_t skillWhitelist = 1u;
@@ -63,6 +63,7 @@ std::vector<uint8_t> BuildSkillLevelRuntimeBlob() {
   AppendStruct(blob, filter);
   AppendStruct(blob, op);
   AppendStruct(blob, skillWhitelist);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -97,7 +98,7 @@ std::vector<uint8_t> BuildManaCostRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(NoMoreDay::ModifierOpCode::MANA_COST_MULT);
-  op.param_u32 = 1u; // 目标技能 1
+  op.target_u32 = 1u; // 目标技能 1
   op.param_f32 = 0.9f;
 
   const uint32_t skillWhitelist = 1u;
@@ -110,6 +111,7 @@ std::vector<uint8_t> BuildManaCostRuntimeBlob() {
   AppendStruct(blob, filter);
   AppendStruct(blob, op);
   AppendStruct(blob, skillWhitelist);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 

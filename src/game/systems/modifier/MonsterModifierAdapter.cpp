@@ -37,7 +37,7 @@ EvaluateMonsterAffixDelta(const MonsterAffixComponent &affixComponent,
     if (!gWarnedRegistryUnavailable.exchange(true)) {
       LOG_ERROR("MonsterModifierAdapter: modifier runtime registry unavailable; "
                 "all monster affixes are inactive (check "
-                "assets/generated/modifier_runtime_v2.bin)");
+                "assets/generated/modifier_runtime_v3.bin)");
     }
     return ModifierDelta{};
   }

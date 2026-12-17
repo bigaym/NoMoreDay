@@ -28,7 +28,7 @@ bool HasIntersection(const std::span<const uint32_t> lhs,
 bool HasTargetedOp(const ModifierRuntimeRegistry &registry,
                    const ModifierRuntimeRecord &record) {
   for (const auto &op : registry.GetOps(record)) {
-    if (op.opcode == kFlatStatOpcode && op.param_u32 == kMaxHealthStat) {
+    if (op.opcode == kFlatStatOpcode && op.target_u32 == kMaxHealthStat) {
       return true;
     }
   }

@@ -71,12 +71,12 @@ std::vector<uint8_t> BuildDeliveryCategoryRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp skillOp;
   skillOp.opcode = static_cast<uint16_t>(ModifierOpCode::SKILL_MORE_DAMAGE_MULT);
-  skillOp.param_u32 = 3u;
+  skillOp.target_u32 = 3u;
   skillOp.param_f32 = 0.25f;
 
   NoMoreDay::ModifierRuntimeOp statOp;
   statOp.opcode = static_cast<uint16_t>(ModifierOpCode::ADD_STAT_FLAT);
-  statOp.param_u32 = 4u;
+  statOp.target_u32 = 4u;
   statOp.param_f32 = 50.0f;
 
   std::vector<uint8_t> blob;
@@ -87,6 +87,7 @@ std::vector<uint8_t> BuildDeliveryCategoryRuntimeBlob() {
   AppendStructDelivery(blob, filter);
   AppendStructDelivery(blob, skillOp);
   AppendStructDelivery(blob, statOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -204,7 +205,8 @@ TEST_CASE("[Unit] SkillSpecDelivery - CategoryMasking") {
   CHECK(NoMoreDay::HasOpCategory(ModifierOpCategory::All,
                                  ModifierOpCategory::SkillDelivery));
   CHECK(static_cast<uint32_t>(ModifierOpCategory::SkillDelivery) == (1u << 3));
-  CHECK(static_cast<uint32_t>(ModifierOpCategory::All) == 0x0Fu);
+  CHECK(static_cast<uint32_t>(ModifierOpCategory::DynamicStats) == (1u << 4));
+  CHECK(static_cast<uint32_t>(ModifierOpCategory::All) == 0x1Fu);
 
   // 局部实例：避免污染全局单例，其它依赖真实生成数据的用例不受影响。
   NoMoreDay::ModifierRuntimeRegistry registry;

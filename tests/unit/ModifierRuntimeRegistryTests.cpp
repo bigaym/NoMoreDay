@@ -16,6 +16,7 @@ std::vector<uint8_t> BuildBlobWithMagic(const uint32_t magic) {
 
   std::vector<uint8_t> blob(sizeof(header));
   std::memcpy(blob.data(), &header, sizeof(header));
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -50,7 +51,7 @@ std::vector<uint8_t> BuildRuntimeBlobForLookup() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_FLAT);
-  op.param_u32 = 4u;
+  op.target_u32 = 4u;
   op.param_f32 = 50.0f;
 
   std::vector<uint8_t> blob;
@@ -59,6 +60,7 @@ std::vector<uint8_t> BuildRuntimeBlobForLookup() {
   AppendStructRegistry(blob, record);
   AppendStructRegistry(blob, filter);
   AppendStructRegistry(blob, op);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -85,6 +87,6 @@ TEST_CASE("[Unit] ModifierRuntimeRegistry - exposes record by id") {
 
   const auto ops = reg.GetOps(*record);
   REQUIRE(ops.size() == 1u);
-  CHECK(ops[0].param_u32 == 4u);
+  CHECK(ops[0].target_u32 == 4u);
   CHECK(ops[0].param_f32 == doctest::Approx(50.0f));
 }

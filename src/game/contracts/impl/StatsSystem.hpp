@@ -23,6 +23,10 @@ public:
   //
   static void update(entt::registry &registry);
 
+  // @brief 以 5Hz（0.2s）节流检查动态属性监听组件，跨档位/条件变化时置 StatsDirty。
+  // 必须在同帧 StatsSystem::update 之前调用，以便当帧消费脏标记。
+  static void UpdateDynamicWatches(entt::registry &registry, float dt);
+
   // @brief 更新所有实体的活跃 Buff 生命周期。
   static void UpdateBuffs(entt::registry &registry, float dt);
 

@@ -60,7 +60,7 @@ std::vector<uint8_t> BuildFlatHealthRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_FLAT);
-  op.param_u32 = 4u;
+  op.target_u32 = 4u;
   op.param_f32 = 50.0f;
 
   std::vector<uint8_t> blob;
@@ -69,6 +69,7 @@ std::vector<uint8_t> BuildFlatHealthRuntimeBlob() {
   AppendStructEvaluator(blob, record);
   AppendStructEvaluator(blob, filter);
   AppendStructEvaluator(blob, op);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -96,7 +97,7 @@ std::vector<uint8_t> BuildSkillLevelRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_SKILL_LEVEL);
-  op.param_u32 = 1u;
+  op.target_u32 = 1u;
   op.param_f32 = 2.0f;
 
   std::vector<uint8_t> blob;
@@ -105,6 +106,7 @@ std::vector<uint8_t> BuildSkillLevelRuntimeBlob() {
   AppendStructEvaluator(blob, record);
   AppendStructEvaluator(blob, filter);
   AppendStructEvaluator(blob, op);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -133,7 +135,7 @@ std::vector<uint8_t> BuildMonsterEventRuntimeBlob() {
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::MONSTER_EVENT_ON_DEATH);
-  op.param_u32 = 8u;
+  op.target_u32 = 8u;
 
   std::vector<uint8_t> blob;
   blob.reserve(sizeof(header) + sizeof(record) + sizeof(filter) + sizeof(op));
@@ -141,6 +143,7 @@ std::vector<uint8_t> BuildMonsterEventRuntimeBlob() {
   AppendStructEvaluator(blob, record);
   AppendStructEvaluator(blob, filter);
   AppendStructEvaluator(blob, op);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -169,102 +172,102 @@ std::vector<uint8_t> BuildMonsterBehaviorRuntimeBlob() {
   NoMoreDay::ModifierRuntimeOp onHitOp;
   onHitOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_VAMPIRIC_ON_HIT);
-  onHitOp.param_u32 = 16u;
+  onHitOp.target_u32 = 16u;
 
   NoMoreDay::ModifierRuntimeOp teleporterOp;
   teleporterOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_TELEPORTER_UPDATE);
-  teleporterOp.param_u32 = 12u;
+  teleporterOp.target_u32 = 12u;
 
   NoMoreDay::ModifierRuntimeOp frozenOp;
   frozenOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_FROZEN_UPDATE);
-  frozenOp.param_u32 = 6u;
+  frozenOp.target_u32 = 6u;
 
   NoMoreDay::ModifierRuntimeOp manaSiphonOp;
   manaSiphonOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_MANA_SIPHON_UPDATE);
-  manaSiphonOp.param_u32 = 25u;
+  manaSiphonOp.target_u32 = 25u;
 
   NoMoreDay::ModifierRuntimeOp shieldingOp;
   shieldingOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_SHIELDING_UPDATE);
-  shieldingOp.param_u32 = 26u;
+  shieldingOp.target_u32 = 26u;
 
   NoMoreDay::ModifierRuntimeOp vortexOp;
   vortexOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_VORTEX_UPDATE);
-  vortexOp.param_u32 = 27u;
+  vortexOp.target_u32 = 27u;
 
   NoMoreDay::ModifierRuntimeOp wallerOp;
   wallerOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_WALLER_UPDATE);
-  wallerOp.param_u32 = 28u;
+  wallerOp.target_u32 = 28u;
 
   NoMoreDay::ModifierRuntimeOp berserkerOp;
   berserkerOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_BERSERKER_UPDATE);
-  berserkerOp.param_u32 = 17u;
+  berserkerOp.target_u32 = 17u;
 
   NoMoreDay::ModifierRuntimeOp voidZoneOp;
   voidZoneOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_VOIDZONE_UPDATE);
-  voidZoneOp.param_u32 = 10u;
+  voidZoneOp.target_u32 = 10u;
 
   NoMoreDay::ModifierRuntimeOp nullifierOp;
   nullifierOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_NULLIFIER_ON_HIT);
-  nullifierOp.param_u32 = 13u;
+  nullifierOp.target_u32 = 13u;
 
   NoMoreDay::ModifierRuntimeOp entanglerOp;
   entanglerOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_ENTANGLER_ON_HIT);
-  entanglerOp.param_u32 = 19u;
+  entanglerOp.target_u32 = 19u;
 
   NoMoreDay::ModifierRuntimeOp toxicOp;
   toxicOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_TOXIC_ON_DEATH);
-  toxicOp.param_u32 = 8u;
+  toxicOp.target_u32 = 8u;
 
   NoMoreDay::ModifierRuntimeOp mirrorImageOp;
   mirrorImageOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_MIRROR_IMAGE_ON_TAKE_DAMAGE);
-  mirrorImageOp.param_u32 = 21u;
+  mirrorImageOp.target_u32 = 21u;
 
   NoMoreDay::ModifierRuntimeOp stormStriderOp;
   stormStriderOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_STORM_STRIDER_ON_TAKE_DAMAGE);
-  stormStriderOp.param_u32 = 11u;
+  stormStriderOp.target_u32 = 11u;
 
   NoMoreDay::ModifierRuntimeOp soulEaterOp;
   soulEaterOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_SOUL_EATER_ON_ENEMY_DEATH);
-  soulEaterOp.param_u32 = 22u;
+  soulEaterOp.target_u32 = 22u;
 
   NoMoreDay::ModifierRuntimeOp suppressorOp;
   suppressorOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_SUPPRESSOR_UPDATE);
-  suppressorOp.param_u32 = 24u;
+  suppressorOp.target_u32 = 24u;
 
   NoMoreDay::ModifierRuntimeOp avengerOp;
   avengerOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_AVENGER_ON_NEARBY_DEATH);
-  avengerOp.param_u32 = 20u;
+  avengerOp.target_u32 = 20u;
 
   NoMoreDay::ModifierRuntimeOp soulLinkOp;
   soulLinkOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_SOUL_LINK_UPDATE);
-  soulLinkOp.param_u32 = 21u;
+  soulLinkOp.target_u32 = 21u;
 
   NoMoreDay::ModifierRuntimeOp stormUpdateOp;
   stormUpdateOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_STORM_UPDATE);
-  stormUpdateOp.param_u32 = 7u;
+  stormUpdateOp.target_u32 = 7u;
 
   NoMoreDay::ModifierRuntimeOp voidOnHitOp;
   voidOnHitOp.opcode = static_cast<uint16_t>(
       NoMoreDay::ModifierOpCode::MONSTER_BEHAVIOR_VOID_ON_HIT);
-  voidOnHitOp.param_u32 = 9u;
+  voidOnHitOp.target_u32 = 9u;
 
   std::vector<uint8_t> blob;
   blob.reserve(sizeof(header) + sizeof(record) + sizeof(filter) +
@@ -292,6 +295,7 @@ std::vector<uint8_t> BuildMonsterBehaviorRuntimeBlob() {
   AppendStructEvaluator(blob, soulLinkOp);
   AppendStructEvaluator(blob, stormUpdateOp);
   AppendStructEvaluator(blob, voidOnHitOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -320,13 +324,13 @@ std::vector<uint8_t> BuildManaCostRuntimeBlob() {
   NoMoreDay::ModifierRuntimeOp globalOp;
   globalOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::MANA_COST_MULT);
-  globalOp.param_u32 = 0u;
+  globalOp.target_u32 = 0u;
   globalOp.param_f32 = 0.9f;
 
   NoMoreDay::ModifierRuntimeOp skillOp;
   skillOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::MANA_COST_MULT);
-  skillOp.param_u32 = 7u;
+  skillOp.target_u32 = 7u;
   skillOp.param_f32 = 0.5f;
 
   std::vector<uint8_t> blob;
@@ -337,6 +341,7 @@ std::vector<uint8_t> BuildManaCostRuntimeBlob() {
   AppendStructEvaluator(blob, filter);
   AppendStructEvaluator(blob, globalOp);
   AppendStructEvaluator(blob, skillOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -365,7 +370,7 @@ std::vector<uint8_t> BuildPercentMultRuntimeBlob() {
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_PERCENT_MULT);
-  op.param_u32 = 4u;
+  op.target_u32 = 4u;
   op.param_f32 = 0.1f;
 
   std::vector<uint8_t> blob;
@@ -374,6 +379,7 @@ std::vector<uint8_t> BuildPercentMultRuntimeBlob() {
   AppendStructEvaluator(blob, record);
   AppendStructEvaluator(blob, filter);
   AppendStructEvaluator(blob, op);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -403,13 +409,13 @@ std::vector<uint8_t> BuildTwoStatPercentMultRuntimeBlob() {
   NoMoreDay::ModifierRuntimeOp healthOp;
   healthOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_PERCENT_MULT);
-  healthOp.param_u32 = 4u;
+  healthOp.target_u32 = 4u;
   healthOp.param_f32 = 0.1f;
 
   NoMoreDay::ModifierRuntimeOp moveSpeedOp;
   moveSpeedOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_PERCENT_MULT);
-  moveSpeedOp.param_u32 = 7u;
+  moveSpeedOp.target_u32 = 7u;
   moveSpeedOp.param_f32 = 0.2f;
 
   std::vector<uint8_t> blob;
@@ -420,6 +426,7 @@ std::vector<uint8_t> BuildTwoStatPercentMultRuntimeBlob() {
   AppendStructEvaluator(blob, filter);
   AppendStructEvaluator(blob, healthOp);
   AppendStructEvaluator(blob, moveSpeedOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -449,13 +456,13 @@ std::vector<uint8_t> BuildMixedCategoryRuntimeBlob() {
   NoMoreDay::ModifierRuntimeOp statOp;
   statOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_PERCENT_MULT);
-  statOp.param_u32 = 4u;
+  statOp.target_u32 = 4u;
   statOp.param_f32 = 0.1f;
 
   NoMoreDay::ModifierRuntimeOp eventOp;
   eventOp.opcode =
       static_cast<uint16_t>(NoMoreDay::ModifierOpCode::MONSTER_EVENT_ON_HIT);
-  eventOp.param_u32 = 777u;
+  eventOp.target_u32 = 777u;
 
   std::vector<uint8_t> blob;
   blob.reserve(sizeof(header) + sizeof(record) + sizeof(filter) +
@@ -465,6 +472,7 @@ std::vector<uint8_t> BuildMixedCategoryRuntimeBlob() {
   AppendStructEvaluator(blob, filter);
   AppendStructEvaluator(blob, statOp);
   AppendStructEvaluator(blob, eventOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 

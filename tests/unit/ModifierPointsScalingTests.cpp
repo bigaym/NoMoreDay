@@ -89,7 +89,7 @@ std::vector<uint8_t> BuildNodeScalingRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(ModifierOpCode::SKILL_AREA_MULT);
-  op.param_u32 = 11u;
+  op.target_u32 = 11u;
   op.param_f32 = 0.2f;
 
   const uint32_t nodeId = 500u;
@@ -104,6 +104,7 @@ std::vector<uint8_t> BuildNodeScalingRuntimeBlob() {
   AppendStructScaling(blob, op);
   AppendStructScaling(blob, nodeId);
   AppendStructScaling(blob, skillId);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 

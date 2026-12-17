@@ -235,9 +235,9 @@ TEST_CASE("[Unit] MapModifierAdapter - combatStat to record mapping stays consis
           NoMoreDay::ModifierOpCode::ADD_STAT_PERCENT_MULT) {
         foundMultOp = true;
         CHECK_MESSAGE(
-            op.param_u32 == static_cast<uint32_t>(combatStat),
+            op.target_u32 == static_cast<uint32_t>(combatStat),
             "record " << recordId << " op target "
-                      << static_cast<int>(op.param_u32) << " != combatStat "
+                      << static_cast<int>(op.target_u32) << " != combatStat "
                       << static_cast<int>(combatStat));
       }
     }
@@ -262,7 +262,7 @@ TEST_CASE("[Unit] MapModifierAdapter - resonance record exists with MaxHealth mu
     if (static_cast<NoMoreDay::ModifierOpCode>(op.opcode) ==
         NoMoreDay::ModifierOpCode::ADD_STAT_PERCENT_MULT) {
       foundMultOp = true;
-      CHECK(op.param_u32 ==
+      CHECK(op.target_u32 ==
             static_cast<uint32_t>(NoMoreDay::StatType::MaxHealth));
     }
   }

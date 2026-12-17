@@ -73,6 +73,25 @@ struct AttributeUIComponent {
         MovementStance stance = MovementStance::Walking;
         float movingTimer = 0.0f;
         float requiredMoveTime = 2.0f; // 2s continuous movement to enter sword riding
+        float stationaryTimer = 0.0f;  // 连续静止时长，供姿态类机制累计
     };
-    NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MovementStanceComponent, stance, movingTimer, requiredMoveTime)
+    // 手写序列化以兼容旧档：stationaryTimer 缺失时按 0 处理，其余字段布局保持不变
+    inline void to_json(nlohmann::json& j, const MovementStanceComponent& c) {
+        j = nlohmann::json{{"stance", static_cast<uint8_t>(c.stance)},
+                           {"movingTimer", c.movingTimer},
+                           {"requiredMoveTime", c.requiredMoveTime},
+                           {"stationaryTimer", c.stationaryTimer}};
+    }
+    inline void from_json(const nlohmann::json& j, MovementStanceComponent& c) {
+        if (j.contains("stance")) {
+            c.stance = static_cast<MovementStance>(j.at("stance").get<uint8_t>());
+        }
+        if (j.contains("movingTimer")) {
+            j.at("movingTimer").get_to(c.movingTimer);
+        }
+        if (j.contains("requiredMoveTime")) {
+            j.at("requiredMoveTime").get_to(c.requiredMoveTime);
+        }
+        c.stationaryTimer = j.value("stationaryTimer", 0.0f);
+    }
     

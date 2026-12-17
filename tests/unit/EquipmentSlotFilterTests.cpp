@@ -84,6 +84,7 @@ std::vector<uint8_t> BuildSingleRecordRuntimeBlob(
   for (const uint32_t skillId : skillWhitelist) {
     AppendStruct(blob, skillId);
   }
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -123,7 +124,7 @@ TEST_CASE("[Unit] EquipmentSlotFilter - Head affix restricted to head slot") {
 
   ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(ModifierOpCode::ADD_SKILL_LEVEL);
-  op.param_u32 = kSkillId;
+  op.target_u32 = kSkillId;
   op.param_f32 = 2.0f;
 
   REQUIRE(ModifierRuntimeRegistry::Get().LoadFromBytes(
@@ -164,7 +165,7 @@ TEST_CASE(
 
   ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(ModifierOpCode::MANA_COST_MULT);
-  op.param_u32 = kSkillId;
+  op.target_u32 = kSkillId;
   op.param_f32 = 0.5f;
 
   REQUIRE(ModifierRuntimeRegistry::Get().LoadFromBytes(
@@ -197,7 +198,7 @@ TEST_CASE(
 
   ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(ModifierOpCode::MANA_COST_MULT);
-  op.param_u32 = kSkillId;
+  op.target_u32 = kSkillId;
   op.param_f32 = 0.5f;
 
   REQUIRE(ModifierRuntimeRegistry::Get().LoadFromBytes(
@@ -241,7 +242,7 @@ TEST_CASE("[Unit] EquipmentSlotFilter - unarmed keeps 65535 weapon wildcard") {
 
   ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(ModifierOpCode::MANA_COST_MULT);
-  op.param_u32 = kSkillId;
+  op.target_u32 = kSkillId;
   op.param_f32 = 0.4f;
 
   REQUIRE(ModifierRuntimeRegistry::Get().LoadFromBytes(
@@ -265,7 +266,7 @@ TEST_CASE(
 
   ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(ModifierOpCode::MANA_COST_MULT);
-  op.param_u32 = kSkillId;
+  op.target_u32 = kSkillId;
   op.param_f32 = 0.5f;
 
   // armed=true 时主手装备剑（持械上下文）；否则记录挂头部、主副手无武器（徒手）。
@@ -312,7 +313,7 @@ TEST_CASE(
   // SKILL_MANA_COST_MULT 写入 mana_cost_mult 容器：若装备路径误施加，法耗乘算会变成
   // 1 - 0.15 = 0.85。装备路径按类别掩码排除 SkillDelivery，故应保持中性 1.0。
   op.opcode = static_cast<uint16_t>(ModifierOpCode::SKILL_MANA_COST_MULT);
-  op.param_u32 = kSkillId;
+  op.target_u32 = kSkillId;
   op.param_f32 = 0.15f;
 
   REQUIRE(ModifierRuntimeRegistry::Get().LoadFromBytes(
@@ -375,7 +376,7 @@ TEST_CASE(
 
   ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(ModifierOpCode::MANA_COST_MULT);
-  op.param_u32 = kSkillId;
+  op.target_u32 = kSkillId;
   op.param_f32 = 0.5f;
 
   // 记录按给定槽位掩码过滤，物品实际戴在 equippedSlot。

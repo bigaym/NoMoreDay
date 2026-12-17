@@ -43,7 +43,7 @@ std::vector<uint8_t> BuildTalentRuntimeBlob() {
 
   NoMoreDay::ModifierRuntimeOp op;
   op.opcode = static_cast<uint16_t>(NoMoreDay::ModifierOpCode::ADD_STAT_FLAT);
-  op.param_u32 = static_cast<uint32_t>(NoMoreDay::StatType::MaxHealth);
+  op.target_u32 = static_cast<uint32_t>(NoMoreDay::StatType::MaxHealth);
   op.param_f32 = 37.0f;
 
   constexpr uint32_t kNodeWhitelist = 2200u;
@@ -56,6 +56,7 @@ std::vector<uint8_t> BuildTalentRuntimeBlob() {
   AppendStruct(blob, filter);
   AppendStruct(blob, op);
   AppendStruct(blob, kNodeWhitelist);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 

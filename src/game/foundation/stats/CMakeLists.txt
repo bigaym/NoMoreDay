@@ -29,6 +29,7 @@ target_link_libraries(NoMoreDayGameStats
     EnTT::EnTT
     Taskflow
     xsimd
+    Tracy
 )
 target_link_libraries(NoMoreDayGameStats PRIVATE NoMoreDayAnalyzeFlags)
 
