@@ -189,6 +189,65 @@ TEST_CASE("[Unit] SkillHotbarController - Paint executes headless without crashi
   CHECK(drawList.CommandCount() > 0);
 }
 
+TEST_CASE("[Unit] SkillHotbarController - status fallback text and permanent buff clears overlay") {
+  ui::UiRuntime runtime;
+  ui::SkillHotbarController controller(runtime);
+  ui::UiDrawList drawList;
+  const ui::UiViewport viewport = ui::UiViewport::Fit({2560, 1440});
+
+  ui::GameUiSnapshot snapshot;
+  snapshot.revision = 1;
+  snapshot.player.hasPlayer = true;
+  snapshot.player.mana = 100.0f;
+  snapshot.player.maxMana = 100.0f;
+
+  ui::GameUiBuffView timed;
+  timed.buffType = 0;
+  timed.duration = 10.0f;
+  timed.remaining = 5.0f;
+  timed.stacks = 1;
+  timed.isDebuff = true;
+  timed.iconAssetId = 0;
+  timed.name[0] = 'B';
+  timed.name[1] = 'u';
+  timed.name[2] = 'r';
+  timed.name[3] = 'n';
+  timed.name[4] = '\0';
+  snapshot.buffs.push_back(timed);
+
+  controller.Update(snapshot, MakeInput());
+  controller.Paint(drawList, viewport);
+  const std::size_t timedCommands = drawList.CommandCount();
+  CHECK(timedCommands > 0);
+  drawList.Clear();
+
+  // 同一缓存槽位换成常驻 buff（duration=0）：进度遮罩必须清零，名称首字仍可见。
+  ui::GameUiSnapshot permanent;
+  permanent.revision = 2;
+  permanent.player = snapshot.player;
+  ui::GameUiBuffView permanentBuff = timed;
+  permanentBuff.duration = 0.0f;
+  permanentBuff.remaining = 0.0f;
+  permanent.buffs.push_back(permanentBuff);
+  controller.Update(permanent, MakeInput());
+  controller.Paint(drawList, viewport);
+  const std::size_t permanentWithTextCommands = drawList.CommandCount();
+  CHECK(permanentWithTextCommands > 0);
+  CHECK(permanentWithTextCommands < timedCommands);
+  drawList.Clear();
+
+  ui::GameUiSnapshot permanentNoName;
+  permanentNoName.revision = 3;
+  permanentNoName.player = snapshot.player;
+  permanentBuff.name.fill('\0');
+  permanentNoName.buffs.push_back(permanentBuff);
+  controller.Update(permanentNoName, MakeInput());
+  controller.Paint(drawList, viewport);
+  const std::size_t permanentNoTextCommands = drawList.CommandCount();
+  CHECK(permanentNoTextCommands > 0);
+  CHECK(permanentNoTextCommands < permanentWithTextCommands);
+}
+
 TEST_CASE("[Unit] SkillHotbarController - implementation declares no static "
           "mutable UI state") {
   const std::string source =

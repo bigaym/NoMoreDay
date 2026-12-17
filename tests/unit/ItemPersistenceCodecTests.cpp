@@ -1,7 +1,9 @@
 #include "TestCommon.hpp"
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
+#include <cstring>
 #include <filesystem>
+#include <functional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -651,6 +653,256 @@ TEST_CASE("[Unit] ItemPersistenceCodec - SkillModifiers over limit fail-closed")
   CHECK(ItemPersistenceCodec::encode(service, lightStream, nullptr,
                                      ContainerDirtyFlags::Inventory));
   CHECK_FALSE(lightStream.str().empty());
+}
+
+namespace {
+
+// 重写文件头版本与分段载荷，并重建偏移/段 CRC/头 CRC，用于构造跨版本样本。
+std::string RewriteItemStoreSections(
+    const std::string &bytes, uint32_t version,
+    const std::function<void(uint32_t, std::vector<uint8_t> &)> &mutate) {
+  FileHeader header{};
+  std::memcpy(&header, bytes.data(), sizeof(FileHeader));
+  std::vector<SectionHeader> headers(header.sectionCount);
+  std::memcpy(headers.data(), bytes.data() + sizeof(FileHeader),
+              headers.size() * sizeof(SectionHeader));
+
+  std::vector<std::vector<uint8_t>> payloads(headers.size());
+  for (size_t i = 0; i < headers.size(); ++i) {
+    payloads[i].assign(bytes.begin() + headers[i].offset,
+                       bytes.begin() + headers[i].offset + headers[i].length);
+    mutate(headers[i].type, payloads[i]);
+  }
+
+  header.version = version;
+  uint32_t offset = static_cast<uint32_t>(sizeof(FileHeader) +
+                                          headers.size() * sizeof(SectionHeader));
+  for (size_t i = 0; i < headers.size(); ++i) {
+    headers[i].offset = offset;
+    headers[i].length = static_cast<uint32_t>(payloads[i].size());
+    headers[i].crc32 = calculateCrc32(payloads[i].data(), payloads[i].size());
+    offset += headers[i].length;
+  }
+  header.headerCrc32 =
+      calculateCrc32(headers.data(), headers.size() * sizeof(SectionHeader));
+
+  std::string result;
+  result.reserve(offset);
+  result.append(reinterpret_cast<const char *>(&header), sizeof(FileHeader));
+  result.append(reinterpret_cast<const char *>(headers.data()),
+                headers.size() * sizeof(SectionHeader));
+  for (const auto &payload : payloads) {
+    result.append(reinterpret_cast<const char *>(payload.data()),
+                  payload.size());
+  }
+  return result;
+}
+
+} // namespace
+
+TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Round-Trip") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  ItemStorageService service;
+  constexpr uint32_t kBaseId = 1001;
+
+  ItemInstance proto{};
+  proto.baseId = kBaseId;
+
+  proto.instanceId = 8101;
+  const ItemHandle hMulti = service.getStoreMutable().create(proto);
+  proto.instanceId = 8102;
+  const ItemHandle hEmpty = service.getStoreMutable().create(proto);
+  proto.instanceId = 8103;
+  const ItemHandle hNoSide = service.getStoreMutable().create(proto);
+  REQUIRE(hMulti);
+  REQUIRE(hEmpty);
+  REQUIRE(hNoSide);
+
+  service.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}, hMulti);
+  service.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 1}, hEmpty);
+  service.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 2}, hNoSide);
+
+  ItemSideTableData multiSide;
+  CHECK(multiSide.empty());
+  multiSide.status_skill_ids = {3601u, 3602u, 3603u};
+  multiSide.modifier_record_ids = {1000001u, 3000001u};
+  CHECK_FALSE(multiSide.empty());
+  service.getStoreMutable().setSideTable(hMulti, multiSide);
+
+  ItemSideTableData emptyStatusSide;
+  emptyStatusSide.modifier_record_ids = {2000001u};
+  service.getStoreMutable().setSideTable(hEmpty, emptyStatusSide);
+
+  std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
+  REQUIRE(ItemPersistenceCodec::encode(service, out, nullptr,
+                                       ContainerDirtyFlags::All));
+
+  ItemStorageService restored;
+  out.seekg(0, std::ios::beg);
+  REQUIRE(ItemPersistenceCodec::decode(out, restored));
+
+  const auto *restoredMulti = restored.getStore().getSideTable(hMulti);
+  REQUIRE(restoredMulti != nullptr);
+  CHECK(restoredMulti->status_skill_ids ==
+        std::vector<uint32_t>{3601u, 3602u, 3603u});
+  CHECK(restoredMulti->modifier_record_ids ==
+        std::vector<uint32_t>{1000001u, 3000001u});
+
+  const auto *restoredEmpty = restored.getStore().getSideTable(hEmpty);
+  REQUIRE(restoredEmpty != nullptr);
+  CHECK(restoredEmpty->status_skill_ids.empty());
+  CHECK(restoredEmpty->modifier_record_ids ==
+        std::vector<uint32_t>{2000001u});
+
+  CHECK(restored.getStore().getSideTable(hNoSide) == nullptr);
+
+  // operator== 需纳入 status_skill_ids，clear() 需同步清空。
+  ItemSideTableData equalSide;
+  equalSide.status_skill_ids = {3601u, 3602u, 3603u};
+  equalSide.modifier_record_ids = {1000001u, 3000001u};
+  CHECK(equalSide == *restoredMulti);
+  ItemSideTableData differingSide = equalSide;
+  differingSide.status_skill_ids = {3601u, 3602u, 3604u};
+  CHECK(differingSide != *restoredMulti);
+
+  auto *restoredMultiMutable =
+      restored.getStoreMutable().getSideTableMutable(hMulti);
+  REQUIRE(restoredMultiMutable != nullptr);
+  restoredMultiMutable->clear();
+  CHECK(restoredMultiMutable->status_skill_ids.empty());
+}
+
+TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Legacy v2 Compatibility") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  ItemStore store;
+  ItemInstance item{};
+  item.instanceId = 8201;
+  item.baseId = 1001;
+  const ItemHandle handle = store.create(item);
+
+  ItemSideTableData side;
+  side.modifier_record_ids = {1000001u, 3000001u};
+  store.setSideTable(handle, side);
+
+  std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
+  REQUIRE(ItemPersistenceCodec::encodeStore(store, out));
+  const std::string v3Bytes = out.str();
+
+  auto stripStatusField = [](uint32_t type, std::vector<uint8_t> &payload) {
+    if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+      REQUIRE(payload.size() >= 4);
+      // v3 在 modifier_record_ids 后追加 4 字节 status_skill_ids 计数（此处为 0）。
+      const uint32_t trailing = 0;
+      REQUIRE(std::memcmp(payload.data() + payload.size() - 4, &trailing,
+                          sizeof(trailing)) == 0);
+      payload.resize(payload.size() - 4);
+    }
+  };
+
+  const std::string v2Bytes = RewriteItemStoreSections(
+      v3Bytes, 2, [&](uint32_t type, std::vector<uint8_t> &payload) {
+        stripStatusField(type, payload);
+      });
+
+  std::stringstream in(v2Bytes, std::ios::in | std::ios::binary);
+  ItemStore restored;
+  REQUIRE(ItemPersistenceCodec::decodeStore(in, restored));
+  auto *restoredSide = restored.getSideTableMutable(handle);
+  REQUIRE(restoredSide != nullptr);
+  CHECK(restoredSide->modifier_record_ids ==
+        std::vector<uint32_t>{1000001u, 3000001u});
+  CHECK(restoredSide->status_skill_ids.empty());
+}
+
+TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Corrupted v3 Rejected") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  ItemStore store;
+  ItemInstance item{};
+  item.instanceId = 8301;
+  item.baseId = 1001;
+  const ItemHandle handle = store.create(item);
+
+  ItemSideTableData side;
+  side.status_skill_ids = {3701u, 3702u};
+  store.setSideTable(handle, side);
+
+  std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
+  REQUIRE(ItemPersistenceCodec::encodeStore(store, out));
+  const std::string validBytes = out.str();
+
+  SUBCASE("Truncated status ids with valid checksums") {
+    const std::string truncated = RewriteItemStoreSections(
+        validBytes, ITEM_STORE_BINARY_VERSION,
+        [](uint32_t type, std::vector<uint8_t> &payload) {
+          if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+            REQUIRE(payload.size() >= 4);
+            // 去掉最后一个 status id，但保留计数 2，模拟段内截断。
+            payload.resize(payload.size() - 4);
+          }
+        });
+    std::stringstream in(truncated, std::ios::in | std::ios::binary);
+    ItemStore restored;
+    CHECK_FALSE(ItemPersistenceCodec::decodeStore(in, restored));
+  }
+
+  SUBCASE("Declared status id count over limit with valid checksums") {
+    const std::string overLimit = RewriteItemStoreSections(
+        validBytes, ITEM_STORE_BINARY_VERSION,
+        [](uint32_t type, std::vector<uint8_t> &payload) {
+          if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+            REQUIRE(payload.size() >= 8);
+            // 定位末尾 2 个 id 前的 uint32 计数并改为 65（超上限）。
+            const uint32_t tooMany = 65;
+            std::memcpy(payload.data() + payload.size() - 12, &tooMany,
+                        sizeof(tooMany));
+          }
+        });
+    std::stringstream in(overLimit, std::ios::in | std::ios::binary);
+    ItemStore restored;
+    CHECK_FALSE(ItemPersistenceCodec::decodeStore(in, restored));
+  }
+}
+
+TEST_CASE("[Unit] ItemPersistence - StatusSkillIds over limit fail-closed") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  constexpr size_t kLimit = 64;
+  ItemStorageService service;
+  ItemInstance item{};
+  item.instanceId = 8401;
+  item.baseId = 1001;
+  const ItemHandle handle = service.getStoreMutable().create(item);
+  service.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}, handle);
+
+  ItemSideTableData side;
+  for (size_t i = 0; i < kLimit; ++i) {
+    side.status_skill_ids.push_back(static_cast<uint32_t>(3000 + i));
+  }
+  service.getStoreMutable().setSideTable(handle, side);
+
+  std::stringstream okStream(std::ios::in | std::ios::out | std::ios::binary);
+  REQUIRE(ItemPersistenceCodec::encode(service, okStream, nullptr,
+                                       ContainerDirtyFlags::All));
+  ItemStorageService restored;
+  okStream.seekg(0, std::ios::beg);
+  REQUIRE(ItemPersistenceCodec::decode(okStream, restored));
+  const auto *restoredSide = restored.getStore().getSideTable(handle);
+  REQUIRE(restoredSide != nullptr);
+  CHECK(restoredSide->status_skill_ids.size() == kLimit);
+
+  side.status_skill_ids.push_back(3702u);
+  service.getStoreMutable().setSideTable(handle, side);
+  std::stringstream badStream(std::ios::in | std::ios::out | std::ios::binary);
+  CHECK_FALSE(ItemPersistenceCodec::encode(service, badStream, nullptr,
+                                           ContainerDirtyFlags::All));
+  CHECK(badStream.str().empty());
 }
 
 TEST_CASE("[Unit] ItemPersistenceCodec - SaveFileAtomic") {

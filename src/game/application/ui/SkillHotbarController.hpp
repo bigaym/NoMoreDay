@@ -103,7 +103,7 @@ private:
   // Cached buff/debuff display data (paint reads this, never the registry).
   struct BuffCache {
     std::uint32_t iconAssetId = 0; // BuffVisualData::icon_asset->id.
-    const char* iconText = nullptr; // BuffVisualData::icon_text (static).
+    std::array<char, 8> iconText{}; // 图标缺省时的占位文字（缓冲首字或 buff.name 首个 UTF-8 字符）。
     float ratio = 0.0f;             // clamp(remaining / duration).
     int stacks = 0;
     bool isDebuff = false;

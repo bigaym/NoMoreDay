@@ -1,6 +1,7 @@
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
+#include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include <algorithm>
 #include <cstring>
 #include <filesystem>
@@ -21,6 +22,9 @@ namespace {
 // 与相邻 convCount/dmgCount 的固定上限语义一致，避免 CRC 可重算的构造载荷
 // 用整段字节数作上限把 reserve() 推到接近段大小。
 constexpr uint32_t kMaxModifierRecordIdsPerItem = 64;
+
+// 单个物品旁表允许持久化的状态技能 ID 上限，与解码侧 statusIdCount 校验一致。
+constexpr uint32_t kMaxStatusSkillIdsPerItem = 64;
 
 // 单个物品旁表允许持久化的属性转换 / 伤害修正条数上限，
 // 与解码侧 convCount/dmgCount 的固定上限保持一致，避免编码写入解码必然拒绝的数据。
@@ -214,6 +218,16 @@ std::vector<uint8_t> buildItemSideTablesSection(const ItemStorageService &servic
     appendBytes(payload, recordIdCount);
     for (const uint32_t recordId : data.modifier_record_ids) {
       appendBytes(payload, recordId);
+    }
+
+    // status_skill_ids (v3)：写入前过滤非法 ID、去重并保持顺序
+    const std::vector<uint32_t> normalizedStatusIds =
+        NormalizeStatusSkillIds(data.status_skill_ids, "ItemPersistenceCodec");
+    const uint32_t statusIdCount =
+        static_cast<uint32_t>(normalizedStatusIds.size());
+    appendBytes(payload, statusIdCount);
+    for (const uint32_t statusId : normalizedStatusIds) {
+      appendBytes(payload, statusId);
     }
   }
 
@@ -532,13 +546,15 @@ bool ItemPersistenceCodec::encode(const ItemStorageService &service,
       }
       if (checkSideTables &&
           (data.modifier_record_ids.size() > kMaxModifierRecordIdsPerItem ||
+           data.status_skill_ids.size() > kMaxStatusSkillIdsPerItem ||
            data.conversions.size() > kMaxConversionsPerItem ||
            data.damage_modifiers.size() > kMaxDamageModifiersPerItem)) {
         LOG_ERROR(
             "ItemPersistenceCodec: side-table {} exceeds persistence limits "
-            "(modifier_record_ids={}/{}, conversions={}/{}, "
-            "damage_modifiers={}/{})",
+            "(modifier_record_ids={}/{}, status_skill_ids={}/{}, "
+            "conversions={}/{}, damage_modifiers={}/{})",
             idx, data.modifier_record_ids.size(), kMaxModifierRecordIdsPerItem,
+            data.status_skill_ids.size(), kMaxStatusSkillIdsPerItem,
             data.conversions.size(), kMaxConversionsPerItem,
             data.damage_modifiers.size(), kMaxDamageModifiersPerItem);
         return false;
@@ -647,7 +663,8 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
     return false;
   }
 
-  if (fileHeader.version != ITEM_STORE_BINARY_VERSION) {
+  if (fileHeader.version < ITEM_STORE_MIN_READABLE_VERSION ||
+      fileHeader.version > ITEM_STORE_BINARY_VERSION) {
     LOG_ERROR("ItemPersistenceCodec: Unsupported binary version {}", fileHeader.version);
     return false;
   }
@@ -829,10 +846,26 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
           recordIds.push_back(recordId);
         }
 
+        // v3 起在 modifier_record_ids 后追加 status_skill_ids；v2 旧档缺省为空。
+        std::vector<uint32_t> statusIds;
+        if (fileHeader.version >= 3) {
+          uint32_t statusIdCount = 0;
+          if (!readBytes(ptr, end, statusIdCount)) return false;
+          if (statusIdCount > kMaxStatusSkillIdsPerItem) return false;
+          statusIds.reserve(statusIdCount);
+          for (uint32_t s = 0; s < statusIdCount; ++s) {
+            uint32_t statusId = 0;
+            if (!readBytes(ptr, end, statusId)) return false;
+            statusIds.push_back(statusId);
+          }
+        }
+
         auto &targetData = sideTables[idx];
         targetData.conversions = std::move(data.conversions);
         targetData.damage_modifiers = std::move(data.damage_modifiers);
         targetData.modifier_record_ids = std::move(recordIds);
+        targetData.status_skill_ids =
+            NormalizeStatusSkillIds(statusIds, "ItemPersistenceCodec");
       }
       break;
     }

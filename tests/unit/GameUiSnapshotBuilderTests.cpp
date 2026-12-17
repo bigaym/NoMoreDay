@@ -1,10 +1,12 @@
 #pragma once
+#include "TestCommon.hpp"
 #include "doctest.h"
 
 #include "game/application/ui/GameUiSnapshot.hpp"
 #include "game/application/ui/GameUiSnapshotBuilder.hpp"
 
 #include "game/foundation/SharedContext.hpp"
+#include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
@@ -12,11 +14,18 @@
 #include "game/foundation/components/MaterialBankComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
+#include "game/foundation/components/TriggerSourceKind.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/item/storage/ItemStorageService.hpp"
 
 #include <entt/entt.hpp>
 #include <cstdint>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 using namespace NoMoreDay;
 
@@ -30,6 +39,36 @@ entt::entity CreateWorldItem(entt::registry& registry, float x, float y,
   itemComp.name = "Test Item";
   registry.emplace<Position>(item, x, y);
   return item;
+}
+
+std::string WriteTempStatusJson(const std::string& name,
+                                const std::string& content) {
+  static int counter = 0;
+  const auto path = std::filesystem::temp_directory_path() /
+                    ("nmd_ui_status_skill_" + name + "_" +
+                     std::to_string(++counter) + ".json");
+  std::ofstream out(path, std::ios::binary | std::ios::trunc);
+  out << content;
+  out.close();
+  return path.string();
+}
+
+SkillStatusInstance MakeUiStatusInstance(std::uint32_t id, std::int16_t stacks,
+                                         float duration, float remaining,
+                                         std::uint32_t flags,
+                                         std::uint32_t sourceId) {
+  SkillStatusInstance inst;
+  inst.status_skill_id = id;
+  inst.source_kind = TriggerSourceKind::SkillSpec;
+  inst.source_id = sourceId;
+  inst.caster = entt::null;
+  inst.stacks = stacks;
+  inst.max_stacks = 5;
+  inst.duration = duration;
+  inst.remaining = remaining;
+  inst.status_flags = flags;
+  inst.stack_policy = StatusStackPolicy::IndependentBySource;
+  return inst;
 }
 
 } // namespace
@@ -593,5 +632,172 @@ TEST_CASE("[Unit] GameUiSnapshot - sortCooldown is reflected in snapshot") {
   inv.sortCooldown = 0.2f;
   const auto snap2 = builder.Build(registry, options);
   CHECK(snap2.inventory.sortCooldown == doctest::Approx(0.2f));
+}
+
+TEST_CASE("[Unit] GameUiSnapshot - buff strip merges legacy and SkillStatus read-only") {
+  TestSetupScope scope;
+  StatusSkillRegistry::Get().Clear();
+  const std::string longName(80, 'N');
+  const std::string longCategory(160, 'D');
+  const std::string json =
+      R"({"schema_version":1,"status_skills":[)"
+      R"({"id":3700,"key":"burn","name_key":"Test Burn","category":"DamageOverTime","is_debuff":true,"default_duration":8.0,"max_stacks":5,"stack_policy":"IndependentBySource"},)"
+      R"({"id":3701,"key":"guard","name_key":"Guard","category":"Defense","is_debuff":false,"default_duration":-1.0},)"
+      R"({"id":3702,"key":"aura","name_key":"Aura Child","category":"Aura","is_debuff":false,"status_flags":["is_aura_child"]},)"
+      R"({"id":3703,"key":"long","name_key":")" +
+      longName + R"(","category":")" + longCategory +
+      R"(","is_debuff":false}]})";
+  REQUIRE(StatusSkillRegistry::Get().LoadFromJson(
+      WriteTempStatusJson("buff_merge", json)));
+
+  entt::registry registry;
+  const entt::entity player = registry.create();
+  registry.emplace<PlayerTag>(player);
+  registry.emplace<PlayerStats>(player);
+
+  auto& effects = registry.emplace<ActiveEffectsComponent>(player);
+  BuffEffect legacy;
+  legacy.id = "legacy_haste";
+  legacy.name = "Legacy Haste";
+  legacy.description = "Legacy desc";
+  legacy.type = BuffType::AttackUp;
+  legacy.duration = 12.0f;
+  legacy.remaining = 7.5f;
+  legacy.stacks = 2;
+  legacy.is_debuff = false;
+  effects.AddOrRefresh(legacy);
+
+  auto& status = registry.emplace<SkillStatusComponent>(player);
+  status.count = 7;
+  status.instances[0] =
+      MakeUiStatusInstance(3700, 2, 8.0f, 6.5f, 0, 1);
+  status.instances[1] =
+      MakeUiStatusInstance(3700, 3, 4.0f, 2.0f, 0, 2);
+  status.instances[2] = MakeUiStatusInstance(
+      3700, 7, 9.0f, 9.0f, ToStatusFlagsMask(StatusFlags::IsAuraChild), 3);
+  status.instances[3] =
+      MakeUiStatusInstance(3701, 1, -1.0f, -1.0f, 0, 4);
+  status.instances[4] = MakeUiStatusInstance(
+      3703, 2, 5.0f, 3.25f, ToStatusFlagsMask(StatusFlags::IsDebuff), 5);
+  status.instances[5] = MakeUiStatusInstance(
+      3702, 1, 4.0f, 3.0f, ToStatusFlagsMask(StatusFlags::IsAuraChild), 6);
+  status.instances[6] =
+      MakeUiStatusInstance(3700, 0, 8.0f, 8.0f, 0, 7);
+
+  const SkillStatusComponent statusBefore = status;
+  const ActiveEffectsComponent effectsBefore = effects;
+  ui::GameUiSnapshotBuilder builder;
+  const ui::GameUiSnapshot snapshot = builder.Build(registry);
+
+  REQUIRE(snapshot.buffs.size() == 4u);
+  // legacy 保持原样。
+  CHECK(snapshot.buffs[0].buffType ==
+        static_cast<std::uint8_t>(BuffType::AttackUp));
+  CHECK(snapshot.buffs[0].remaining == doctest::Approx(7.5f));
+  CHECK(snapshot.buffs[0].duration == doctest::Approx(12.0f));
+  CHECK(snapshot.buffs[0].stacks == 2);
+  CHECK_FALSE(snapshot.buffs[0].isDebuff);
+  CHECK(std::string(snapshot.buffs[0].name.data()) == "Legacy Haste");
+  CHECK(std::string(snapshot.buffs[0].description.data()) == "Legacy desc");
+
+  // 3700 两份独立实例合并：层数累加，取剩余时间最长者；aura child 与 0 层跳过。
+  CHECK(snapshot.buffs[1].buffType == 0);
+  CHECK(snapshot.buffs[1].isDebuff); // 定义 is_debuff=true
+  CHECK(snapshot.buffs[1].stacks == 5);
+  CHECK(snapshot.buffs[1].remaining == doctest::Approx(6.5f));
+  CHECK(snapshot.buffs[1].duration == doctest::Approx(8.0f));
+  CHECK(snapshot.buffs[1].iconAssetId == 0u);
+  CHECK(std::string(snapshot.buffs[1].name.data()) == "Test Burn");
+  CHECK(std::string(snapshot.buffs[1].description.data()) ==
+        "DamageOverTime");
+
+  // 3701 常驻：不显示倒计时/进度条。
+  CHECK(snapshot.buffs[2].duration == 0.0f);
+  CHECK(snapshot.buffs[2].remaining == 0.0f);
+  CHECK(snapshot.buffs[2].stacks == 1);
+  CHECK_FALSE(snapshot.buffs[2].isDebuff);
+  CHECK(std::string(snapshot.buffs[2].name.data()) == "Guard");
+  CHECK(std::string(snapshot.buffs[2].description.data()) == "Defense");
+
+  // 3703 超长文案有界截断且 NUL 终止；实例 IsDebuff 生效。
+  CHECK(snapshot.buffs[3].isDebuff);
+  CHECK(snapshot.buffs[3].stacks == 2);
+  CHECK(snapshot.buffs[3].remaining == doctest::Approx(3.25f));
+  CHECK(snapshot.buffs[3].duration == doctest::Approx(5.0f));
+  CHECK(std::strlen(snapshot.buffs[3].name.data()) == 63u);
+  CHECK(snapshot.buffs[3].name[63] == '\0');
+  CHECK(std::strlen(snapshot.buffs[3].description.data()) == 127u);
+  CHECK(snapshot.buffs[3].description[127] == '\0');
+
+  int burnRows = 0;
+  for (const auto& view : snapshot.buffs) {
+    if (std::string(view.name.data()) == "Test Burn") {
+      ++burnRows;
+    }
+    CHECK(std::string(view.name.data()) != "Aura Child");
+  }
+  CHECK(burnRows == 1);
+
+  // 只读性：Build 前后组件实例与 legacy 效果保持不变。
+  const auto& statusAfter = registry.get<SkillStatusComponent>(player);
+  CHECK(statusAfter.count == statusBefore.count);
+  for (std::size_t i = 0; i < statusBefore.count; ++i) {
+    CHECK(statusAfter.instances[i].status_skill_id ==
+          statusBefore.instances[i].status_skill_id);
+    CHECK(statusAfter.instances[i].stacks == statusBefore.instances[i].stacks);
+    CHECK(statusAfter.instances[i].duration ==
+          statusBefore.instances[i].duration);
+    CHECK(statusAfter.instances[i].remaining ==
+          statusBefore.instances[i].remaining);
+    CHECK(statusAfter.instances[i].status_flags ==
+          statusBefore.instances[i].status_flags);
+    CHECK(statusAfter.instances[i].caster ==
+          statusBefore.instances[i].caster);
+  }
+  const auto& effectsAfter = registry.get<ActiveEffectsComponent>(player);
+  REQUIRE(effectsAfter.effects.size() == effectsBefore.effects.size());
+  REQUIRE(effectsAfter.effects.size() == 1u);
+  CHECK(effectsAfter.effects[0].name == effectsBefore.effects[0].name);
+  CHECK(effectsAfter.effects[0].remaining ==
+        effectsBefore.effects[0].remaining);
+  CHECK(effectsAfter.effects[0].duration == effectsBefore.effects[0].duration);
+  CHECK(effectsAfter.effects[0].stacks == effectsBefore.effects[0].stacks);
+}
+
+TEST_CASE("[Unit] GameUiSnapshot - SkillStatus fallback name and permanent merge") {
+  TestSetupScope scope;
+  StatusSkillRegistry::Get().Clear();
+  entt::registry registry;
+  const entt::entity player = registry.create();
+  registry.emplace<PlayerTag>(player);
+
+  auto& status = registry.emplace<SkillStatusComponent>(player);
+  status.count = 5;
+  status.instances[0] =
+      MakeUiStatusInstance(3999, 1, 5.0f, 4.0f, 0, 1);
+  status.instances[1] =
+      MakeUiStatusInstance(3999, 2, -1.0f, -1.0f, 0, 2);
+  status.instances[2] =
+      MakeUiStatusInstance(3997, 1, -1.0f, -1.0f, 0, 3);
+  status.instances[3] =
+      MakeUiStatusInstance(3997, 3, 9.0f, 9.0f, 0, 4);
+  status.instances[4] = MakeUiStatusInstance(
+      3998, 1, 6.0f, 6.0f, ToStatusFlagsMask(StatusFlags::IsAuraChild), 5);
+
+  ui::GameUiSnapshotBuilder builder;
+  const ui::GameUiSnapshot snapshot = builder.Build(registry);
+  REQUIRE(snapshot.buffs.size() == 2u);
+  // 未注册状态回退 status_<id>，无类别描述。
+  CHECK(std::string(snapshot.buffs[0].name.data()) == "status_3999");
+  CHECK(snapshot.buffs[0].description[0] == '\0');
+  CHECK(snapshot.buffs[0].stacks == 3);
+  CHECK(snapshot.buffs[0].duration == 0.0f);
+  CHECK(snapshot.buffs[0].remaining == 0.0f);
+  CHECK_FALSE(snapshot.buffs[0].isDebuff);
+  // 常驻先出现、限时后出现仍按常驻展示，层数累加。
+  CHECK(std::string(snapshot.buffs[1].name.data()) == "status_3997");
+  CHECK(snapshot.buffs[1].stacks == 4);
+  CHECK(snapshot.buffs[1].duration == 0.0f);
+  CHECK(snapshot.buffs[1].remaining == 0.0f);
 }
 

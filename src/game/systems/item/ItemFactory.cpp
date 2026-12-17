@@ -13,6 +13,7 @@
 #include "game/systems/item/MaterialRegistry.hpp"
 #include "game/systems/item/RunewordSystem.hpp"
 #include "game/foundation/components/WorldState.hpp"
+#include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include <tracy/Tracy.hpp>
 #include <algorithm>
 #include <fstream>
@@ -168,6 +169,10 @@ void ItemFactory::initialize() {
     }
     return nullptr;
   };
+}
+
+void ItemFactory::ClearAffixDefinitionsForTests() {
+  s_affixDefinitions.clear();
 }
 
 void ItemFactory::loadAffixDefinitions(const std::string &path) {
@@ -354,6 +359,8 @@ Affix ItemFactory::createAffix(AffixType type, int tier) {
       affix.required_tags =
           static_cast<Tag>(BuildRequiredSkillTagsAllMask(def));
       affix.modifier_record_ids = def.modifierRecordIds;
+      affix.status_skill_ids =
+          NormalizeStatusSkillIds(def.status_skill_ids, "ItemFactory");
       // Find tier
       for (const auto &t : def.tiers) {
         if (t.tier == tier) {
@@ -406,6 +413,8 @@ ItemFactory::getBaseStatRange(const ItemComponent &item) {
   }
   return {0.0f, 0.0f};
 }
+
+void ItemFactory::SetRandomSeedForTests(uint32_t seed) { t_rng.seed(seed); }
 
 Affix ItemFactory::generateRandomAffix(int level, bool isPrefix,
                                        EquipmentSlot slot) {
@@ -465,6 +474,8 @@ Affix ItemFactory::generateRandomAffix(int level, bool isPrefix,
   result.required_tags =
       static_cast<Tag>(BuildRequiredSkillTagsAllMask(*selectedDef));
   result.modifier_record_ids = selectedDef->modifierRecordIds;
+  result.status_skill_ids =
+      NormalizeStatusSkillIds(selectedDef->status_skill_ids, "ItemFactory");
   // result.name = selectedDef->nameTemplate; // REMOVED
   result.value = (tier.maxValue > tier.minValue)
                      ? std::uniform_real_distribution<float>(
@@ -603,6 +614,8 @@ void ItemFactory::rollAffixes(ItemComponent &item, int level) {
       result.required_tags =
           static_cast<Tag>(BuildRequiredSkillTagsAllMask(*def));
       result.modifier_record_ids = def->modifierRecordIds;
+      result.status_skill_ids =
+          NormalizeStatusSkillIds(def->status_skill_ids, "ItemFactory");
       // result.name = def->nameTemplate; // REMOVED
       result.value = (tier.maxValue > tier.minValue)
                          ? std::uniform_real_distribution<float>(

@@ -5,6 +5,7 @@
 #include "game/systems/skill/behaviors/BeamChannelShared.hpp" // 引导射程单源解析
 
 #include "game/systems/skill/ElementPathSystem.hpp" // 技能8 元素路径
+#include "game/systems/skill/CapabilityAssembler.hpp" // 装备/星盘能力装配
 
 namespace NoMoreDay {
 
@@ -358,6 +359,11 @@ bool GameplayState::OnUpdate(float dt) {
     NoMoreDay::utils::ScopedTimer timer("Systems Update", 200);
     MovementStanceSystem::Update(registry, dt);
     StatsSystem::UpdateBuffs(registry, dt);
+    // 状态 Tick/机制先于能力装配与属性刷新，保证同帧到期/触发结果参与重算。
+    systems::EffectSystem::update(registry, dt);
+    systems::PassiveMechanismSystem::Update(registry, dt);
+    CapabilityAssembler::ProcessDirtyEntities(registry);
+    StatsSystem::UpdateDynamicWatches(registry, dt);
     StatsSystem::update(registry);
     RegenerationSystem::update(registry, dt);
     EliteModifierSystem::Update(registry, dt);
@@ -373,7 +379,6 @@ bool GameplayState::OnUpdate(float dt) {
     ShadowSystem::Update(registry, dt);
     SkillSystem::Update(registry, m_spatialGrid, dt, m_context->executor);
     NoMoreDay::systems::SummonSystem::Update(registry, dt, m_spatialGrid);
-    MovementStanceSystem::Update(registry, dt);
     ProjectileSystem::Update(registry, m_spatialGrid, dt);
     // 技能8 元素路径：衰减、拖尾与雷路径电弧（在飞剑交付之后结算）
     NoMoreDay::element_path::Update(registry, dt);
@@ -717,7 +722,7 @@ m_uiHost->InputCapture();
     m_vfxHotReloadAccumulator = 0.0f;
   }
   vfx::VFXSequencerSystem::Update(registry, dt);
-  systems::EffectSystem::update(registry, dt);
+  // EffectSystem/PassiveMechanismSystem 已前移至核心系统阶段，保证状态 Tick 后同帧刷新属性。
   systems::VisualFXSystem::Update(registry, dt);
   systems::TrailSystem::Update(registry, dt);
   systems::SwordIntentVisualSystem::Update(registry, dt);

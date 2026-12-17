@@ -7,11 +7,17 @@
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
+#include "game/foundation/components/ItemComponent.hpp"
+#include "game/foundation/components/ItemStats.hpp"
 #include "game/foundation/components/MaterialBankComponent.hpp"
+#include "game/foundation/components/PersistentCooldownComponent.hpp"
 #include "game/foundation/components/PlayerProfile.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/StatusSkillIdsJson.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/item/ItemFactory.hpp"
 #include "game/systems/item/SharedStash.hpp"
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
@@ -20,6 +26,9 @@
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
 #include "game/systems/skill/BladeMasteryService.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
+#include "game/systems/skill/CapabilityAssembler.hpp"
+#include "game/systems/skill/PersistentCooldownService.hpp"
+#include "game/systems/skill/SkillStatusService.hpp"
 #include "raylib.h"
 #include <tracy/Tracy.hpp>
 #include <algorithm>
@@ -51,6 +60,192 @@ ItemStorageService *SaveManager::GetItemStorageService(entt::registry *registry)
   return nullptr;
 }
 
+namespace {
+
+bool IsValidPersistentCooldownSourceKind(const TriggerSourceKind kind) {
+  const auto raw = static_cast<uint8_t>(kind);
+  return raw >= static_cast<uint8_t>(TriggerSourceKind::SkillSpec) &&
+         raw <= static_cast<uint8_t>(TriggerSourceKind::Capability);
+}
+
+bool IsValidPersistentCooldown(const PersistentCooldownSaveData &entry) {
+  return IsValidPersistentCooldownSourceKind(entry.source_kind) &&
+         std::isfinite(entry.remaining) && entry.remaining > 0.0f;
+}
+
+bool IsValidTimedStatus(const TimedSkillStatusSaveData &entry) {
+  // 限时状态与持久冷却共用合法来源判定，拒绝 None/未知枚举值。
+  return IsValidPersistentCooldownSourceKind(entry.source_kind) &&
+         entry.status_skill_id >= SkillStatusComponent::kMinStatusSkillId &&
+         entry.status_skill_id <= SkillStatusComponent::kMaxStatusSkillId &&
+         std::isfinite(entry.duration) && entry.duration > 0.0f &&
+         std::isfinite(entry.remaining) && entry.remaining > 0.0f;
+}
+
+bool AreCapabilityRegistriesLoadedForSave(const CharacterSaveData &data) {
+  const bool hasNewFields =
+      !data.persistent_cooldowns.empty() || !data.timed_skill_statuses.empty();
+  if (!hasNewFields) {
+    // 旧版 v4 存档不含新增字段，不强制要求注册表已加载，保持兼容。
+    return true;
+  }
+  if (SkillRegistry::Get().GetAllSkills().empty()) {
+    LOG_ERROR("SaveManager: Capability save requires SkillRegistry loaded.");
+    return false;
+  }
+  if (StatusSkillRegistry::Get().Empty()) {
+    LOG_ERROR("SaveManager: Capability save requires StatusSkillRegistry loaded.");
+    return false;
+  }
+  return true;
+}
+
+Affix MakeSideDataAffix(const ItemSideTableData *side) {
+  Affix affix;
+  affix.type = AffixType::Count;
+  if (side != nullptr) {
+    affix.modifier_record_ids = side->modifier_record_ids;
+    affix.status_skill_ids = side->status_skill_ids;
+  }
+  return affix;
+}
+
+entt::entity ProjectStoredEquipmentItem(entt::registry &registry,
+                                        const ItemStorageService &storage,
+                                        ItemHandle handle,
+                                        EquipmentSlot parentSlot) {
+  const ItemStore &store = storage.getStore();
+  if (!handle || !store.isValid(handle)) {
+    return entt::null;
+  }
+  const ItemInstance *inst = store.get(handle);
+  if (inst == nullptr) {
+    return entt::null;
+  }
+  const ItemSideTableData *side = store.getSideTable(handle);
+  const ItemTemplate *tmpl =
+      ItemTemplateRegistry::Get().find(inst->baseId);
+
+  auto itemEntity = registry.create();
+  ItemComponent item;
+  item.id = static_cast<uint32_t>(inst->instanceId);
+  item.baseId = inst->baseId;
+  item.name = tmpl != nullptr ? tmpl->name : std::string();
+  item.description = tmpl != nullptr ? tmpl->description : std::string();
+  item.type = tmpl != nullptr ? tmpl->type : ItemType::Material;
+  item.slot = (tmpl != nullptr && tmpl->slot != EquipmentSlot::None)
+                  ? tmpl->slot
+                  : parentSlot;
+  item.rarity = static_cast<Rarity>(inst->rarity);
+  item.itemLevel = inst->itemLevel;
+  item.quantity = inst->quantity;
+  item.maxStack = tmpl != nullptr ? tmpl->maxStack : 1;
+  item.attack = inst->attack;
+  item.defense = inst->defense;
+  item.value = inst->value;
+  item.forgingPotential = inst->forgingPotential;
+  item.legendaryPotential = inst->legendaryPotential;
+  item.isTwoHanded = inst->isTwoHanded();
+  item.isLocked = inst->isLocked();
+  item.activeRunewordId = inst->activeRunewordId;
+  item.bagCapacity = tmpl != nullptr ? tmpl->bagCapacity : 0;
+  item.weaponSubtype =
+      tmpl != nullptr ? tmpl->weaponSubtype : WeaponSubtype::None;
+  item.catalystKind =
+      tmpl != nullptr ? tmpl->catalystKind : CatalystKind::None;
+  item.textureId = tmpl != nullptr ? tmpl->textureId : 0;
+  if (tmpl != nullptr) {
+    item.setName = tmpl->setName;
+    item.setNameHash = tmpl->setNameHash;
+    item.setBonuses = tmpl->setBonuses;
+  }
+
+  const size_t affixCount =
+      (std::min)(static_cast<size_t>(inst->affixCount), inst->affixes.size());
+  for (size_t i = 0; i < affixCount; ++i) {
+    const CompactAffix &compact = inst->affixes[i];
+    Affix affix;
+    affix.type = compact.type;
+    affix.value = compact.value;
+    affix.tier = compact.tier;
+    affix.isPrefix = compact.isPrefix;
+    item.affixes.push_back(affix);
+  }
+  if (side != nullptr && (!side->modifier_record_ids.empty() ||
+                          !side->status_skill_ids.empty())) {
+    item.affixes.push_back(MakeSideDataAffix(side));
+  }
+  if (side != nullptr) {
+    item.conversions = side->conversions;
+    item.damage_modifiers = side->damage_modifiers;
+    item.skill_modifiers = side->skill_modifiers;
+  }
+
+  // 符文插槽：按父装备类别把侧表能力写入对应符文效果列表。
+  const size_t socketCount =
+      (std::min)(static_cast<size_t>(inst->socketCount), inst->sockets.size());
+  for (size_t i = 0; i < socketCount; ++i) {
+    const ItemHandle runeHandle = inst->sockets[i];
+    if (!runeHandle || !store.isValid(runeHandle)) {
+      continue;
+    }
+    const ItemInstance *runeInst = store.get(runeHandle);
+    if (runeInst == nullptr) {
+      continue;
+    }
+    const ItemSideTableData *runeSide = store.getSideTable(runeHandle);
+    auto runeEntity = registry.create();
+    ItemComponent runeItem;
+    runeItem.id = static_cast<uint32_t>(runeInst->instanceId);
+    runeItem.baseId = runeInst->baseId;
+    runeItem.type = ItemType::Material;
+    runeItem.slot = EquipmentSlot::None;
+    runeItem.quantity = runeInst->quantity;
+    runeItem.maxStack = 99;
+    registry.emplace<ItemComponent>(runeEntity, std::move(runeItem));
+    auto &rune = registry.emplace<RuneComponent>(runeEntity);
+    if (runeSide != nullptr && (!runeSide->modifier_record_ids.empty() ||
+                                !runeSide->status_skill_ids.empty())) {
+      Affix runeAffix = MakeSideDataAffix(runeSide);
+      if (item.type == ItemType::Weapon) {
+        rune.weaponEffects.push_back(std::move(runeAffix));
+      } else if (item.slot == EquipmentSlot::Neck ||
+                 item.slot == EquipmentSlot::Ring ||
+                 item.slot == EquipmentSlot::Ring1 ||
+                 item.slot == EquipmentSlot::Ring2) {
+        rune.jewelryEffects.push_back(std::move(runeAffix));
+      } else {
+        rune.armorEffects.push_back(std::move(runeAffix));
+      }
+    }
+    item.sockets.push_back(runeEntity);
+  }
+  item.socketCount = static_cast<int>(item.sockets.size());
+
+  registry.emplace<ItemComponent>(itemEntity, std::move(item));
+  return itemEntity;
+}
+
+void ProjectEquippedItemsToEcs(entt::registry &registry,
+                               const ItemStorageService &storage,
+                               EquipmentComponent &equipment) {
+  const auto &equipmentSlots = storage.getEquipmentSlots();
+  // 仅投影真实装备槽（MainHand..Ring2）；Ring(12) 为通用/非装备栏索引，不重复投影。
+  for (size_t i = 1;
+       i < equipmentSlots.size() &&
+       i < static_cast<size_t>(EquipmentSlot::Ring);
+       ++i) {
+    const EquipmentSlot slot = static_cast<EquipmentSlot>(i);
+    const entt::entity itemEntity = ProjectStoredEquipmentItem(
+        registry, storage, equipmentSlots[i], slot);
+    if (itemEntity != entt::null) {
+      equipment.Set(slot, itemEntity);
+    }
+  }
+}
+
+} // namespace
+
 nlohmann::json SaveManager::BuildProgressionJson(const CharacterSaveData &charData) {
   nlohmann::json progJson = {
       {"header", charData.header},
@@ -60,7 +255,9 @@ nlohmann::json SaveManager::BuildProgressionJson(const CharacterSaveData &charDa
       {"skills", charData.skills},
       {"skill_contract_runtime", charData.skill_contract_runtime},
       {"astrolabe", charData.astrolabe},
-      {"combatHistory", charData.combatHistory}
+      {"combatHistory", charData.combatHistory},
+      {"persistent_cooldowns", charData.persistent_cooldowns},
+      {"timed_skill_statuses", charData.timed_skill_statuses}
   };
   if (charData.blade_mastery.has_value()) {
     progJson["blade_mastery"] = charData.blade_mastery.value();
@@ -84,6 +281,14 @@ CharacterSaveData SaveManager::ParseProgressionJson(const nlohmann::json &progJs
   charData.skill_contract_runtime = progJson.value("skill_contract_runtime", SkillContractRuntimeSaveData{});
   charData.astrolabe = progJson.value("astrolabe", AstrolabeComponent{});
   charData.combatHistory = progJson.value("combatHistory", PlayerCombatHistory{});
+  if (progJson.contains("persistent_cooldowns")) {
+    charData.persistent_cooldowns =
+        progJson["persistent_cooldowns"].get<std::vector<PersistentCooldownSaveData>>();
+  }
+  if (progJson.contains("timed_skill_statuses")) {
+    charData.timed_skill_statuses =
+        progJson["timed_skill_statuses"].get<std::vector<TimedSkillStatusSaveData>>();
+  }
   if (progJson.contains("blade_mastery")) {
     charData.blade_mastery = progJson["blade_mastery"].get<BladeMasteryComponent>();
   }
@@ -156,6 +361,51 @@ CharacterSaveData SaveManager::createSnapshot(entt::registry &registry) {
   // Combat History
   if (registry.all_of<PlayerCombatHistory>(playerEntity)) {
     data.combatHistory = registry.get<PlayerCombatHistory>(playerEntity);
+  }
+
+  // 持久化冷却与限时状态
+  if (const auto *cooldowns =
+          registry.try_get<PersistentCooldownComponent>(playerEntity)) {
+    for (uint8_t i = 0; i < cooldowns->ClampedCount(); ++i) {
+      const auto &slot = cooldowns->slots[i];
+      PersistentCooldownSaveData entry;
+      entry.source_kind = slot.source_kind;
+      entry.source_id = slot.source_id;
+      entry.entry_id = slot.entry_id;
+      entry.remaining = slot.remaining;
+      if (IsValidPersistentCooldown(entry)) {
+        data.persistent_cooldowns.push_back(entry);
+      }
+    }
+  }
+  if (const auto *statuses =
+          registry.try_get<SkillStatusComponent>(playerEntity)) {
+    const auto &statusRegistry = StatusSkillRegistry::Get();
+    for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+      const auto &inst = statuses->instances[i];
+      if (inst.status_skill_id == 0 || !std::isfinite(inst.duration) ||
+          inst.duration <= 0.0f || !std::isfinite(inst.remaining) ||
+          inst.remaining <= 0.0f) {
+        continue;
+      }
+      if (inst.HasFlag(StatusFlags::IsAuraChild)) {
+        continue;
+      }
+      if (const auto *def = statusRegistry.Get(inst.status_skill_id);
+          def != nullptr && def->HasFlag(StatusFlags::IsAuraChild)) {
+        continue;
+      }
+      TimedSkillStatusSaveData entry;
+      entry.status_skill_id = inst.status_skill_id;
+      entry.source_kind = inst.source_kind;
+      entry.source_id = inst.source_id;
+      entry.stacks = inst.stacks;
+      entry.duration = inst.duration;
+      entry.remaining = inst.remaining;
+      if (IsValidTimedStatus(entry)) {
+        data.timed_skill_statuses.push_back(entry);
+      }
+    }
   }
 
   // Header
@@ -231,7 +481,11 @@ void SaveManager::restoreFromSnapshot(entt::registry &registry,
   inv.bag_slots.fill(entt::null);
 
   registry.emplace<MaterialBankComponent>(player);
-  registry.emplace<EquipmentComponent>(player);
+  auto &equipment = registry.emplace<EquipmentComponent>(player);
+  if (storage) {
+    // 单轨存储恢复后把已穿戴装备投影回 ECS，供能力装配器重建授予状态/规则。
+    ProjectEquippedItemsToEcs(registry, *storage, equipment);
+  }
   auto &stash = registry.emplace<PersonalStashComponent>(player);
   if (storage) {
     stash.unlockedTabs = storage->getUnlockedPages(ContainerKind::PersonalStash);
@@ -286,10 +540,149 @@ void SaveManager::restoreFromSnapshot(entt::registry &registry,
   }
   systems::BladeMasteryService::RefreshPlayerState(registry, player);
 
+  // 恢复持久化冷却：过滤非正剩余时间与无效来源类型。
+  for (const auto &entry : data.persistent_cooldowns) {
+    if (!IsValidPersistentCooldown(entry)) {
+      LOG_WARN("SaveManager: Skip invalid persistent cooldown entry.");
+      continue;
+    }
+    PersistentCooldownService::SetCooldown(
+        registry, player, entry.source_kind, entry.source_id, entry.entry_id,
+        entry.remaining);
+  }
+
+  // 恢复限时状态：常驻/aura child/未注册状态不恢复，caster 运行时引用清空。
+  const auto &statusRegistry = StatusSkillRegistry::Get();
+  for (const auto &entry : data.timed_skill_statuses) {
+    if (!IsValidTimedStatus(entry)) {
+      LOG_WARN("SaveManager: Skip invalid timed status entry {}.", entry.status_skill_id);
+      continue;
+    }
+    const StatusSkillDef *def = statusRegistry.Get(entry.status_skill_id);
+    if (def == nullptr) {
+      LOG_WARN("SaveManager: Skip unknown timed status {}.",
+               entry.status_skill_id);
+      continue;
+    }
+    if (def->HasFlag(StatusFlags::IsAuraChild)) {
+      LOG_WARN("SaveManager: Skip aura child status {}.",
+               entry.status_skill_id);
+      continue;
+    }
+    SkillStatusApplyParams params;
+    params.status_skill_id = entry.status_skill_id;
+    params.source_kind = entry.source_kind;
+    params.source_id = entry.source_id;
+    params.caster = entt::null;
+    params.max_stacks = def->max_stacks > 0 ? def->max_stacks : static_cast<int16_t>(1);
+    const int16_t rawStacks = entry.stacks > 0 ? entry.stacks : static_cast<int16_t>(1);
+    params.stacks = static_cast<int16_t>(
+        (std::min)(static_cast<int32_t>(rawStacks),
+                   static_cast<int32_t>(params.max_stacks)));
+    params.duration = entry.duration;
+    params.remaining = (std::min)(entry.remaining, entry.duration);
+    params.status_flags = def->status_flags;
+    params.stack_policy = def->stack_policy;
+    if (!SkillStatusService::ApplyStatus(registry, player, params)) {
+      LOG_WARN("SaveManager: Failed to restore timed status {}.",
+               entry.status_skill_id);
+    }
+  }
+
+  // 基础数据、冷却与限时状态恢复完毕后重建能力装配，并标记属性重算。
+  // 旧版存档未加载能力注册表且无能力数据时跳过重建，避免空注册表触发不可用路径。
+  if (!StatusSkillRegistry::Get().Empty() &&
+      !SkillRegistry::Get().GetAllSkills().empty()) {
+    CapabilityAssembler::Rebuild(registry, player);
+  } else if (!data.persistent_cooldowns.empty() ||
+             !data.timed_skill_statuses.empty()) {
+    LOG_WARN("SaveManager: Capability registries unavailable, skip capability rebuild.");
+  } else {
+    LOG_INFO("SaveManager: save without capability data, skip capability rebuild.");
+  }
+  registry.get_or_emplace<StatsDirty>(player);
+
   LOG_INFO("SaveManager: Character restored from snapshot.");
 }
 
 namespace {
+
+void CollectStatusSkillIdsFromAffixes(const std::vector<Affix> &affixes,
+                                      std::vector<uint32_t> &out) {
+  for (const auto &affix : affixes) {
+    out.insert(out.end(), affix.status_skill_ids.begin(),
+               affix.status_skill_ids.end());
+  }
+}
+
+// 把 ECS 装备附件上的状态技能同步回单轨存储侧表，确保生成→装备→存档→重载全链路保真。
+void SyncEquippedStatusSkillIdsToStorage(entt::registry &registry,
+                                         ItemStorageService &storage) {
+  const auto &equipmentSlots = storage.getEquipmentSlots();
+  ItemStore &store = storage.getStoreMutable();
+  auto view = registry.view<EquipmentComponent>();
+  for (const entt::entity equipmentEntity : view) {
+    if (equipmentEntity == entt::null) {
+      continue;
+    }
+    const auto &equipment =
+        registry.get<EquipmentComponent>(equipmentEntity);
+    const size_t limit = (std::min)(
+        equipmentSlots.size(), static_cast<size_t>(EquipmentSlot::Ring));
+    for (size_t i = 1; i < limit; ++i) {
+      const ItemHandle handle = equipmentSlots[i];
+      if (!handle || !store.isValid(handle) ||
+          i >= equipment.slots.size()) {
+        continue;
+      }
+      const entt::entity itemEntity = equipment.slots[i];
+      if (itemEntity == entt::null) {
+        continue;
+      }
+      const ItemComponent *item = registry.try_get<ItemComponent>(itemEntity);
+      if (item == nullptr) {
+        continue;
+      }
+      std::vector<uint32_t> ids;
+      CollectStatusSkillIdsFromAffixes(item->affixes, ids);
+      for (const entt::entity runeEntity : item->sockets) {
+        if (runeEntity == entt::null) {
+          continue;
+        }
+        const RuneComponent *rune = registry.try_get<RuneComponent>(runeEntity);
+        if (rune == nullptr) {
+          continue;
+        }
+        CollectStatusSkillIdsFromAffixes(rune->weaponEffects, ids);
+        CollectStatusSkillIdsFromAffixes(rune->jewelryEffects, ids);
+        CollectStatusSkillIdsFromAffixes(rune->armorEffects, ids);
+      }
+      if (ids.empty()) {
+        continue;
+      }
+      std::vector<uint32_t> merged;
+      if (const ItemSideTableData *existing = store.getSideTable(handle)) {
+        merged = existing->status_skill_ids;
+      }
+      merged.insert(merged.end(), ids.begin(), ids.end());
+      std::vector<uint32_t> normalized =
+          NormalizeStatusSkillIds(merged, "SaveManager.Equipment");
+      if (normalized.empty()) {
+        continue;
+      }
+      ItemSideTableData side;
+      if (const ItemSideTableData *existing = store.getSideTable(handle)) {
+        side = *existing;
+      }
+      if (side.status_skill_ids == normalized) {
+        continue;
+      }
+      side.status_skill_ids = std::move(normalized);
+      store.setSideTable(handle, std::move(side));
+    }
+  }
+}
+
 ItemHandle CloneItemDeep(const ItemStore &srcStore, ItemHandle srcHandle, ItemStore &dstStore, bool &outSuccess) {
   if (!srcHandle || !srcStore.isValid(srcHandle)) {
     return ItemHandle{0, 0};
@@ -378,6 +771,8 @@ std::future<bool> SaveManager::saveCharacterAsync(entt::registry &registry,
     p.set_value(false);
     return p.get_future();
   }
+  // 装备 ECS 上由词缀/符文授予的状态技能回写单轨侧表，再制作异步存档快照。
+  SyncEquippedStatusSkillIdsToStorage(registry, *storage);
   ItemStorageService storageSnapshot = *storage;
 
   // 1. 主线程快速构建非物品 Progression 数据与快照
@@ -447,6 +842,8 @@ bool SaveManager::loadCharacter(entt::registry &registry, int slotIndex) {
         if (charData.header.version != CURRENT_CHARACTER_SAVE_VERSION) {
           LOG_ERROR("SaveManager: Save version {} does not match current version {}, rejecting save.",
                     charData.header.version, CURRENT_CHARACTER_SAVE_VERSION);
+        } else if (!AreCapabilityRegistriesLoadedForSave(charData)) {
+          LOG_ERROR("SaveManager: Capability registries not loaded, rejecting save.");
         } else {
           // 保护并保留当前活体中的共享仓库状态，防止角色档快照覆盖 global.nmd (Blocker B1)
           ItemStorageService preservedSharedStash;
@@ -481,6 +878,8 @@ bool SaveManager::loadCharacter(entt::registry &registry, int slotIndex) {
         if (charData.header.version != CURRENT_CHARACTER_SAVE_VERSION) {
           LOG_ERROR("SaveManager: Backup save version {} does not match current version {}, rejecting save.",
                     charData.header.version, CURRENT_CHARACTER_SAVE_VERSION);
+        } else if (!AreCapabilityRegistriesLoadedForSave(charData)) {
+          LOG_ERROR("SaveManager: Capability registries not loaded, rejecting backup save.");
         } else {
           ItemStorageService preservedSharedStash;
           restoreSharedStashFrom(preservedSharedStash, *storage);

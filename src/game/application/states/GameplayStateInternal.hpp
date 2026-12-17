@@ -74,6 +74,7 @@
 #include "game/systems/item/DropSystem.hpp"
 #include "game/systems/item/FragmentDropSystem.hpp"
 #include "game/systems/item/InventorySystem.hpp"
+#include "game/systems/skill/PassiveMechanismSystem.hpp"
 #include "game/systems/skill/ProjectileSystem.hpp"
 #include "game/systems/skill/ShadowSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"

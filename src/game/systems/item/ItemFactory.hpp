@@ -57,6 +57,11 @@ public:
   // 为稀有/传奇装备掷出技能修饰器 (ItemSkillModifier)
   static void rollSkillModifiers(ItemComponent &item, int level);
 
+  // 仅测试使用：清空已加载词缀定义，避免多次 initialize() 追加导致随机池膨胀。
+  static void ClearAffixDefinitionsForTests();
+  // 仅测试使用：固定随机种子，保证随机词缀滚动物路径可复现。
+  static void SetRandomSeedForTests(uint32_t seed);
+
 private:
   static Rarity rollRarity(float magicFind);
   static void rollAffixes(ItemComponent &item, int level);

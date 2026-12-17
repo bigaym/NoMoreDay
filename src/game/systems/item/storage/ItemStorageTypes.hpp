@@ -168,10 +168,13 @@ struct ItemSideTableData {
   // 该转换属双轨统一工作（T-P3-3）。现有写入方仅 ItemPersistenceCodec 解码
   // 与 ItemStorageService/SaveManager 的 store 间复制，存储轨内可保真。
   std::vector<uint32_t> modifier_record_ids;
+  // 能力数据所有权：随存档往返的状态技能 ID 列表（v3 格式新增，旧档缺省为空）。
+  std::vector<uint32_t> status_skill_ids;
 
   [[nodiscard]] bool empty() const noexcept {
     return conversions.empty() && damage_modifiers.empty() &&
-           skill_modifiers.empty() && modifier_record_ids.empty();
+           skill_modifiers.empty() && modifier_record_ids.empty() &&
+           status_skill_ids.empty();
   }
 
   void clear() noexcept {
@@ -179,6 +182,7 @@ struct ItemSideTableData {
     damage_modifiers.clear();
     skill_modifiers.clear();
     modifier_record_ids.clear();
+    status_skill_ids.clear();
   }
 
   // 相等性用于堆叠合并判定：只有四个成员全部相同才允许合并，

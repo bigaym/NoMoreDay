@@ -4,9 +4,11 @@
 #include <tracy/Tracy.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <unordered_map>
 #include <unordered_set>
@@ -27,6 +29,7 @@
 #include "game/foundation/components/Progression.hpp" // AstrolabeComponent
 #include "game/foundation/components/SkillDefs.hpp"   // ActiveSkillsComponent, BladeResourceComponent, SummonComponent
 #include "game/foundation/components/SkillPointAccess.hpp" // 统一技能节点读点 helper
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/components/Stats.hpp" // CombatStats, PrimaryStats
 #include "game/foundation/components/WorldState.hpp" // ActiveDimensionalState (registry ctx)
@@ -36,6 +39,7 @@
 #include "game/foundation/data/BladeMasteryRegistry.hpp" // mastery card source
 #include "game/foundation/data/MonsterAffixRegistry.hpp" // MonsterAffixComponent
 #include "game/foundation/data/SkillRegistry.hpp"    // read-side skill table
+#include "game/foundation/data/StatusSkillRegistry.hpp" // read-side status skill table
 #include "game/systems/item/SharedStash.hpp" // Shared stash tab source (R7)
 #include "game/systems/item/StashSystem.hpp" // nextUnlockCost authority (R7)
 #include "game/systems/item/storage/ItemStorageService.hpp" // ItemStore version authority (P5)
@@ -1044,6 +1048,15 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
   // --- Active buffs (hotbar buff strip) -----------------------------------
   if (hasPlayer) {
     const entt::entity player = playerView.front();
+    // R8: bounded buff-tooltip text (the gameplay BuffEffect owns dynamic
+    // strings; copied + truncated so the tooltip paint never reads the
+    // ECS). CopyToFixed appends a terminating NUL when the source fits.
+    const auto copyToFixed = [](const std::string& src, auto& dst) {
+      const std::size_t n =
+          std::min(src.size(), dst.size() - 1);
+      std::memcpy(dst.data(), src.data(), n);
+      dst[n] = '\0';
+    };
     if (const auto* effects =
             registry.template try_get<const ActiveEffectsComponent>(player)) {
       snapshot.buffs.reserve(effects->effects.size());
@@ -1059,17 +1072,90 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
             visual.icon_asset != nullptr
                 ? static_cast<std::uint32_t>(visual.icon_asset->id)
                 : 0u;
-        // R8: bounded buff-tooltip text (the gameplay BuffEffect owns dynamic
-        // strings; copied + truncated so the tooltip paint never reads the
-        // ECS). CopyToFixed appends a terminating NUL when the source fits.
-        const auto copyToFixed = [](const std::string& src, auto& dst) {
-          const std::size_t n =
-              std::min(src.size(), dst.size() - 1);
-          std::memcpy(dst.data(), src.data(), n);
-          dst[n] = '\0';
-        };
         copyToFixed(effect.name, view.name);
         copyToFixed(effect.description, view.description);
+        snapshot.buffs.push_back(view);
+      }
+    }
+
+    // 状态技能实例只读合并到同一 buff 栏：
+    // - 同一 status_skill_id 的独立实例（IndependentBySource）合并为一行，
+    //   层数累加；展示时长取剩余时间最长者，任一实例为常驻则整行按常驻展示。
+    // - 光环子状态只是内部宽限载体，不重复展示。
+    // - 常驻状态 duration/remaining 置 0，热栏不画进度遮罩，tooltip 不显示剩余时间。
+    if (const auto* status =
+            registry.template try_get<const SkillStatusComponent>(player)) {
+      const std::size_t count = status->ClampedCount();
+      snapshot.buffs.reserve(snapshot.buffs.size() + count);
+      std::array<std::uint32_t, SkillStatusComponent::kMaxStatuses> seenIds{};
+      std::array<std::size_t, SkillStatusComponent::kMaxStatuses>
+          viewIndices{};
+      std::size_t seenCount = 0;
+      for (std::size_t i = 0; i < count; ++i) {
+        const SkillStatusInstance& inst = status->instances[i];
+        if (inst.stacks <= 0) {
+          continue;
+        }
+        const StatusSkillDef* def =
+            StatusSkillRegistry::Get().Get(inst.status_skill_id);
+        if (inst.HasFlag(StatusFlags::IsAuraChild) ||
+            (def != nullptr && def->HasFlag(StatusFlags::IsAuraChild))) {
+          continue;
+        }
+        const bool isDebuff =
+            inst.HasFlag(StatusFlags::IsDebuff) ||
+            (def != nullptr && def->is_debuff);
+        const bool isPermanent = inst.IsPermanent();
+        const float shownDuration = isPermanent ? 0.0f : inst.duration;
+        const float shownRemaining = isPermanent ? 0.0f : inst.remaining;
+
+        std::size_t existingSlot = seenCount;
+        for (std::size_t s = 0; s < seenCount; ++s) {
+          if (seenIds[s] == inst.status_skill_id) {
+            existingSlot = s;
+            break;
+          }
+        }
+        if (existingSlot < seenCount) {
+          GameUiBuffView& view = snapshot.buffs[viewIndices[existingSlot]];
+          view.stacks += inst.stacks;
+          view.isDebuff = view.isDebuff || isDebuff;
+          if (isPermanent) {
+            view.duration = 0.0f;
+            view.remaining = 0.0f;
+          } else if (view.duration > 0.0f && shownDuration > 0.0f &&
+                     shownRemaining > view.remaining) {
+            view.duration = shownDuration;
+            view.remaining = shownRemaining;
+          }
+          continue;
+        }
+
+        GameUiBuffView view;
+        // UI 只按 isDebuff/图标/文案展示，buffType 置 0 避免与 legacy BuffType 冲突。
+        view.buffType = 0;
+        view.isDebuff = isDebuff;
+        view.duration = shownDuration;
+        view.remaining = shownRemaining;
+        view.stacks = inst.stacks;
+        view.iconAssetId = 0u;
+        if (def != nullptr && !def->name_key.empty()) {
+          copyToFixed(def->name_key, view.name);
+        } else {
+          char fallbackName[32] = {};
+          std::snprintf(fallbackName, sizeof(fallbackName), "status_%u",
+                        inst.status_skill_id);
+          const std::size_t n =
+              std::min(std::strlen(fallbackName), view.name.size() - 1);
+          std::memcpy(view.name.data(), fallbackName, n);
+          view.name[n] = '\0';
+        }
+        if (def != nullptr && !def->category.empty()) {
+          copyToFixed(def->category, view.description);
+        }
+        seenIds[seenCount] = inst.status_skill_id;
+        viewIndices[seenCount] = snapshot.buffs.size();
+        ++seenCount;
         snapshot.buffs.push_back(view);
       }
     }

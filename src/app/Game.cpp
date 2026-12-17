@@ -1,5 +1,6 @@
 #include "app/Game.hpp"
 #include "app/GpuGateDriver.hpp"
+#include <filesystem>
 #include "core/logging/Logger.hpp"
 #include "game/application/persistence/SaveManager.hpp"
 #include "engine/render/GPUEntitySystem.hpp"
@@ -23,6 +24,7 @@
 #include "game/foundation/data/BuffRegistry.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/foundation/registry/GroupRegistry.hpp"
 #include "game/application/states/GameplayState.hpp"
 #include "game/application/states/MainMenuState.hpp"
@@ -256,6 +258,20 @@ void Game::init() {
   NoMoreDay::MaterialRegistry::Get().LoadMaterials(
       "assets/data/materials.json");
   NoMoreDay::SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
+  // 主动技能扩展表为正式数据，缺失或解析失败必须阻断启动，避免静默缺技能。
+  if (!std::filesystem::exists("assets/data/aux_skills.json") ||
+      !NoMoreDay::SkillRegistry::Get().LoadAuxSkillsFromJson(
+          "assets/data/aux_skills.json")) {
+    LOG_CRITICAL("Aux skill table load failed (assets/data/aux_skills.json)");
+    throw std::runtime_error("Aux skill table load failed");
+  }
+  // 状态技能表为正式数据，缺失或解析失败必须阻断启动，与进阶层保持一致。
+  if (!std::filesystem::exists("assets/data/status_skills.json") ||
+      !NoMoreDay::StatusSkillRegistry::Get().LoadFromJson(
+          "assets/data/status_skills.json")) {
+    LOG_CRITICAL("Status skill table load failed (assets/data/status_skills.json)");
+    throw std::runtime_error("Status skill table load failed");
+  }
   // 机制表是技能数值唯一来源，加载失败必须阻断启动，禁止运行期静默回退默认值
   if (!NoMoreDay::data::SkillMechanicsRegistry::Get().LoadFromFile(
           "assets/data/skill_mechanics.json")) {
@@ -271,9 +287,9 @@ void Game::init() {
   NoMoreDay::ItemFactory::loadAffixDefinitions("assets/data/affixes.json");
 
   if (!NoMoreDay::ModifierRuntimeRegistry::Get().EnsureLoaded(
-          "assets/generated/modifier_runtime_v2.bin")) {
-    LOG_CRITICAL("ModifierRuntimeV2 load failed");
-    throw std::runtime_error("ModifierRuntimeV2 load failed");
+          "assets/generated/modifier_runtime_v3.bin")) {
+    LOG_CRITICAL("ModifierRuntimeV3 load failed");
+    throw std::runtime_error("ModifierRuntimeV3 load failed");
   }
 
   // 初始化地图词缀注册表
