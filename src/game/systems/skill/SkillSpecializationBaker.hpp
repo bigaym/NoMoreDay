@@ -33,6 +33,15 @@ public:
                    TriggerRuleComponent *out_triggers = nullptr);
 
   /**
+   * @brief 烘焙数据驱动辅助技能档案（仅接受 1000..2999 且 execution_mode==DataDriven）。
+   * 失败返回 false 且不修改 out_aux_profile；成功返回 true 并置 is_baked=true。
+   */
+  static bool BakeDataDriven(entt::registry &registry,
+                             entt::entity caster,
+                             uint32_t skill_id,
+                             BakedAuxProfile &out_aux_profile);
+
+  /**
    * @brief 同步实体的触发规则（将专精触发规则应用到实体）
    */
   static void SyncTriggerRules(entt::registry &registry,

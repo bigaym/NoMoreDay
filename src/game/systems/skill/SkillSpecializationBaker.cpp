@@ -32,6 +32,13 @@ void SkillSpecializationBaker::Bake(
     out_profile.skill_id = skill_id;
     return;
   }
+  // 数据驱动技能由 BakeDataDriven 烘焙至 BakedAuxProfile，禁止写入硬编码槽位。
+  if (skillData->execution_mode == SkillExecutionMode::DataDriven) {
+    out_profile = BakedSkillProfile{};
+    out_profile.skill_id = skill_id;
+    out_profile.is_baked = false;
+    return;
+  }
 
   // 1. 基础配置初始化
   out_profile.skill_id = skill_id;
@@ -173,6 +180,8 @@ void SkillSpecializationBaker::Bake(
         if (out_triggers && node_contract->trigger.trigger_skill_id != 0) {
           TriggerRule rule;
           rule.rule_id = node_id;
+          rule.source_kind = TriggerSourceKind::SkillSpec;
+          rule.source_id = skill_id;
           if (node_id == 452) {
             rule.listen_event = CombatEventType::OnDodge;
             rule.target_mode = TriggerTargetPolicy::Attacker;
@@ -351,6 +360,120 @@ void SkillSpecializationBaker::Bake(
   // 唯一成功出口：走完全部烘焙步骤后才标记为可消费。任何提前返回（如 skillData
   // 缺失的哨兵路径）都不得置位，以便消费端区分哨兵档案与有效档案。
   out_profile.is_baked = true;
+}
+
+bool SkillSpecializationBaker::BakeDataDriven(entt::registry &registry,
+                                              entt::entity caster,
+                                              uint32_t skill_id,
+                                              BakedAuxProfile &out_aux_profile) {
+  if (skill_id < 1000 || skill_id > 2999) {
+    return false;
+  }
+  const auto *skillData = SkillRegistry::Get().GetSkill(skill_id);
+  if (!skillData ||
+      skillData->execution_mode != SkillExecutionMode::DataDriven) {
+    return false;
+  }
+
+  BakedAuxProfile result{};
+  result.skill_id = skill_id;
+  result.effective_level = 1;
+  result.effective_cooldown = skillData->cooldown;
+  result.effective_mana_cost = skillData->mana_cost;
+  result.effective_tags =
+      registry.valid(caster)
+          ? SkillSystem::GetEffectiveSkillTags(registry, caster, skill_id)
+          : skillData->tags;
+  result.effective_charges = std::max(1, skillData->max_charges);
+  result.more_damage_mult = 1.0f;
+  result.bonus_crit = 0.0f;
+  result.bonus_crit_damage = 0.0f;
+
+  if (registry.valid(caster)) {
+    if (const auto *active = registry.try_get<ActiveSkillsComponent>(caster)) {
+      for (const auto &spec : active->specialized_slots) {
+        if (spec.skill_id == skill_id) {
+          result.effective_level =
+              std::max(1, result.effective_level + spec.bonus_levels);
+          break;
+        }
+      }
+    }
+  }
+
+  const DataDrivenSkillProfile &profile = skillData->data_driven_profile;
+  BakedDataDrivenDelivery &del = result.delivery;
+  del.kind = profile.delivery_kind;
+  del.damage_mult = profile.damage_mult;
+  del.flat_damage = profile.flat_damage;
+  del.per_level_damage_mult = profile.per_level_damage_mult;
+  del.per_level_flat_damage = profile.per_level_flat_damage;
+  del.radius = profile.radius;
+  del.range = profile.range;
+  del.count = profile.count;
+  del.spread_deg = profile.spread_deg;
+  del.speed = profile.speed;
+  del.duration = profile.duration;
+  del.tick_interval = profile.tick_interval;
+  del.delay = profile.delay;
+  del.hover_duration = profile.hover_duration;
+  del.return_damage_mult = profile.return_damage_mult;
+  del.pierce_count = profile.pierce_count;
+  del.wall_bounce_count = profile.wall_bounce_count;
+  del.enemy_chain_bounce_count = profile.enemy_chain_bounce_count;
+  del.chain_jumps = profile.chain_jumps;
+  del.chain_range = profile.chain_range;
+  del.chain_falloff = profile.chain_falloff;
+  del.wave_count = profile.wave_count;
+  del.wave_interval = profile.wave_interval;
+  del.spread_radius = profile.spread_radius;
+  del.orbit_radius = profile.orbit_radius;
+  del.angular_velocity = profile.angular_velocity;
+  del.turn_rate = profile.turn_rate;
+  del.ailment_type = profile.ailment_type;
+  del.ailment_stacks = profile.ailment_stacks;
+  del.ailment_duration = profile.ailment_duration;
+  del.apply_status_skill_id = profile.apply_status_skill_id;
+  del.status_stacks = profile.status_stacks;
+  del.restore_hp_pct = profile.restore_hp_pct;
+  del.restore_mana_flat = profile.restore_mana_flat;
+  del.restore_barrier_flat = profile.restore_barrier_flat;
+  del.vfx_id_hash = profile.vfx_id_hash;
+  del.on_hit_skill_id = profile.on_hit_skill_id;
+  del.on_arrive_skill_id = profile.on_arrive_skill_id;
+  del.on_expire_skill_id = profile.on_expire_skill_id;
+
+  // UMR SkillDelivery 修正（opcode 30..42）；无专精槽位也按技能 ID/标签求值。
+  // 使用栈上定长 POD 累积，避免热路径 ModifierDelta 动态容器分配。
+  SkillSpecModifierAdapter::SkillDeliveryDeltaPOD delta;
+  SkillSpecModifierAdapter::EvaluateAuxSkillDeliveryDeltasInto(
+      skill_id, result.effective_tags, delta);
+  result.more_damage_mult *= delta.more_damage_mult;
+  result.effective_cooldown =
+      std::max(0.0f, (result.effective_cooldown + delta.cooldown_flat) *
+                          delta.cooldown_mult);
+  result.effective_charges =
+      std::max(1, result.effective_charges + delta.charges_add);
+  result.bonus_crit += delta.bonus_crit;
+  result.bonus_crit_damage += delta.bonus_crit_damage;
+  result.effective_mana_cost =
+      std::max(0.0f, (result.effective_mana_cost + delta.mana_cost_flat) *
+                          delta.mana_cost_mult);
+  del.radius = std::max(0.0f, del.radius * delta.area_mult);
+  del.count = std::max(0, del.count + delta.projectiles_add);
+  del.range = std::max(0.0f, del.range * delta.range_mult);
+  del.chain_range = std::max(0.0f, del.chain_range * delta.range_mult);
+  del.duration = std::max(0.0f, del.duration + delta.duration_flat);
+  del.speed = std::max(0.0f, del.speed * delta.speed_mult);
+
+  // 装备法耗降耗与主动档案保持同一口径，折叠在 UMR 修正之后。
+  result.effective_mana_cost *=
+      EquipmentModifierAdapter::GetEquippedManaCostMultiplier(
+          registry, caster, skill_id, skillData->tags);
+
+  result.is_baked = true;
+  out_aux_profile = result;
+  return true;
 }
 
 void SkillSpecializationBaker::ApplyNodeModifiersToProfile(
@@ -1120,6 +1243,8 @@ void SkillSpecializationBaker::SyncTriggerRules(
         }
         TriggerRule rule;
         rule.rule_id = node_id;
+        rule.source_kind = TriggerSourceKind::SkillSpec;
+        rule.source_id = skill_id;
         if (node_id == 452) {
           rule.listen_event = CombatEventType::OnDodge;
           rule.target_mode = TriggerTargetPolicy::Attacker;

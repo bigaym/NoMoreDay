@@ -1,5 +1,6 @@
 #pragma once
 #include "game/foundation/components/Stats.hpp"
+#include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "raylib.h"
 #include <cstdint>
@@ -191,6 +192,9 @@ struct Affix {
   std::vector<uint32_t>
       modifier_record_ids;   // Optional runtime modifier record ids
   bool isLegendary = false;      // 是否为传奇融合词缀
+  // 能力数据所有权：追加在末尾以保持既有聚合初始化顺序兼容。
+  std::vector<uint32_t>
+      status_skill_ids;      // Optional status skill ids granted by capability
 };
 
 // Custom JSON serialization for Affix (backward compatible)
@@ -206,6 +210,7 @@ inline void to_json(nlohmann::json &j, const Affix &a) {
   if (!a.modifier_record_ids.empty()) {
     j["modifier_record_ids"] = a.modifier_record_ids;
   }
+  WriteStatusSkillIdsField(j, a.status_skill_ids);
 }
 
 inline void from_json(const nlohmann::json &j, Affix &a) {
@@ -229,6 +234,7 @@ inline void from_json(const nlohmann::json &j, Affix &a) {
   } else {
     a.modifier_record_ids.clear();
   }
+  a.status_skill_ids = ParseStatusSkillIdsField(j, "Affix");
 }
 
 // --- NEW DEFINITIONS FOR DATA LOADING ---
@@ -303,6 +309,8 @@ struct AffixDefinition {
       requiredSkillTags; // Skill tag conditions (parsed to Tag bitmask)
   std::vector<uint32_t>
       modifierRecordIds; // Optional runtime modifier record ids
+  std::vector<uint32_t>
+      status_skill_ids; // Optional status skill ids granted by capability
 
   // Helper to get parsed required tags
   Tag GetRequiredTags() const { return ParseTagList(requiredSkillTags); }
@@ -322,6 +330,7 @@ inline void to_json(nlohmann::json &j, const AffixDefinition &d) {
   if (!d.modifierRecordIds.empty()) {
     j["modifierRecordIds"] = d.modifierRecordIds;
   }
+  WriteStatusSkillIdsField(j, d.status_skill_ids);
 }
 
 inline void from_json(const nlohmann::json &j, AffixDefinition &d) {
@@ -346,6 +355,7 @@ inline void from_json(const nlohmann::json &j, AffixDefinition &d) {
   if (j.contains("modifierRecordIds")) {
     j.at("modifierRecordIds").get_to(d.modifierRecordIds);
   }
+  d.status_skill_ids = ParseStatusSkillIdsField(j, "AffixDefinition");
 }
 
 // Helper to determine if an affix is a primary stat

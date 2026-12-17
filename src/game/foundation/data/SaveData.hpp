@@ -3,6 +3,7 @@
 #include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TriggerSourceKind.hpp"
 #include "game/foundation/data/SkillContract.hpp"
 #include "game/foundation/data/PlayerCombatHistory.hpp"
 #include <cstdint>
@@ -36,6 +37,29 @@ struct TriggerCooldownSaveData {
   NLOHMANN_DEFINE_TYPE_INTRUSIVE(TriggerCooldownSaveData, node_id, remaining)
 };
 
+// 持久化长冷却条目；key 为 (source_kind, source_id, entry_id)。
+struct PersistentCooldownSaveData {
+  TriggerSourceKind source_kind = TriggerSourceKind::None;
+  uint32_t source_id = 0;
+  uint32_t entry_id = 0;
+  float remaining = 0.0f;
+  NLOHMANN_DEFINE_TYPE_INTRUSIVE(PersistentCooldownSaveData, source_kind,
+                                 source_id, entry_id, remaining)
+};
+
+// 限时状态技能条目；常驻状态不进入该 DTO。
+struct TimedSkillStatusSaveData {
+  uint32_t status_skill_id = 0;
+  TriggerSourceKind source_kind = TriggerSourceKind::None;
+  uint32_t source_id = 0;
+  int16_t stacks = 0;
+  float duration = 0.0f;
+  float remaining = 0.0f;
+  NLOHMANN_DEFINE_TYPE_INTRUSIVE(TimedSkillStatusSaveData, status_skill_id,
+                                 source_kind, source_id, stacks, duration,
+                                 remaining)
+};
+
 struct SkillContractRuntimeSkillSaveData {
   uint32_t skill_id = 0;
   uint32_t active_transmuter_node = 0;
@@ -64,6 +88,9 @@ struct CharacterSaveData {
   // Progression Systems
   ActiveSkillsComponent skills;
   SkillContractRuntimeSaveData skill_contract_runtime;
+  // 旧 v4 存档缺少以下字段时默认解析为空向量。
+  std::vector<PersistentCooldownSaveData> persistent_cooldowns;
+  std::vector<TimedSkillStatusSaveData> timed_skill_statuses;
   AstrolabeComponent astrolabe;
   PlayerCombatHistory combatHistory;
   std::optional<BladeMasteryComponent> blade_mastery;
@@ -83,6 +110,8 @@ inline void to_json(nlohmann::json& j, const CharacterSaveData& p) {
         {"mapId", p.mapId},
         {"skills", p.skills},
         {"skill_contract_runtime", p.skill_contract_runtime},
+        {"persistent_cooldowns", p.persistent_cooldowns},
+        {"timed_skill_statuses", p.timed_skill_statuses},
         {"astrolabe", p.astrolabe},
         {"combatHistory", p.combatHistory}
     };
@@ -106,6 +135,16 @@ inline void from_json(const nlohmann::json& j, CharacterSaveData& p) {
     j.at("skills").get_to(p.skills);
     if (j.contains("skill_contract_runtime")) {
         j.at("skill_contract_runtime").get_to(p.skill_contract_runtime);
+    }
+    if (j.contains("persistent_cooldowns")) {
+        j.at("persistent_cooldowns").get_to(p.persistent_cooldowns);
+    } else {
+        p.persistent_cooldowns.clear();
+    }
+    if (j.contains("timed_skill_statuses")) {
+        j.at("timed_skill_statuses").get_to(p.timed_skill_statuses);
+    } else {
+        p.timed_skill_statuses.clear();
     }
     j.at("astrolabe").get_to(p.astrolabe);
     j.at("combatHistory").get_to(p.combatHistory);

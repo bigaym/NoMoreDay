@@ -177,7 +177,7 @@ TEST_CASE("[Unit] Skill TriggerRule - Recursion Depth Guard (Depth <= 2)") {
   }
   CHECK(d1_count == 1);
 
-  // Depth 1 -> dispatches with depth 2
+  // 当前执行层 trigger_depth >= 2 时阻断派生执行。
   CombatEvent evt1;
   evt1.type = CombatEventType::OnSkillHit;
   evt1.source = player;
@@ -189,7 +189,7 @@ TEST_CASE("[Unit] Skill TriggerRule - Recursion Depth Guard (Depth <= 2)") {
   for (auto e : view) {
     if (view.get<SkillExecution>(e).trigger_depth == 2) d2_count++;
   }
-  CHECK(d2_count == 1);
+  CHECK(d2_count == 0);
 
   // Depth 2 -> Recursion limit reached, NO new execution should be spawned!
   const size_t total_before = registry.storage<SkillExecution>().size();

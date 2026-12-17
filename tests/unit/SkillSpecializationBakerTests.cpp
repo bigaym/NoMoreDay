@@ -75,13 +75,13 @@ std::vector<uint8_t> BuildManaRuntimeBlob(float flat_delta,
   ModifierRuntimeOp flatOp;
   flatOp.opcode =
       static_cast<uint16_t>(ModifierOpCode::SKILL_MANA_COST_FLAT);
-  flatOp.param_u32 = 2u;
+  flatOp.target_u32 = 2u;
   flatOp.param_f32 = flat_delta;
 
   ModifierRuntimeOp multOp;
   multOp.opcode =
       static_cast<uint16_t>(ModifierOpCode::SKILL_MANA_COST_MULT);
-  multOp.param_u32 = 2u;
+  multOp.target_u32 = 2u;
   multOp.param_f32 = mult_discount_per_point;
 
   std::vector<uint8_t> blob;
@@ -92,6 +92,7 @@ std::vector<uint8_t> BuildManaRuntimeBlob(float flat_delta,
   AppendRuntimeStruct(blob, filter);
   AppendRuntimeStruct(blob, flatOp);
   AppendRuntimeStruct(blob, multOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -124,12 +125,12 @@ std::vector<uint8_t> BuildDeliveryRuntimeBlob(float duration_flat_per_point,
   ModifierRuntimeOp durationOp;
   durationOp.opcode =
       static_cast<uint16_t>(ModifierOpCode::SKILL_DURATION_FLAT);
-  durationOp.param_u32 = 6u;
+  durationOp.target_u32 = 6u;
   durationOp.param_f32 = duration_flat_per_point;
 
   ModifierRuntimeOp speedOp;
   speedOp.opcode = static_cast<uint16_t>(ModifierOpCode::SKILL_SPEED_MULT);
-  speedOp.param_u32 = 6u;
+  speedOp.target_u32 = 6u;
   speedOp.param_f32 = speed_mult_per_point;
 
   std::vector<uint8_t> blob;
@@ -140,6 +141,7 @@ std::vector<uint8_t> BuildDeliveryRuntimeBlob(float duration_flat_per_point,
   AppendRuntimeStruct(blob, filter);
   AppendRuntimeStruct(blob, durationOp);
   AppendRuntimeStruct(blob, speedOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -171,7 +173,7 @@ std::vector<uint8_t> BuildCooldownRuntimeBlob(float cooldown_flat_per_point) {
   ModifierRuntimeOp cooldownOp;
   cooldownOp.opcode =
       static_cast<uint16_t>(ModifierOpCode::SKILL_COOLDOWN_FLAT);
-  cooldownOp.param_u32 = 9u;
+  cooldownOp.target_u32 = 9u;
   cooldownOp.param_f32 = cooldown_flat_per_point;
 
   std::vector<uint8_t> blob;
@@ -181,6 +183,7 @@ std::vector<uint8_t> BuildCooldownRuntimeBlob(float cooldown_flat_per_point) {
   AppendRuntimeStruct(blob, record);
   AppendRuntimeStruct(blob, filter);
   AppendRuntimeStruct(blob, cooldownOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 
@@ -211,7 +214,7 @@ std::vector<uint8_t> BuildManaCostFlatRuntimeBlob(float mana_cost_flat_per_point
   ModifierRuntimeOp manaCostOp;
   manaCostOp.opcode =
       static_cast<uint16_t>(ModifierOpCode::SKILL_MANA_COST_FLAT);
-  manaCostOp.param_u32 = 8u;
+  manaCostOp.target_u32 = 8u;
   manaCostOp.param_f32 = mana_cost_flat_per_point;
 
   std::vector<uint8_t> blob;
@@ -221,6 +224,7 @@ std::vector<uint8_t> BuildManaCostFlatRuntimeBlob(float mana_cost_flat_per_point
   AppendRuntimeStruct(blob, record);
   AppendRuntimeStruct(blob, filter);
   AppendRuntimeStruct(blob, manaCostOp);
+  NoMoreDay::ModifierRuntimeRegistry::StampBlobCrc32(blob);
   return blob;
 }
 

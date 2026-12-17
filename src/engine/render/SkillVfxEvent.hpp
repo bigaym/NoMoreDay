@@ -73,6 +73,8 @@ struct SkillVfxEvent {
   uint8_t elementType = static_cast<uint8_t>(SkillVfxElementType::Physical);
   uint8_t resistDebuffType =
       static_cast<uint8_t>(SkillVfxResistDebuffType::None);
+  // 数据驱动技能在加载期预计算的 VFX 标识哈希；0 表示沿用旧版按 skillId 解析。
+  uint32_t vfxIdHash = 0;
 };
 
 } // namespace NoMoreDay

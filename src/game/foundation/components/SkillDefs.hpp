@@ -572,6 +572,8 @@ struct PayloadDefinition {
   float value_mult = 1.0f;
   Tag damage_tags = Tag::None;
   float duration = 3.0f; // 参数化异常/持续时长
+  // 异常载荷叠加层数；0 表示沿用旧默认 1 层。
+  int ailment_stacks = 0;
 
   bool operator==(const PayloadDefinition &) const = default;
 };
@@ -619,6 +621,78 @@ struct PhantomTranceParams {
   bool operator==(const PhantomTranceParams &) const = default;
 };
 static_assert(std::is_standard_layout_v<PhantomTranceParams>);
+
+// 技能执行模式：硬编码行为与数据驱动行为的分流标记。
+enum class SkillExecutionMode : uint8_t {
+  HardcodedBehavior = 0,
+  DataDriven = 1,
+};
+
+// 数据驱动交付形态，按设计文档固定顺序排列，Nova 为安全默认值。
+enum class DataDrivenDeliveryKind : uint8_t {
+  Nova = 0,
+  Projectile = 1,
+  Boomerang = 2,
+  Chain = 3,
+  Skyfall = 4,
+  GroundField = 5,
+  Orbit = 6,
+  Beam = 7,
+  SelfStatus = 8,
+  Restore = 9,
+};
+
+// 数据驱动技能模板参数（纯 POD，零堆分配，供 aux_skills.json 加载与运行期拷贝）。
+struct DataDrivenSkillProfile {
+  DataDrivenDeliveryKind delivery_kind = DataDrivenDeliveryKind::Nova;
+
+  float damage_mult = 1.0f;
+  float flat_damage = 0.0f;
+  float per_level_damage_mult = 0.0f;
+  float per_level_flat_damage = 0.0f;
+
+  float radius = 0.0f;
+  float range = 0.0f;
+  int count = 1;
+  float spread_deg = 0.0f;
+  float speed = 0.0f;
+  float duration = 0.0f;
+  float tick_interval = 0.0f;
+  float delay = 0.0f;
+  float hover_duration = 0.0f;
+  float return_damage_mult = 1.0f;
+  int pierce_count = 0;
+  int wall_bounce_count = 0;
+  int enemy_chain_bounce_count = 0;
+  int chain_jumps = 0;
+  float chain_range = 0.0f;
+  float chain_falloff = 0.0f;
+  int wave_count = 0;
+  float wave_interval = 0.0f;
+  float spread_radius = 0.0f;
+  float orbit_radius = 0.0f;
+  float angular_velocity = 0.0f;
+  float turn_rate = 0.0f;
+
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  uint32_t apply_status_skill_id = 0;
+  int status_stacks = 0;
+  float restore_hp_pct = 0.0f;
+  float restore_mana_flat = 0.0f;
+  float restore_barrier_flat = 0.0f;
+
+  uint32_t vfx_id_hash = 0;
+  uint32_t on_hit_skill_id = 0;
+  uint32_t on_arrive_skill_id = 0;
+  uint32_t on_expire_skill_id = 0;
+
+  bool operator==(const DataDrivenSkillProfile &) const = default;
+};
+static_assert(std::is_standard_layout_v<DataDrivenSkillProfile>);
+static_assert(std::is_trivially_copyable_v<DataDrivenSkillProfile>);
+static_assert(std::is_trivially_destructible_v<DataDrivenSkillProfile>);
 
 // 纯 POD 交付参数结构
 struct BakedDeliveryParams {
@@ -702,6 +776,89 @@ struct BakedSkillProfile {
 };
 static_assert(std::is_standard_layout_v<BakedSkillProfile>);
 static_assert(std::is_trivially_destructible_v<BakedSkillProfile>);
+
+// 数据驱动交付的烘焙结果（纯 POD，字段镜像 DataDrivenSkillProfile，kind 为交付形态）。
+struct BakedDataDrivenDelivery {
+  DataDrivenDeliveryKind kind = DataDrivenDeliveryKind::Nova;
+
+  float damage_mult = 1.0f;
+  float flat_damage = 0.0f;
+  float per_level_damage_mult = 0.0f;
+  float per_level_flat_damage = 0.0f;
+
+  float radius = 0.0f;
+  float range = 0.0f;
+  int count = 1;
+  float spread_deg = 0.0f;
+  float speed = 0.0f;
+  float duration = 0.0f;
+  float tick_interval = 0.0f;
+  float delay = 0.0f;
+  float hover_duration = 0.0f;
+  float return_damage_mult = 1.0f;
+  int pierce_count = 0;
+  int wall_bounce_count = 0;
+  int enemy_chain_bounce_count = 0;
+  int chain_jumps = 0;
+  float chain_range = 0.0f;
+  float chain_falloff = 0.0f;
+  int wave_count = 0;
+  float wave_interval = 0.0f;
+  float spread_radius = 0.0f;
+  float orbit_radius = 0.0f;
+  float angular_velocity = 0.0f;
+  float turn_rate = 0.0f;
+
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  uint32_t apply_status_skill_id = 0;
+  int status_stacks = 0;
+  float restore_hp_pct = 0.0f;
+  float restore_mana_flat = 0.0f;
+  float restore_barrier_flat = 0.0f;
+
+  uint32_t vfx_id_hash = 0;
+  uint32_t on_hit_skill_id = 0;
+  uint32_t on_arrive_skill_id = 0;
+  uint32_t on_expire_skill_id = 0;
+
+  bool operator==(const BakedDataDrivenDelivery &) const = default;
+};
+static_assert(std::is_standard_layout_v<BakedDataDrivenDelivery>);
+static_assert(std::is_trivially_copyable_v<BakedDataDrivenDelivery>);
+static_assert(std::is_trivially_destructible_v<BakedDataDrivenDelivery>);
+
+// 非专精数据驱动技能的烘焙档案（纯 POD，不写入 BakedSkillProfile 槽位）。
+struct BakedAuxProfile {
+  uint32_t skill_id = 0;
+  bool is_baked = false;
+  int effective_level = 1;
+  float effective_cooldown = 0.0f;
+  float effective_mana_cost = 0.0f;
+  Tag effective_tags = Tag::None;
+  float more_damage_mult = 1.0f;
+  int effective_charges = 0;
+  float bonus_crit = 0.0f;
+  float bonus_crit_damage = 0.0f;
+
+  BakedDataDrivenDelivery delivery{};
+
+  bool operator==(const BakedAuxProfile &) const = default;
+};
+static_assert(std::is_standard_layout_v<BakedAuxProfile>);
+static_assert(std::is_trivially_copyable_v<BakedAuxProfile>);
+static_assert(std::is_trivially_destructible_v<BakedAuxProfile>);
+
+// 实体级辅助技能烘焙缓存（不参与存档序列化，由 RebakeAuxProfiles 整体替换）。
+struct BakedAuxProfileCache {
+  static constexpr uint8_t kMaxAuxProfiles = 16;
+  std::array<BakedAuxProfile, kMaxAuxProfiles> profiles{};
+  uint8_t count = 0;
+};
+static_assert(std::is_standard_layout_v<BakedAuxProfileCache>);
+static_assert(std::is_trivially_copyable_v<BakedAuxProfileCache>);
+static_assert(std::is_trivially_destructible_v<BakedAuxProfileCache>);
 
 /**
  * @brief Attached to entities (players) that can use active skills.

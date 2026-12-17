@@ -54,6 +54,17 @@ struct DirectStrikeComponent {
   // ProjectileSystem 的 DirectStrike 处理直接消费，避免遗留未读取的战斗快照。
   bool has_payload = false;
   DamagePayloadContext payload_context{};
+  // 数据驱动交付扩展：命中后施加异常与到期派生施法。
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  float ailment_magnitude = 0.0f;
+  uint32_t on_expire_skill_id = 0;
+  // 数据驱动 Nova 到达目标点后派生施法（如熔岩火柱派生燃烧地表）。
+  uint32_t on_arrive_skill_id = 0;
+  // 命中每个敌对目标时派生的复合子技能（0 表示未配置）。
+  uint32_t on_hit_skill_id = 0;
+  uint8_t trigger_depth = 0;
 };
 static_assert(std::is_standard_layout_v<DirectStrikeComponent>);
 static_assert(std::is_trivially_destructible_v<DirectStrikeComponent>);
@@ -124,6 +135,20 @@ struct ChainBranchComponent {
   float damage_falloff = 0.1f;
   entt::entity current_target = entt::null;
   CompactEntitySet<8> visited_targets{};
+  // 数据驱动交付扩展：未烘焙旧档案时的伤害倍率/元素标签/异常参数。
+  float more_damage_mult = 1.0f;
+  Tag effective_tags = Tag::None;
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  float ailment_magnitude = 0.0f;
+  // 命中每跳目标时派生的复合子技能（0 表示未配置）。
+  uint32_t on_hit_skill_id = 0;
+  // 引发本次连锁的父层触发深度；派发钩子时传 trigger_depth + 1。
+  uint8_t trigger_depth = 0;
+  // 独立链式载体（无角色/战斗身份）在连锁结束或打断时由系统延迟销毁，防止实体泄漏；
+  // 若该组件附着在实体本体上，生成方可置 false 仅移除组件。
+  bool destroy_carrier_on_finish = true;
 };
 static_assert(std::is_standard_layout_v<ChainBranchComponent>);
 static_assert(std::is_trivially_destructible_v<ChainBranchComponent>);
@@ -141,9 +166,18 @@ struct SkyfallImpactComponent {
   uint8_t wave_count = 1;
   float wave_interval = 0.1f;
   float spread_radius = 0.0f;
-  uint8_t leave_field_skill_id = 0;
+  uint32_t leave_field_skill_id = 0;
+  uint8_t trigger_depth = 0;
   float timer = 0.0f;
   uint8_t waves_spawned = 0;
+  // 数据驱动交付扩展：命中后施加异常与落地派生施法。
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  float ailment_magnitude = 0.0f;
+  uint32_t on_arrive_skill_id = 0;
+  // 命中每波目标时派生的复合子技能（0 表示未配置）。
+  uint32_t on_hit_skill_id = 0;
 };
 static_assert(std::is_standard_layout_v<SkyfallImpactComponent>);
 static_assert(std::is_trivially_destructible_v<SkyfallImpactComponent>);
@@ -185,6 +219,16 @@ struct BeamChannelComponent {
   float intent_timer = 0.0f;               // 753 剑意消耗计时
   int intent_stacks = 0;                   // 753 本次引导已消耗剑意层数
   float shard_timer = 0.0f;                // 770 冰片生成计时
+  // 数据驱动交付扩展：通用激光命中标签/异常参数/作用半径。
+  Tag damage_tags = Tag::None;
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  float ailment_magnitude = 0.0f;
+  float damage_radius = 60.0f;
+  // 命中目标时派生的复合子技能（0 表示未配置）与父层触发深度。
+  uint32_t on_hit_skill_id = 0;
+  uint8_t trigger_depth = 0;
 };
 static_assert(std::is_standard_layout_v<BeamChannelComponent>);
 static_assert(std::is_trivially_destructible_v<BeamChannelComponent>);
@@ -246,6 +290,19 @@ struct OrbitingSentinelComponent {
   float attack_timer = 0.0f;
   uint64_t cast_id = 0;
   float damage_mult = 1.0f;
+  // 数据驱动交付扩展：哨兵命中标签/异常参数。
+  Tag damage_tags = Tag::None;
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  float ailment_magnitude = 0.0f;
+  // 数据驱动交付扩展：哨兵群组持续时间（<=0 表示不限期，兼容旧行为）。
+  float duration = 0.0f;
+  // 运行时倒计时；<0 表示尚未按 duration 初始化。
+  float remaining_duration = -1.0f;
+  // 命中目标时派生的复合子技能（0 表示未配置）与父层触发深度。
+  uint32_t on_hit_skill_id = 0;
+  uint8_t trigger_depth = 0;
 };
 static_assert(std::is_standard_layout_v<OrbitingSentinelComponent>);
 static_assert(std::is_trivially_destructible_v<OrbitingSentinelComponent>);

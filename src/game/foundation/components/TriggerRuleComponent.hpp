@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <type_traits>
 #include <entt/entity/entity.hpp>
+#include "core/logging/Logger.hpp"
 #include "game/contracts/CombatEvents.hpp"
+#include "game/foundation/components/TriggerSourceKind.hpp"
 #include "game/foundation/data/SkillContract.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 
@@ -18,6 +20,20 @@ enum class TriggerTargetPolicy : uint8_t {
     Victim,
     Attacker,
     GroundTarget
+};
+
+/**
+ * @brief 触发动作类型（8 选 1）
+ */
+enum class TriggerActionKind : uint8_t {
+    CastSkill = 0,
+    ApplyStatusSkill,
+    RemoveStatusSkill,
+    ModifyStatusStacks,
+    ApplyAilment,
+    RestoreResourceOrShield,
+    RefundCooldown,
+    InterceptLethal
 };
 
 /**
@@ -48,43 +64,150 @@ struct TriggerRule {
     // 技能8 855 巨剑共鸣要求技能3(灵剑决)点出 330 巨剑降临后才允许触发。
     uint32_t required_source_node_id = 0;
     uint32_t required_source_skill_id = 0;
+
+    // --- 来源去重 key: (source_kind, source_id, rule_id) ---
+    // 默认 SkillSpec 以兼容既有专精/行为规则；非专精来源可覆盖此字段。
+    TriggerSourceKind source_kind = TriggerSourceKind::SkillSpec;
+    uint32_t source_id = 0;
+
+    // --- 动作类型与状态前置条件 ---
+    TriggerActionKind action_kind = TriggerActionKind::CastSkill;
+    uint32_t required_status_skill_id = 0;
+    int16_t required_min_stacks = 0;
+    bool consume_status_stacks = false;
+
+    // --- 通用动作字段 ---
+    uint32_t target_status_skill_id = 0;
+    int16_t status_stack_delta = 0;
+    float status_duration_override = 0.0f;
+    uint8_t ailment_type = 0;
+    uint8_t ailment_stacks = 0;
+    float restore_hp_pct = 0.0f;
+    float restore_mana_flat = 0.0f;
+    float restore_barrier_flat = 0.0f;
 };
 static_assert(std::is_standard_layout_v<TriggerRule>);
 static_assert(std::is_trivially_destructible_v<TriggerRule>);
+static_assert(std::is_trivially_copyable_v<TriggerRule>);
+
+/**
+ * @brief 规则归一化：InterceptLethal 强制哨值隔离，永不进入通用事件派发。
+ */
+inline void NormalizeTriggerRule(TriggerRule &rule) {
+    if (rule.action_kind == TriggerActionKind::InterceptLethal) {
+        rule.listen_event = CombatEventType::Count;
+    }
+}
 
 /**
  * @brief 纯 POD 触发规则组件 (零堆分配)
  */
 struct TriggerRuleComponent {
-    static constexpr uint8_t kMaxRules = 8;
+    static constexpr uint8_t kMaxRules = 32;
     std::array<TriggerRule, kMaxRules> rules{};
     uint8_t rule_count = 0;
+    // 仅统计成功写入且 listen_event < Count 的规则监听位。
+    uint32_t active_event_mask = 0;
 
-    bool AddRule(const TriggerRule& rule) {
+    void RebuildEventMask() {
+        uint32_t mask = 0;
         for (uint8_t i = 0; i < rule_count; ++i) {
-            if (rules[i].rule_id == rule.rule_id) {
-                rules[i] = rule;
+            const auto event_index =
+                static_cast<uint8_t>(rules[i].listen_event);
+            if (event_index < static_cast<uint8_t>(CombatEventType::Count)) {
+                mask |= (1u << event_index);
+            }
+        }
+        active_event_mask = mask;
+    }
+
+    bool AddRule(const TriggerRule &rule) {
+        TriggerRule normalized = rule;
+        NormalizeTriggerRule(normalized);
+        for (uint8_t i = 0; i < rule_count; ++i) {
+            if (rules[i].source_kind == normalized.source_kind &&
+                rules[i].source_id == normalized.source_id &&
+                rules[i].rule_id == normalized.rule_id) {
+                rules[i] = normalized;
+                RebuildEventMask();
                 return true;
             }
         }
         if (rule_count >= kMaxRules) {
+            LOG_WARN("TriggerRuleComponent: rule slot full ({}), reject rule {} "
+                     "source ({}, {})",
+                     kMaxRules, normalized.rule_id,
+                     static_cast<uint32_t>(normalized.source_kind),
+                     normalized.source_id);
             return false;
         }
-        rules[rule_count++] = rule;
+        rules[rule_count++] = normalized;
+        RebuildEventMask();
         return true;
     }
 
+    // 旧调用兼容：移除所有 rule_id 匹配项（跨来源），返回是否移除。
     bool RemoveRule(uint32_t rule_id) {
+        bool removed = false;
+        uint8_t write = 0;
         for (uint8_t i = 0; i < rule_count; ++i) {
             if (rules[i].rule_id == rule_id) {
-                for (uint8_t j = i; j + 1 < rule_count; ++j) {
-                    rules[j] = rules[j + 1];
-                }
-                --rule_count;
-                return true;
+                removed = true;
+                continue;
             }
+            if (write != i) {
+                rules[write] = rules[i];
+            }
+            ++write;
         }
-        return false;
+        if (removed) {
+            rule_count = write;
+            RebuildEventMask();
+        }
+        return removed;
+    }
+
+    // 按来源移除：匹配 (source_kind, source_id) 的全部规则。
+    bool RemoveBySource(TriggerSourceKind source_kind, uint32_t source_id) {
+        bool removed = false;
+        uint8_t write = 0;
+        for (uint8_t i = 0; i < rule_count; ++i) {
+            if (rules[i].source_kind == source_kind &&
+                rules[i].source_id == source_id) {
+                removed = true;
+                continue;
+            }
+            if (write != i) {
+                rules[write] = rules[i];
+            }
+            ++write;
+        }
+        if (removed) {
+            rule_count = write;
+            RebuildEventMask();
+        }
+        return removed;
+    }
+
+    // 清除非 SkillSpec 来源的规则（保留专精规则）。
+    bool ClearByNonSpecSources() {
+        bool removed = false;
+        uint8_t write = 0;
+        for (uint8_t i = 0; i < rule_count; ++i) {
+            if (rules[i].source_kind != TriggerSourceKind::SkillSpec) {
+                removed = true;
+                continue;
+            }
+            if (write != i) {
+                rules[write] = rules[i];
+            }
+            ++write;
+        }
+        if (removed) {
+            rule_count = write;
+            RebuildEventMask();
+        }
+        return removed;
     }
 
     bool HasRule(uint32_t rule_id) const {
@@ -96,9 +219,11 @@ struct TriggerRuleComponent {
 
     void Clear() {
         rule_count = 0;
+        active_event_mask = 0;
     }
 };
 static_assert(std::is_standard_layout_v<TriggerRuleComponent>);
 static_assert(std::is_trivially_destructible_v<TriggerRuleComponent>);
+static_assert(std::is_trivially_copyable_v<TriggerRuleComponent>);
 
 } // namespace NoMoreDay

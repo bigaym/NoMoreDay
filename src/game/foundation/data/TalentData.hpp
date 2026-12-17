@@ -6,6 +6,7 @@
 #include <unordered_map>
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/SkillDefs.hpp"  // For DamageModifier
+#include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include <nlohmann/json.hpp>
 
 namespace NoMoreDay {
@@ -101,6 +102,7 @@ struct StarNode {
     std::vector<DamageModifier> damage_modifiers;
     std::vector<StatConversion> conversions;
     std::vector<AstrolabeNodeEffect> effects;
+    std::vector<uint32_t> status_skill_ids; // 可选：点亮节点后授予的状态技能 ID 列表
     
     std::string icon_id;
 };
@@ -147,7 +149,10 @@ struct AstrolabeTalentNode {
     std::vector<StatConversion> conversions;
     std::vector<AstrolabeNodeEffect> effects;
     std::vector<uint32_t> prerequisites; // Restore Topology
-    
+
+    // 激活该节点时由能力装配授予的常驻状态技能 ID 列表
+    std::vector<uint32_t> status_skill_ids;
+
     std::string icon_id;
     
     // 动态计算的世界坐标 (运行时填充，不序列化)
@@ -286,6 +291,7 @@ inline void to_json(nlohmann::json& j, const AstrolabeTalentNode& n) {
     j["conversions"] = n.conversions;
     j["effects"] = n.effects;
     j["prerequisites"] = n.prerequisites;
+    WriteStatusSkillIdsField(j, n.status_skill_ids);
     j["icon_id"] = n.icon_id;
 }
 inline void from_json(const nlohmann::json& j, AstrolabeTalentNode& n) {
@@ -314,6 +320,7 @@ inline void from_json(const nlohmann::json& j, AstrolabeTalentNode& n) {
         }
     }
     if (j.contains("prerequisites")) j.at("prerequisites").get_to(n.prerequisites);
+    n.status_skill_ids = ParseStatusSkillIdsField(j, "AstrolabeTalentNode");
     if (j.contains("icon_id")) j.at("icon_id").get_to(n.icon_id);
 }
 
@@ -363,6 +370,7 @@ inline void to_json(nlohmann::json& j, const StarNode& n) {
     j["damage_modifiers"] = n.damage_modifiers;
     j["conversions"] = n.conversions;
     j["effects"] = n.effects;
+    j["status_skill_ids"] = n.status_skill_ids;
     j["icon_id"] = n.icon_id;
 }
 
@@ -392,6 +400,7 @@ inline void from_json(const nlohmann::json& j, StarNode& n) {
             n.effects.push_back(std::move(eff));
         }
     }
+    n.status_skill_ids = ParseStatusSkillIdsField(j, "StarNode");
     if (j.contains("icon_id")) j.at("icon_id").get_to(n.icon_id);
 }
 

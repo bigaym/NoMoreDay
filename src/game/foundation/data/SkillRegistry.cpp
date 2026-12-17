@@ -1,8 +1,12 @@
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/contracts/CombatEvents.hpp"
 #include "game/foundation/data/BladeMasteryRegistry.hpp"
+#include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include "core/logging/Logger.hpp"
 #include <algorithm>
 #include <array>
+#include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -10,6 +14,8 @@
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <sstream>
+#include <stdexcept>
+#include <string_view>
 
 
 namespace NoMoreDay {
@@ -732,6 +738,435 @@ void SkillRegistry::LoadFromJson(const std::string &path) {
   if (!ValidateBladeAscendantResistCoverage(skill_contracts_, &resist_error)) {
     LOG_ERROR("Blade Ascendant resist contract validation failed: {}",
               resist_error);
+  }
+}
+
+uint32_t SkillRegistry::ComputeVfxIdHash(const std::string_view vfx_id) {
+  // FNV-1a 32 位：加载期一次性预计算，运行期只比较/传递整数哈希。
+  uint32_t hash = 2166136261u;
+  for (const unsigned char byte : vfx_id) {
+    hash ^= byte;
+    hash *= 16777619u;
+  }
+  return hash;
+}
+
+bool SkillRegistry::LoadAuxSkillsFromJson(const std::string &path) {
+  last_error_.clear();
+  std::ifstream file(path);
+  if (!file.is_open()) {
+    last_error_ = "failed to open aux skills JSON: " + path;
+    LOG_ERROR("Failed to open aux skills JSON: {}", path);
+    return false;
+  }
+
+  json root;
+  try {
+    file >> root;
+  } catch (const std::exception &e) {
+    last_error_ = std::string("failed to parse aux skills JSON: ") + e.what();
+    LOG_ERROR("Failed to parse aux skills JSON {}: {}", path, e.what());
+    return false;
+  }
+
+  try {
+    if (!root.is_object()) {
+      throw std::runtime_error("root must be an object");
+    }
+    const auto version_it = root.find("schema_version");
+    if (version_it == root.end() ||
+        !(version_it->is_number_integer() || version_it->is_number_unsigned())) {
+      throw std::runtime_error("missing integer schema_version");
+    }
+    if (version_it->get<int64_t>() < 1) {
+      throw std::runtime_error("schema_version must be >= 1");
+    }
+    if (!root.contains("skills") || !root["skills"].is_array()) {
+      throw std::runtime_error("missing skills array");
+    }
+
+    auto normalize = [](std::string value) {
+      std::string out;
+      out.reserve(value.size());
+      for (const char c : value) {
+        if (c == '_' || c == '-' || c == ' ') {
+          continue;
+        }
+        out.push_back(static_cast<char>(
+            std::tolower(static_cast<unsigned char>(c))));
+      }
+      return out;
+    };
+
+    auto parse_execution_mode = [&](const json &item) {
+      if (!item.contains("execution_mode") || item["execution_mode"].is_null()) {
+        return SkillExecutionMode::HardcodedBehavior;
+      }
+      const json &value = item["execution_mode"];
+      if (value.is_number_integer()) {
+        const auto mode = value.get<int64_t>();
+        if (mode == 0) {
+          return SkillExecutionMode::HardcodedBehavior;
+        }
+        if (mode == 1) {
+          return SkillExecutionMode::DataDriven;
+        }
+        throw std::runtime_error("invalid execution_mode value");
+      }
+      if (!value.is_string()) {
+        throw std::runtime_error("execution_mode must be string or integer");
+      }
+      const std::string mode = normalize(value.get<std::string>());
+      if (mode == "datadriven") {
+        return SkillExecutionMode::DataDriven;
+      }
+      if (mode == "hardcodedbehavior" || mode == "hardcoded") {
+        return SkillExecutionMode::HardcodedBehavior;
+      }
+      throw std::runtime_error("unknown execution_mode: " +
+                               value.get<std::string>());
+    };
+
+    auto parse_delivery_kind = [&](const json &item, const json &delivery,
+                                   const json &data_driven) {
+      const json *value = nullptr;
+      for (const json *object : {&delivery, &data_driven, &item}) {
+        if (object->is_object() && object->contains("kind") &&
+            !(*object)["kind"].is_null()) {
+          value = &(*object)["kind"];
+          break;
+        }
+      }
+      if (value == nullptr) {
+        return DataDrivenDeliveryKind::Nova;
+      }
+      if (value->is_number_integer()) {
+        const auto kind = value->get<int64_t>();
+        if (kind < 0 || kind > static_cast<int64_t>(DataDrivenDeliveryKind::Restore)) {
+          throw std::runtime_error("delivery.kind out of range");
+        }
+        return static_cast<DataDrivenDeliveryKind>(kind);
+      }
+      if (!value->is_string()) {
+        throw std::runtime_error("delivery.kind must be string or integer");
+      }
+      const std::string kind = normalize(value->get<std::string>());
+      if (kind == "nova") {
+        return DataDrivenDeliveryKind::Nova;
+      }
+      if (kind == "projectile") {
+        return DataDrivenDeliveryKind::Projectile;
+      }
+      if (kind == "boomerang") {
+        return DataDrivenDeliveryKind::Boomerang;
+      }
+      if (kind == "chain") {
+        return DataDrivenDeliveryKind::Chain;
+      }
+      if (kind == "skyfall") {
+        return DataDrivenDeliveryKind::Skyfall;
+      }
+      if (kind == "groundfield") {
+        return DataDrivenDeliveryKind::GroundField;
+      }
+      if (kind == "orbit") {
+        return DataDrivenDeliveryKind::Orbit;
+      }
+      if (kind == "beam") {
+        return DataDrivenDeliveryKind::Beam;
+      }
+      if (kind == "selfstatus") {
+        return DataDrivenDeliveryKind::SelfStatus;
+      }
+      if (kind == "restore") {
+        return DataDrivenDeliveryKind::Restore;
+      }
+      throw std::runtime_error("unknown delivery.kind: " +
+                               value->get<std::string>());
+    };
+
+    auto find_field = [](const json &item, const json &delivery,
+                         const json &data_driven, const char *key) -> const json * {
+      for (const json *object : {&delivery, &data_driven, &item}) {
+        if (object->is_object() && object->contains(key) &&
+            !(*object)[key].is_null()) {
+          return &(*object)[key];
+        }
+      }
+      return nullptr;
+    };
+
+    auto parse_ailment = [&](const json &item, const json &delivery,
+                             const json &data_driven) {
+      const json *value = find_field(item, delivery, data_driven, "ailment_type");
+      if (value == nullptr) {
+        value = find_field(item, delivery, data_driven, "ailment");
+      }
+      if (value == nullptr) {
+        return uint8_t{0};
+      }
+      if (value->is_number_integer()) {
+        const auto ailment = value->get<int64_t>();
+        if (ailment < 0 ||
+            ailment >= static_cast<int64_t>(AilmentType::Count)) {
+          throw std::runtime_error("ailment out of range");
+        }
+        return static_cast<uint8_t>(ailment);
+      }
+      if (!value->is_string()) {
+        throw std::runtime_error("ailment must be string or integer");
+      }
+      const std::string ailment = normalize(value->get<std::string>());
+      static const std::unordered_map<std::string, AilmentType> kAilments = {
+          {"none", AilmentType::None},     {"ignite", AilmentType::Ignite},
+          {"chill", AilmentType::Chill},   {"freeze", AilmentType::Freeze},
+          {"shock", AilmentType::Shock},   {"poison", AilmentType::Poison},
+          {"bleed", AilmentType::Bleed},   {"stun", AilmentType::Stun},
+          {"slow", AilmentType::Slow},     {"blind", AilmentType::Blind}};
+      const auto it = kAilments.find(ailment);
+      if (it == kAilments.end()) {
+        throw std::runtime_error("unknown ailment: " +
+                                 value->get<std::string>());
+      }
+      return static_cast<uint8_t>(it->second);
+    };
+
+    std::unordered_map<uint32_t, SkillData> parsed;
+    for (const auto &item : root["skills"]) {
+      if (!item.is_object()) {
+        throw std::runtime_error("skill entry must be an object");
+      }
+      if (!item.contains("id") || !item["id"].is_number_integer()) {
+        throw std::runtime_error("skill id missing or not integer");
+      }
+      const auto raw_id = item["id"].get<int64_t>();
+      if (raw_id < 1000 || raw_id > 2999) {
+        throw std::runtime_error("skill id out of aux range 1000..2999");
+      }
+      const uint32_t skill_id = static_cast<uint32_t>(raw_id);
+      if (parsed.find(skill_id) != parsed.end() ||
+          skills_.find(skill_id) != skills_.end()) {
+        throw std::runtime_error("duplicate aux skill id " +
+                                 std::to_string(skill_id));
+      }
+
+      json delivery = json::object();
+      if (item.contains("delivery") && !item["delivery"].is_null()) {
+        if (!item["delivery"].is_object()) {
+          throw std::runtime_error("delivery must be an object");
+        }
+        delivery = item["delivery"];
+      }
+      json data_driven = json::object();
+      if (item.contains("data_driven") && !item["data_driven"].is_null()) {
+        if (!item["data_driven"].is_object()) {
+          throw std::runtime_error("data_driven must be an object");
+        }
+        data_driven = item["data_driven"];
+      }
+
+      auto read_float = [&](const char *key, float default_value) {
+        const json *value = find_field(item, delivery, data_driven, key);
+        if (value == nullptr) {
+          return default_value;
+        }
+        if (!value->is_number()) {
+          throw std::runtime_error(std::string(key) + " must be number");
+        }
+        const float parsed = value->get<float>();
+        if (!std::isfinite(parsed)) {
+          throw std::runtime_error(std::string(key) + " must be finite");
+        }
+        return parsed;
+      };
+      auto read_int = [&](const char *key, int default_value,
+                          int min_value = 0) {
+        const json *value = find_field(item, delivery, data_driven, key);
+        if (value == nullptr) {
+          return default_value;
+        }
+        if (!(value->is_number_integer() || value->is_number_unsigned())) {
+          throw std::runtime_error(std::string(key) + " must be integer");
+        }
+        const int64_t number = value->get<int64_t>();
+        if (number < min_value ||
+            number > static_cast<int64_t>(std::numeric_limits<int>::max())) {
+          throw std::runtime_error(std::string(key) + " out of range");
+        }
+        return static_cast<int>(number);
+      };
+      auto read_u32 = [&](const char *key, uint32_t default_value) {
+        const json *value = find_field(item, delivery, data_driven, key);
+        if (value == nullptr) {
+          return default_value;
+        }
+        if (!(value->is_number_integer() || value->is_number_unsigned())) {
+          throw std::runtime_error(std::string(key) + " must be integer");
+        }
+        const auto number = value->get<int64_t>();
+        if (number < 0 || number > static_cast<int64_t>(UINT32_MAX)) {
+          throw std::runtime_error(std::string(key) + " out of range");
+        }
+        return static_cast<uint32_t>(number);
+      };
+      auto read_string = [&](const char *key, const std::string &default_value) {
+        if (!item.contains(key) || item[key].is_null()) {
+          return default_value;
+        }
+        if (!item[key].is_string()) {
+          throw std::runtime_error(std::string(key) + " must be string");
+        }
+        return item[key].get<std::string>();
+      };
+      auto read_non_negative = [&](const char *key, float default_value) {
+        const float parsed = read_float(key, default_value);
+        if (parsed < 0.0f) {
+          throw std::runtime_error(std::string(key) + " must be >= 0");
+        }
+        return parsed;
+      };
+
+      SkillData data;
+      data.id = skill_id;
+      data.name_key = read_string("name_key", "");
+      data.desc_key = read_string("desc_key", "");
+      data.mana_cost = read_non_negative("mana_cost", 0.0f);
+      data.cooldown = read_non_negative("cooldown", 0.0f);
+      data.tags = Tag::None;
+      if (item.contains("tags")) {
+        if (!item["tags"].is_array()) {
+          throw std::runtime_error("tags must be an array");
+        }
+        for (const auto &tagStr : item["tags"]) {
+          if (!tagStr.is_string()) {
+            throw std::runtime_error("tag must be string");
+          }
+          data.tags = data.tags | StringToTag(tagStr.get<std::string>());
+        }
+      }
+      data.base_damage = read_non_negative("base_damage", 0.0f);
+      data.weapon_damage_mult = read_non_negative("weapon_damage_mult", 1.0f);
+      data.added_damage_effectiveness =
+          read_non_negative("added_damage_effectiveness", 1.0f);
+      if (item.contains("max_charges") && !item["max_charges"].is_null()) {
+        data.max_charges = read_int("max_charges", 1, 1);
+      } else {
+        data.max_charges = read_int("charge_count", 1, 1);
+      }
+      data.icon_id = read_u32("icon_id", 0u);
+      data.execution_mode = parse_execution_mode(item);
+
+      DataDrivenSkillProfile &profile = data.data_driven_profile;
+      profile.delivery_kind = parse_delivery_kind(item, delivery, data_driven);
+      profile.damage_mult = read_non_negative("damage_mult", profile.damage_mult);
+      profile.flat_damage = read_non_negative("flat_damage", profile.flat_damage);
+      profile.per_level_damage_mult = read_non_negative(
+          "per_level_damage_mult", profile.per_level_damage_mult);
+      profile.per_level_flat_damage = read_non_negative(
+          "per_level_flat_damage", profile.per_level_flat_damage);
+      profile.radius = read_non_negative("radius", profile.radius);
+      profile.range = read_non_negative("range", profile.range);
+      profile.count = read_int("count", profile.count);
+      profile.spread_deg = read_non_negative("spread_deg", profile.spread_deg);
+      profile.speed = read_non_negative("speed", profile.speed);
+      profile.duration = read_non_negative("duration", profile.duration);
+      profile.tick_interval =
+          read_non_negative("tick_interval", profile.tick_interval);
+      profile.delay = read_non_negative("delay", profile.delay);
+      profile.hover_duration =
+          read_non_negative("hover_duration", profile.hover_duration);
+      profile.return_damage_mult =
+          read_non_negative("return_damage_mult", profile.return_damage_mult);
+      profile.pierce_count = read_int("pierce_count", profile.pierce_count);
+      profile.wall_bounce_count =
+          read_int("wall_bounce_count", profile.wall_bounce_count);
+      profile.enemy_chain_bounce_count =
+          read_int("enemy_chain_bounce_count", profile.enemy_chain_bounce_count);
+      profile.chain_jumps = read_int("chain_jumps", profile.chain_jumps);
+      profile.chain_range = read_non_negative("chain_range", profile.chain_range);
+      profile.chain_falloff =
+          read_non_negative("chain_falloff", profile.chain_falloff);
+      profile.wave_count = read_int("wave_count", profile.wave_count);
+      profile.wave_interval =
+          read_non_negative("wave_interval", profile.wave_interval);
+      profile.spread_radius =
+          read_non_negative("spread_radius", profile.spread_radius);
+      profile.orbit_radius =
+          read_non_negative("orbit_radius", profile.orbit_radius);
+      profile.angular_velocity =
+          read_float("angular_velocity", profile.angular_velocity);
+      profile.turn_rate = read_float("turn_rate", profile.turn_rate);
+
+      profile.ailment_type = parse_ailment(item, delivery, data_driven);
+      profile.ailment_stacks = read_int("ailment_stacks", profile.ailment_stacks);
+      profile.ailment_duration =
+          read_non_negative("ailment_duration", profile.ailment_duration);
+      profile.apply_status_skill_id =
+          read_u32("apply_status_skill_id", profile.apply_status_skill_id);
+      if (profile.apply_status_skill_id != 0 &&
+          (profile.apply_status_skill_id <
+               SkillStatusComponent::kMinStatusSkillId ||
+           profile.apply_status_skill_id >
+               SkillStatusComponent::kMaxStatusSkillId)) {
+        throw std::runtime_error("apply_status_skill_id out of [3000, 3999]");
+      }
+      profile.status_stacks = read_int("status_stacks", profile.status_stacks);
+      profile.restore_hp_pct =
+          read_non_negative("restore_hp_pct", profile.restore_hp_pct);
+      if (profile.restore_hp_pct > 1.0f) {
+        throw std::runtime_error("restore_hp_pct must be in [0, 1]");
+      }
+      profile.restore_mana_flat =
+          read_non_negative("restore_mana_flat", profile.restore_mana_flat);
+      profile.restore_barrier_flat =
+          read_non_negative("restore_barrier_flat", profile.restore_barrier_flat);
+
+      if (const json *vfx = find_field(item, delivery, data_driven, "vfx_id");
+          vfx != nullptr) {
+        if (!vfx->is_string()) {
+          throw std::runtime_error("vfx_id must be string");
+        }
+        profile.vfx_id_hash = ComputeVfxIdHash(vfx->get<std::string>());
+      } else {
+        profile.vfx_id_hash =
+            read_u32("vfx_id_hash", profile.vfx_id_hash);
+      }
+      profile.on_hit_skill_id =
+          read_u32("on_hit_skill_id", profile.on_hit_skill_id);
+      profile.on_arrive_skill_id =
+          read_u32("on_arrive_skill_id", profile.on_arrive_skill_id);
+      profile.on_expire_skill_id =
+          read_u32("on_expire_skill_id", profile.on_expire_skill_id);
+
+      if (item.contains("params")) {
+        if (!item["params"].is_object()) {
+          throw std::runtime_error("params must be an object");
+        }
+        for (auto &[key, val] : item["params"].items()) {
+          if (!val.is_number()) {
+            throw std::runtime_error("params['" + key + "'] must be number");
+          }
+          const float parsed = val.get<float>();
+          if (!std::isfinite(parsed)) {
+            throw std::runtime_error("params['" + key + "'] must be finite");
+          }
+          data.params[key] = parsed;
+        }
+      }
+
+      parsed.emplace(skill_id, std::move(data));
+    }
+
+    // 全部条目通过校验后再提交，避免失败时留下部分写入。
+    for (auto &[id, data] : parsed) {
+      skills_.emplace(id, std::move(data));
+    }
+    LOG_INFO("Merged {} aux skills from {}", parsed.size(), path);
+    return true;
+  } catch (const std::exception &e) {
+    last_error_ = e.what();
+    LOG_ERROR("Rejected aux skills JSON {}: {}", path, e.what());
+    return false;
   }
 }
 

@@ -143,10 +143,25 @@ inline std::string RarityToString(Rarity rarity) {
 
 // 套装奖励定义
 struct SetBonus {
-  int requiredCount;                     // 激活此奖励所需的套装件数
+  int requiredCount = 0;                 // 激活此奖励所需的套装件数
   std::vector<NoMoreDay::Affix> bonuses; // 奖励的词缀列表
+  std::vector<uint32_t> status_skill_ids; // 可选：套装激活时授予的状态技能 ID 列表
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SetBonus, requiredCount, bonuses)
+
+inline void to_json(nlohmann::json &j, const SetBonus &s) {
+  j = nlohmann::json{{"requiredCount", s.requiredCount}, {"bonuses", s.bonuses}};
+  WriteStatusSkillIdsField(j, s.status_skill_ids);
+}
+
+inline void from_json(const nlohmann::json &j, SetBonus &s) {
+  j.at("requiredCount").get_to(s.requiredCount);
+  if (j.contains("bonuses")) {
+    j.at("bonuses").get_to(s.bonuses);
+  } else {
+    s.bonuses.clear();
+  }
+  s.status_skill_ids = ParseStatusSkillIdsField(j, "SetBonus");
+}
 
 // 标记实体为物品的组件
 struct ItemComponent {
