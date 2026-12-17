@@ -9,15 +9,20 @@
 
 add_library(NoMoreDayGameSkill STATIC
     AreaFieldDeliverySystem.cpp
+    CapabilityAssembler.cpp
     AstrolabeSystem.cpp
     BeamChannelDeliverySystem.cpp
     BehaviorInjectionRegistry.cpp
     BladeMasteryService.cpp
     BladeResourceService.cpp
     BoomerangDeliverySystem.cpp
+    ChainBranchDeliverySystem.cpp
+    DataDrivenSkillExecutor.cpp
     ElementPathSystem.cpp
     MobilityDeliverySystem.cpp
     OrbitingSentinelDeliverySystem.cpp
+    PassiveMechanismSystem.cpp
+    PersistentCooldownService.cpp
     PersistentFieldSystem.cpp
     ProcEngine.cpp
     ProjectileSystem.cpp
@@ -27,6 +32,7 @@ add_library(NoMoreDayGameSkill STATIC
     SkillDisplayPreviewService.cpp
     SkillProfileResolve.cpp
     SkillSpecializationBaker.cpp
+    SkillStatusService.cpp
     SkillSystem.cpp
     SummonAISystem.cpp
     SummonCombatBridge.cpp
@@ -56,6 +62,7 @@ target_link_libraries(NoMoreDayGameSkill
     EnTT::EnTT
     Taskflow
     xsimd
+    Tracy
 )
 target_link_libraries(NoMoreDayGameSkill PRIVATE NoMoreDayAnalyzeFlags)
 

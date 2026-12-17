@@ -1286,21 +1286,59 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
           particleSys.Emit(p);
         }
       } else if (beam.mode == BeamChannelMode::ContinuousLaser && beam.skill_id != kMindBladeSkillId) {
-        auto *stats = registry.try_get<CombatStats>(entity);
-        grid.query({targetPos.x, targetPos.y}, 60.0f, [&](entt::entity e, const Position &ep) {
+        const auto *stats = registry.try_get<CombatStats>(entity);
+        // 命中回调可能修改组件池，先快照光束参数再遍历敌人。
+        const uint32_t beamSkillId = beam.skill_id ? beam.skill_id : 7u;
+        const float scanRadius = beam.damage_radius > 0.0f ? beam.damage_radius : 60.0f;
+        const float beamEffectiveness = beam.bonus_damage_mult;
+        const Tag beamDamageTags = beam.damage_tags;
+        const uint8_t beamAilmentType = beam.ailment_type;
+        const int beamAilmentStacks = beam.ailment_stacks;
+        const float beamAilmentDuration = beam.ailment_duration;
+        const float beamAilmentMagnitude = beam.ailment_magnitude;
+        const uint32_t beamOnHitSkillId = beam.on_hit_skill_id;
+        const uint8_t beamTriggerDepth = beam.trigger_depth;
+        const float beamWeaponBase = stats
+            ? (stats->min_weapon_damage + stats->max_weapon_damage) * 0.5f
+            : 30.0f;
+        constexpr uint8_t kMaxBeamTriggerDepth = 2;
+        grid.query({targetPos.x, targetPos.y}, scanRadius, [&](entt::entity e, const Position &ep) {
           if (registry.any_of<EnemyTag>(e) && !registry.any_of<KilledTag>(e)) {
             DamageRequest req{};
             req.attacker = entity;
             req.defender = e;
-            req.skill_id = beam.skill_id ? beam.skill_id : 7;
+            req.skill_id = beamSkillId;
             req.source_entity = entity;
-            req.added_effectiveness = beam.bonus_damage_mult;
-            if (stats) {
-              req.base_pool.Add(Tag::Physical, (stats->min_weapon_damage + stats->max_weapon_damage) * 0.5f);
-            } else {
-              req.base_pool.Add(Tag::Physical, 30.0f);
+            req.added_effectiveness = beamEffectiveness;
+            if (beamDamageTags != Tag::None) {
+              req.additional_tags = beamDamageTags;
             }
+            req.base_pool.Add(Tag::Physical, beamWeaponBase);
             (void)ResolveDamage(registry, req, e);
+            if (beamAilmentType != 0 && beamAilmentStacks > 0 &&
+                registry.valid(e) && !registry.any_of<KilledTag>(e)) {
+              systems::AilmentApplyRequest applyReq;
+              applyReq.ailment = static_cast<AilmentType>(beamAilmentType);
+              applyReq.source = entity;
+              applyReq.magnitude = beamAilmentMagnitude > 0.0f
+                                       ? beamAilmentMagnitude
+                                       : 1.0f;
+              applyReq.duration = beamAilmentDuration > 0.0f
+                                      ? beamAilmentDuration
+                                      : 3.0f;
+              applyReq.stacks = static_cast<uint8_t>(
+                  std::min<int>(beamAilmentStacks, 255));
+              applyReq.source_skill_id = static_cast<int>(beamSkillId);
+              (void)systems::AilmentApplier::Apply(registry, e, applyReq);
+            }
+            if (beamOnHitSkillId != 0 && beamTriggerDepth < kMaxBeamTriggerDepth &&
+                registry.valid(e) && !registry.any_of<KilledTag>(e) &&
+                registry.valid(entity)) {
+              const uint8_t childDepth = static_cast<uint8_t>(
+                  std::min<int>(static_cast<int>(beamTriggerDepth) + 1, 255));
+              (void)SkillSystem::TriggerCast(registry, entity, beamOnHitSkillId, e,
+                                             Vector2{ep.x, ep.y}, childDepth, 1.0f);
+            }
           }
         });
       }

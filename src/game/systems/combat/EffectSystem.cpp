@@ -5,10 +5,12 @@
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/SkillDefs.hpp" // PhantomTranceComponent (988)
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/Stats.hpp"    // StatsDirty
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/DamagePopupManager.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"
+#include "game/systems/skill/SkillStatusService.hpp"
 #include "game/foundation/utils/EntityUtils.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "raymath.h"
@@ -72,10 +74,6 @@ void EffectSystem::update(entt::registry &registry, float dt) {
 
   // 6. 更新所有 ActiveEffects 的生命周期 (CRITICAL FIX: Buff System Lifecycle)
   auto buffView = registry.view<ActiveEffectsComponent>();
-  // 收集同步状态
-  bool playerRooted = false;
-  bool playerSilenced = false;
-  
   for (auto entity : buffView) {
       auto& activeEffects = buffView.get<ActiveEffectsComponent>(entity);
       const std::size_t before = activeEffects.effects.size();
@@ -93,32 +91,39 @@ void EffectSystem::update(entt::registry &registry, float dt) {
       if (activeEffects.effects.size() != before) {
           (void)registry.get_or_emplace<StatsDirty>(entity);
       }
-      
-      // 状态同步逻辑 (SyncStatusFlags)
-      if (registry.any_of<PlayerTag>(entity)) {
-          bool hasRoot = false;
-          bool hasSilence = false;
-          for (const auto& effect : activeEffects.effects) {
-              if (effect.type == BuffType::Root) hasRoot = true;
-              if (effect.type == BuffType::Silence) hasSilence = true;
-          }
-          playerRooted = hasRoot;
-          playerSilenced = hasSilence;
-      }
   }
 
   // 更新“无法选中”状态的生命周期：到期移除并恢复 EnemyTag（永久状态不受影响）。
   EntityUtils::UpdateUntargetable(registry, dt);
 
-  // 同步到 PlayerStats
+  // 7. 统一驱动状态技能生命周期：倒计时、失效 caster 清理与到期派生施法。
+  // 必须在 Root/Silence 同步到 PlayerStats 之前执行，使同帧属性反映 Tick 后的真实状态；
+  // 这里是全项目唯一 Tick 调用入口，避免与直接调用点双重扣减。
+  SkillStatusService::Tick(registry, dt);
+
+  // 同步到 PlayerStats：Root/Silence 同时聚合 legacy Buff 与 SkillStatus 状态实例。
   auto playerView = registry.view<PlayerTag, PlayerStats>();
   for (auto entity : playerView) {
+      bool hasRoot = false;
+      bool hasSilence = false;
+      if (const auto* activeEffects =
+              registry.try_get<ActiveEffectsComponent>(entity)) {
+          for (const auto& effect : activeEffects->effects) {
+              if (effect.type == BuffType::Root) hasRoot = true;
+              if (effect.type == BuffType::Silence) hasSilence = true;
+          }
+      }
+      if (const auto* status =
+              registry.try_get<SkillStatusComponent>(entity)) {
+          if (HasActiveStatusFlag(*status, StatusFlags::Root)) hasRoot = true;
+          if (HasActiveStatusFlag(*status, StatusFlags::Silence)) hasSilence = true;
+      }
       auto& stats = playerView.get<PlayerStats>(entity);
-      stats.isRooted = playerRooted;
-      stats.isSilenced = playerSilenced;
+      stats.isRooted = hasRoot;
+      stats.isSilenced = hasSilence;
   }
 
-  // 7. 更新通用视觉特效
+  // 8. 更新通用视觉特效
   auto viewVisual = registry.view<VisualEffect, Position>();
   for (auto entity : viewVisual) {
     auto &effect = viewVisual.get<VisualEffect>(entity);

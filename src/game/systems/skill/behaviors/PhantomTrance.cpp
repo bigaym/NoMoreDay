@@ -293,6 +293,8 @@ void RegisterEchoRule(entt::registry &registry, entt::entity owner,
   triggers.RemoveRule(993);
   TriggerRule echo;
   echo.rule_id = 993;
+  echo.source_kind = TriggerSourceKind::Mechanism;
+  echo.source_id = PhantomTrance::kSkillId;
   echo.listen_event = CombatEventType::OnSkillHit;
   echo.target_mode = TriggerTargetPolicy::Victim;
   echo.required_skill_id = 8;

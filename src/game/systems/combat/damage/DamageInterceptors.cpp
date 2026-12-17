@@ -3,6 +3,7 @@
 #include "game/foundation/components/AdvancedAffixComponents.hpp" // InvulnerableComponent
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp" // BladeWardComponent
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "spdlog/spdlog.h"
 #include <algorithm>
 
@@ -18,6 +19,13 @@ InvulnerabilityIntercept EvaluateInvulnerability(entt::registry &registry,
     return intercept;
   }
   if (registry.all_of<InvulnerableComponent>(defender)) {
+    intercept.blocked = true;
+    return intercept;
+  }
+  // 状态技能提供的无敌标记（如 3003 类护盾/圣盾状态）同样拦截伤害。
+  if (const auto *status = registry.try_get<SkillStatusComponent>(defender);
+      status != nullptr &&
+      HasActiveStatusFlag(*status, StatusFlags::Invulnerable)) {
     intercept.blocked = true;
   }
   return intercept;

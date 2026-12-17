@@ -137,10 +137,27 @@ struct Projectile {
   float hover_pull_strength = 0.0f;  // 停滞风暴黑洞牵引力度
   bool hover_stun_on_end = false;    // 停滞风暴结束时击晕 (技能2 Node 233)
 
+  // 统一投递扩展：配置/烘焙字段名为 wall_bounce_count / enemy_chain_bounce_count，
+  // 运行时统一以 remaining 字段递减；默认 0 表示保持旧投射物行为。
+  uint8_t wall_bounce_remaining = 0;
+  uint8_t enemy_bounce_remaining = 0;
+  uint32_t on_hit_skill_id = 0;
+  uint32_t on_arrive_skill_id = 0;
+  uint8_t trigger_depth = 0;
+
+  // 运行时状态：标记投射物仍停留在同一面墙的接触帧，避免在墙体瓦片内部重复扣减反弹次数。
+  bool wall_bounce_contact = false;
+
   // 技能2 湮灭波 (Node 253) 无视物理护甲/抗性标志：生成方 (RendingWave) 在满层
   // 巨波上设置，消费方 (DamageMitigationService) 读取后将有效护甲减半。
   // 显式布尔取代旧 "snapshot.armor_pen += 500" 哨兵值——穿透数值不得承载布尔语义
   bool ignore_resist = false;
+
+  // 数据驱动交付扩展：命中后施加异常。
+  uint8_t ailment_type = 0;
+  int ailment_stacks = 0;
+  float ailment_duration = 0.0f;
+  float ailment_magnitude = 0.0f;
 };
 
 struct HomingTag {};

@@ -6,6 +6,9 @@
 #include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/lighting/LightManager.hpp"
 #include "game/foundation/components/AIComponent.hpp"
+#include "game/foundation/SharedContext.hpp"
+#include "game/systems/world/LevelManager.hpp"
+#include "game/systems/world/MapSystem.hpp"
 #include "game/systems/skill/ProjectileConstants.hpp"
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
@@ -17,15 +20,20 @@
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/damage/DamageInterceptors.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "raylib.h"
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <limits>
 
 namespace NoMoreDay {
 
 // Helper struct for deferred actions
 struct DeferredAction {
-  enum Type { Destroy, Damage, Pull, CounterShot, CounterSpin };
+  enum Type { Destroy, Damage, Pull, CounterShot, CounterSpin, TriggerCast };
   Type type;
   entt::entity entity;     // Subject (Projectile or Target)
   entt::entity target;     // Target for damage/pull
@@ -34,12 +42,52 @@ struct DeferredAction {
   bool perfect_parry = false; // 434 完全招架：不消耗飞剑
   entt::entity instigator;    // Who caused it
   Vector2 pos;
+  // 复合钩子派发的子施法参数（仅 TriggerCast 使用）
+  uint32_t skill_id = 0;
+  uint8_t trigger_depth = 0;
+  float effectiveness = 1.0f;
 };
+
+namespace {
+// 复合钩子（on_hit / on_arrive 等）入口深度上限：父层深度达到该值时不再派发子层，
+// 子层派发传入 parent_depth + 1，并在 TriggerCast 入口统一拒绝 >= 2 的深度。
+constexpr uint8_t kMaxCompositeHookParentDepth = 2;
+// 单帧 DirectStrike 快照与待派发复合钩子上限（定容栈缓冲，避免热路径堆分配）。
+constexpr size_t kMaxStrikeEntitiesPerUpdate = 256;
+constexpr size_t kMaxStrikeTriggersPerUpdate = 256;
+
+// 数据驱动交付命中后施加异常，与既有异常引擎统一，避免绕过 DamagePipeline 或重复结算。
+void ApplyConfiguredAilment(entt::registry &registry, entt::entity target,
+                            entt::entity source, int sourceSkillId,
+                            uint8_t ailmentType, int stacks, float duration,
+                            float magnitude) {
+  if (ailmentType == 0 || stacks <= 0 || !registry.valid(target) ||
+      registry.any_of<KilledTag>(target)) {
+    return;
+  }
+  systems::AilmentApplyRequest req;
+  req.ailment = static_cast<AilmentType>(ailmentType);
+  req.source = source;
+  req.magnitude = magnitude > 0.0f ? magnitude : 1.0f;
+  req.duration = duration > 0.0f ? duration : 3.0f;
+  req.stacks = static_cast<uint8_t>(std::min<int>(stacks, 255));
+  req.source_skill_id = sourceSkillId;
+  (void)systems::AilmentApplier::Apply(registry, target, req);
+}
+} // namespace
 
 void ProjectileSystem::Update(entt::registry &registry,
                               systems::SpatialHashGrid & /*grid*/,
                               float dt, // Ignore old grid
-                              tf::Executor *executor) {
+                              tf::Executor *executor, const ::MapSystem *map) {
+  if (map == nullptr) {
+    if (const auto *ctx = GetSharedContext(registry)) {
+      if (ctx->levelManager != nullptr && ctx->levelManager->isInitialized()) {
+        map = &ctx->levelManager->getMapSystem();
+      }
+    }
+  }
+
   auto view = registry.view<Position, Velocity, Projectile>();
 
   // Phase 4: Rebuild SIMD Grid with Enemies Only
@@ -72,32 +120,97 @@ void ProjectileSystem::Update(entt::registry &registry,
   // DirectStrikeComponent Processing (Melee directional strikes / swings)
   // --------------------------------------------------------------------------
   {
-    auto strikeView = registry.view<Position, DirectStrikeComponent>();
-    static thread_local std::vector<entt::entity> s_deadStrikes;
-    s_deadStrikes.clear();
+    // 先快照实体列表；命中回调会触发 ResolveDamage/异常/子技能派发，可能创建或销毁实体，
+    // 因此循环内以局部拷贝读写 DirectStrikeComponent，禁止持引用或指针对跨回调。
+    std::array<entt::entity, kMaxStrikeEntitiesPerUpdate> strikeEntities{};
+    size_t strikeCount = 0;
+    for (auto strikeEnt : registry.view<Position, DirectStrikeComponent>()) {
+      if (strikeCount >= strikeEntities.size()) {
+        LOG_WARN("ProjectileSystem: DirectStrike batch full ({}), deferred to next frame",
+                 strikeEntities.size());
+        break;
+      }
+      strikeEntities[strikeCount++] = strikeEnt;
+    }
 
-    for (auto strikeEnt : strikeView) {
-      auto &pos = strikeView.get<Position>(strikeEnt);
-      auto &ds = strikeView.get<DirectStrikeComponent>(strikeEnt);
+    std::array<entt::entity, kMaxStrikeEntitiesPerUpdate> deadStrikes{};
+    size_t deadCount = 0;
+    std::array<DeferredAction, kMaxStrikeTriggersPerUpdate> strikeTriggers{};
+    size_t triggerCount = 0;
+    auto queueStrikeTrigger = [&](uint32_t child_skill_id,
+                                  entt::entity instigator,
+                                  entt::entity target,
+                                  Vector2 trigger_pos,
+                                  uint8_t trigger_depth) {
+      if (child_skill_id == 0) {
+        return;
+      }
+      if (triggerCount >= strikeTriggers.size()) {
+        LOG_WARN("ProjectileSystem: DirectStrike trigger queue full ({}), dropping skill {}",
+                 strikeTriggers.size(), child_skill_id);
+        return;
+      }
+      DeferredAction &trigger = strikeTriggers[triggerCount++];
+      trigger = DeferredAction{};
+      trigger.type = DeferredAction::TriggerCast;
+      trigger.instigator = instigator;
+      trigger.target = target;
+      trigger.skill_id = child_skill_id;
+      trigger.trigger_depth = trigger_depth;
+      trigger.pos = trigger_pos;
+      trigger.effectiveness = 1.0f;
+    };
+
+    for (size_t idx = 0; idx < strikeCount; ++idx) {
+      const entt::entity strikeEnt = strikeEntities[idx];
+      if (!registry.valid(strikeEnt)) {
+        continue;
+      }
+      const auto *posPtr = registry.try_get<Position>(strikeEnt);
+      const auto *dsPtr = registry.try_get<DirectStrikeComponent>(strikeEnt);
+      if (posPtr == nullptr || dsPtr == nullptr) {
+        continue;
+      }
+      Position pos = *posPtr;
+      DirectStrikeComponent ds = *dsPtr;
 
       ds.timer += dt;
       if (ds.timer >= ds.lifetime) {
-        s_deadStrikes.push_back(strikeEnt);
+        if (deadCount < deadStrikes.size()) {
+          deadStrikes[deadCount++] = strikeEnt;
+        }
+        if (ds.trigger_depth < kMaxCompositeHookParentDepth &&
+            registry.valid(ds.owner)) {
+          // 到期时依次触发到达派生与过期派生，二者相同时只触发一次；子层深度 = 父层 + 1。
+          const uint8_t childDepth =
+              static_cast<uint8_t>(std::min<int>(ds.trigger_depth + 1, 255));
+          queueStrikeTrigger(ds.on_arrive_skill_id, ds.owner, entt::null,
+                             {pos.x, pos.y}, childDepth);
+          if (ds.on_expire_skill_id != ds.on_arrive_skill_id) {
+            queueStrikeTrigger(ds.on_expire_skill_id, ds.owner, entt::null,
+                               {pos.x, pos.y}, childDepth);
+          }
+        }
         continue;
       }
 
       // If the strike entity ALSO has Projectile, the Projectile pipeline
       // already handles collision and weapon damage calculation; avoid duplicate damage.
       if (registry.all_of<Projectile>(strikeEnt)) {
+        if (auto *live = registry.try_get<DirectStrikeComponent>(strikeEnt)) {
+          live->timer = ds.timer;
+        }
         continue;
       }
 
-      bool ownerIsPlayer =
+      const bool ownerIsPlayer =
           registry.valid(ds.owner) && registry.any_of<PlayerTag>(ds.owner);
 
       QueryWorld({pos.x, pos.y}, ds.radius,
-                 [&](entt::entity target, const Position & /*tPos*/) -> bool {
+                 [&](entt::entity target, const Position &tPos) -> bool {
                    if (target == ds.owner || target == strikeEnt)
+                     return true;
+                   if (!registry.valid(target))
                      return true;
                    if (registry.any_of<KilledTag>(target))
                      return true;
@@ -124,6 +237,9 @@ void ProjectileSystem::Update(entt::registry &registry,
                      req.additional_tags = Tag::Hit | Tag::Melee;
                      req.source_entity = strikeEnt;
                      if (ds.has_payload) {
+                       if (ds.trigger_depth > 0) {
+                         req.origin = DamageOrigin::SecondaryProc;
+                       }
                        // payload 路径：调用方以 base_damage_min/max 携带点伤，
                        // base_pool 留空，由管线按 DirectSkillCast 规则消费 payload。
                        req.payload_context = ds.payload_context;
@@ -131,11 +247,48 @@ void ProjectileSystem::Update(entt::registry &registry,
                      // 无 payload 时武器点伤由 DirectSkillCast 注入，调用点不预置。
                      (void)ResolveDamage(registry, req, ds.owner);
                    }
+                   ApplyConfiguredAilment(registry, target, ds.owner,
+                                          static_cast<int>(ds.skill_id),
+                                          ds.ailment_type, ds.ailment_stacks,
+                                          ds.ailment_duration,
+                                          ds.ailment_magnitude);
+                   // 命中有效目标时派发 on_hit 复合子技能（父层深度 < 2 才记录，子层传 parent + 1）。
+                   if (ds.on_hit_skill_id != 0 &&
+                       ds.trigger_depth < kMaxCompositeHookParentDepth &&
+                       registry.valid(ds.owner)) {
+                     const uint8_t childDepth = static_cast<uint8_t>(
+                         std::min<int>(ds.trigger_depth + 1, 255));
+                     queueStrikeTrigger(ds.on_hit_skill_id, ds.owner, target,
+                                        {tPos.x, tPos.y}, childDepth);
+                   }
                    return true;
                  });
+
+      // 回调可能已销毁实体或移除组件；仅当仍存在时写回运行时状态。
+      if (registry.valid(strikeEnt)) {
+        if (auto *live = registry.try_get<DirectStrikeComponent>(strikeEnt)) {
+          live->timer = ds.timer;
+          live->hit_entities = ds.hit_entities;
+        }
+      }
     }
 
-    for (auto e : s_deadStrikes) {
+    for (size_t i = 0; i < triggerCount; ++i) {
+      const DeferredAction &trigger = strikeTriggers[i];
+      if (trigger.skill_id == 0 || trigger.trigger_depth == 0 ||
+          trigger.trigger_depth >= kMaxCompositeHookParentDepth ||
+          !registry.valid(trigger.instigator)) {
+        continue;
+      }
+      const entt::entity triggerTarget =
+          registry.valid(trigger.target) ? trigger.target : entt::null;
+      SkillSystem::TriggerCast(registry, trigger.instigator, trigger.skill_id,
+                               triggerTarget, trigger.pos, trigger.trigger_depth,
+                               trigger.effectiveness);
+    }
+
+    for (size_t i = 0; i < deadCount; ++i) {
+      const entt::entity e = deadStrikes[i];
       if (registry.valid(e)) {
         if (!registry.all_of<Projectile>(e)) {
           registry.destroy(e);
@@ -180,6 +333,8 @@ void ProjectileSystem::Update(entt::registry &registry,
             [&](entt::entity target, const Position & /*tPos*/) -> bool {
               if (target == sd.attacker)
                 return true;
+              if (!registry.valid(target))
+                return true;
               if (registry.any_of<KilledTag>(target))
                 return true;
 
@@ -193,8 +348,14 @@ void ProjectileSystem::Update(entt::registry &registry,
               if (registry.all_of<CombatStats>(target) &&
                   registry.valid(sd.attacker) &&
                   registry.all_of<CombatStats>(sd.attacker)) {
-                const auto &attStats = registry.get<CombatStats>(sd.attacker);
-                float baseDmg = std::max(30.0f, (attStats.min_weapon_damage + attStats.max_weapon_damage) * 0.75f) * static_cast<float>(std::max<uint8_t>(1, sd.current_stacks));
+                // 先复制所需攻击者数值，避免 ResolveDamage 改变组件池后继续解引用。
+                float weaponMin = 0.0f;
+                float weaponMax = 0.0f;
+                if (const auto *attStats = registry.try_get<CombatStats>(sd.attacker)) {
+                  weaponMin = attStats->min_weapon_damage;
+                  weaponMax = attStats->max_weapon_damage;
+                }
+                float baseDmg = std::max(30.0f, (weaponMin + weaponMax) * 0.75f) * static_cast<float>(std::max<uint8_t>(1, sd.current_stacks));
                 DamagePool pool;
                 pool.Add(Tag::Physical, baseDmg);
                 DamageRequest req;
@@ -210,7 +371,10 @@ void ProjectileSystem::Update(entt::registry &registry,
               return true;
             });
 
-        registry.remove<StickyDetonationComponent>(ent);
+        // 爆炸回调可能已销毁实体或移除组件，仅在仍有效时清理。
+        if (registry.valid(ent)) {
+          registry.remove<StickyDetonationComponent>(ent);
+        }
       }
     }
   }
@@ -223,6 +387,90 @@ void ProjectileSystem::Update(entt::registry &registry,
                                 Velocity &vel, Projectile &proj,
                                 std::vector<DeferredAction> &actions) -> bool {
     bool hasAction = false;
+
+    // 将世界坐标转换为地图像素瓦片并查询可走性；无地图参数时视为全可走。
+    auto IsWorldWalkable = [&](float wx, float wy) -> bool {
+      if (map == nullptr)
+        return true;
+      const int tileX =
+          static_cast<int>(std::floor(wx / Constants::World::GRID_TILE_SIZE));
+      const int tileY =
+          static_cast<int>(std::floor(wy / Constants::World::GRID_TILE_SIZE));
+      return map->isWalkable(tileX, tileY);
+    };
+
+    // 复合钩子在并行阶段只记录延迟动作，统一由串行阶段调用 TriggerCast；
+    // 父层深度达到上限时不再派发，避免产生 depth 3 子施法。
+    auto QueueCompositeTrigger = [&](uint32_t hook_skill_id,
+                                     entt::entity target,
+                                     Vector2 target_pos) {
+      if (hook_skill_id == 0 || proj.trigger_depth >= kMaxCompositeHookParentDepth)
+        return;
+      if (!registry.valid(proj.owner))
+        return;
+      DeferredAction act{};
+      act.type = DeferredAction::TriggerCast;
+      act.entity = proj.owner;
+      act.instigator = proj.owner;
+      act.target = target;
+      act.pos = target_pos;
+      act.skill_id = hook_skill_id;
+      act.trigger_depth =
+          static_cast<uint8_t>(std::min<int>(proj.trigger_depth + 1, 255));
+      act.effectiveness = 1.0f;
+      actions.push_back(act);
+    };
+
+    // 敌间弹射目标搜索：与碰撞敌对判定一致，排除已命中/已死亡/非敌对目标，
+    // 取最近者；等距时按实体编号升序保证并行模拟下的确定性。
+    auto FindNextEnemyBounceTarget = [&]() -> entt::entity {
+      const bool ownerIsPlayer = registry.any_of<PlayerTag>(proj.owner);
+      const bool ownerIsEnemy = registry.any_of<EnemyTag>(proj.owner);
+      if (!ownerIsPlayer && !ownerIsEnemy)
+        return entt::null;
+
+      auto IsValidBounceTarget = [&](entt::entity candidate) -> bool {
+        if (candidate == entity || candidate == proj.owner)
+          return false;
+        if (!registry.valid(candidate) ||
+            !registry.all_of<Position>(candidate))
+          return false;
+        if (registry.any_of<KilledTag>(candidate))
+          return false;
+        if (ownerIsPlayer && !registry.any_of<EnemyTag>(candidate))
+          return false;
+        if (ownerIsEnemy && !registry.any_of<PlayerTag>(candidate))
+          return false;
+        return !proj.HasHit(candidate);
+      };
+
+      entt::entity bestTarget = entt::null;
+      float bestDistSq = std::numeric_limits<float>::max();
+      auto Consider = [&](entt::entity candidate) {
+        if (!IsValidBounceTarget(candidate))
+          return;
+        const auto &candidatePos = registry.get<Position>(candidate);
+        const float dx = candidatePos.x - pos.x;
+        const float dy = candidatePos.y - pos.y;
+        const float distSq = dx * dx + dy * dy;
+        if (distSq < bestDistSq ||
+            (distSq == bestDistSq &&
+             (bestTarget == entt::null ||
+              entt::to_integral(candidate) < entt::to_integral(bestTarget)))) {
+          bestDistSq = distSq;
+          bestTarget = candidate;
+        }
+      };
+
+      if (ownerIsPlayer) {
+        for (auto candidate : registry.view<EnemyTag, Position>())
+          Consider(candidate);
+      } else {
+        for (auto candidate : registry.view<PlayerTag, Position>())
+          Consider(candidate);
+      }
+      return bestTarget;
+    };
 
     // 回旋体状态机统一由 BoomerangDeliverySystem 处理，此处不再重复推进
     // （历史双实现曾导致 returnTimer 双衰减、接刃双结算与非法 returnTarget 无限飞行）
@@ -452,17 +700,84 @@ void ProjectileSystem::Update(entt::registry &registry,
       systems::GPUParticleSystem::Get().EmitBatch(s_particles);
 
     // 6. Lifetime
-    proj.lifeTime -= dt;
-    if (proj.lifeTime <= 0.0f) {
-      auto onDeath = proj.on_death;
-      if (onDeath != Projectile::OnDeathBehavior::None) {
-        OnProjectileDeath(registry, entity, proj, DeathReason::Expired);
-        if (onDeath == Projectile::OnDeathBehavior::Hover ||
-            onDeath == Projectile::OnDeathBehavior::HoverAndSplit)
-          return true;
+    // 回旋体由 BoomerangDeliverySystem 接管完整飞行/回程/接刃生命周期：
+    // 射程导出的 lifeTime 仅在去程有效，不得用于销毁尚未返回的弹射物。
+    if (!registry.any_of<BoomerangComponent>(entity)) {
+      proj.lifeTime -= dt;
+      if (proj.lifeTime <= 0.0f) {
+        // 到达/寿命到期时触发 on_arrive 复合钩子；先记录延迟动作再执行死亡与销毁，
+        // 确保同一次到期只触发一次且不会因后续 Hover 转换或实体销毁重复派发。
+        QueueCompositeTrigger(proj.on_arrive_skill_id, entt::null, {pos.x, pos.y});
+        auto onDeath = proj.on_death;
+        if (onDeath != Projectile::OnDeathBehavior::None) {
+          OnProjectileDeath(registry, entity, proj, DeathReason::Expired);
+          if (onDeath == Projectile::OnDeathBehavior::Hover ||
+              onDeath == Projectile::OnDeathBehavior::HoverAndSplit)
+            return true;
+        }
+        actions.push_back({DeferredAction::Destroy, entity});
+        return true;
       }
-      actions.push_back({DeferredAction::Destroy, entity});
-      return true;
+    }
+
+    // 6.5 Wall Bounce
+    // 仅当配置了墙面反弹次数时介入；剩余次数耗尽后回到原有生命周期/碰撞逻辑。
+    if (map != nullptr) {
+      const bool inWall = !IsWorldWalkable(pos.x, pos.y);
+      if (!inWall) {
+        proj.wall_bounce_contact = false;
+      } else if (proj.wall_bounce_remaining > 0 &&
+                 !proj.wall_bounce_contact &&
+                 (vel.vx != 0.0f || vel.vy != 0.0f)) {
+        const float oldVx = vel.vx;
+        const float oldVy = vel.vy;
+        const float prevX = pos.x - oldVx * dt;
+        const float prevY = pos.y - oldVy * dt;
+        // 用进入墙体前的坐标交叉探测被阻挡的轴：单个坐标轴进墙时只反射该轴速度，
+        // 角点/斜向同时受阻时两轴一起反射。
+        bool blockedX = !IsWorldWalkable(pos.x, prevY);
+        bool blockedY = !IsWorldWalkable(prevX, pos.y);
+        if (!blockedX && !blockedY) {
+          if (oldVx != 0.0f && oldVy != 0.0f) {
+            blockedX = true;
+            blockedY = true;
+          } else if (oldVx != 0.0f) {
+            blockedX = true;
+          } else {
+            blockedY = true;
+          }
+        }
+        if (blockedX)
+          vel.vx = -vel.vx;
+        if (blockedY)
+          vel.vy = -vel.vy;
+
+        proj.wall_bounce_remaining--;
+        proj.wall_bounce_contact = true;
+
+        // 回退到进入墙体前的可走位置；若前一点同样不可走则沿原速度反方向搜索最近可走点，
+        // 避免投射物停留在墙体瓦片内部连续触发反弹。
+        if (IsWorldWalkable(prevX, prevY)) {
+          pos.x = prevX;
+          pos.y = prevY;
+        } else {
+          const float oldSpeed = std::sqrt(oldVx * oldVx + oldVy * oldVy);
+          if (oldSpeed > 1e-4f) {
+            const float step = Constants::World::GRID_TILE_SIZE * 0.5f;
+            const float dirX = oldVx / oldSpeed;
+            const float dirY = oldVy / oldSpeed;
+            for (int i = 1; i <= 8; ++i) {
+              const float candidateX = pos.x - dirX * step * i;
+              const float candidateY = pos.y - dirY * step * i;
+              if (IsWorldWalkable(candidateX, candidateY)) {
+                pos.x = candidateX;
+                pos.y = candidateY;
+                break;
+              }
+            }
+          }
+        }
+      }
     }
 
     // 7. Collision (Phase 4: Use QueryWorld)
@@ -483,7 +798,7 @@ void ProjectileSystem::Update(entt::registry &registry,
         [&](entt::entity target, const Position &tPos) -> bool {
           if (hit && !proj.pierce)
             return false;
-          if (proj.pierce && proj.pierceCount < 0)
+          if (proj.pierce && !proj.IsUnlimitedPiercing() && proj.pierceCount < 0)
             return false;
           if (target == proj.owner || target == entity)
             return true;
@@ -565,6 +880,9 @@ void ProjectileSystem::Update(entt::registry &registry,
             bool pierceLimitReached = false;
             proj.TryRecordHit(target, pierceLimitReached);
 
+            // 命中有效敌方目标时派发 on_hit 复合钩子（继承父深度 + 1，父层 >= 2 时由队列函数阻断）
+            QueueCompositeTrigger(proj.on_hit_skill_id, target, {tPos.x, tPos.y});
+
             if (auto *bc = registry.try_get<BoomerangComponent>(entity)) {
               if (bc->apex_on_first_hit && bc->phase == BoomerangPhase::Outward) {
                 // 黑洞build：首次碰撞目标时立即就地产生黑洞并停驻
@@ -579,11 +897,38 @@ void ProjectileSystem::Update(entt::registry &registry,
               }
             }
 
+            // 敌人间弹射：命中后仍有剩余次数时搜索下一合法敌方目标并重定向速度；
+            // 目标搜索排除已命中/死亡/非敌对实体。找不到目标或次数耗尽时继续走原穿透/命中规则。
+            if (proj.enemy_bounce_remaining > 0) {
+              entt::entity nextTarget = FindNextEnemyBounceTarget();
+              if (nextTarget != entt::null) {
+                const auto &nextPos = registry.get<Position>(nextTarget);
+                const Vector2 toNext = {nextPos.x - pos.x, nextPos.y - pos.y};
+                const float nextLen = Vector2Length(toNext);
+                float currentSpeed = std::sqrt(vel.vx * vel.vx + vel.vy * vel.vy);
+                if (currentSpeed <= 1e-4f)
+                  currentSpeed = proj.speed;
+                if (nextLen > 1e-4f) {
+                  vel.vx = toNext.x / nextLen * currentSpeed;
+                  vel.vy = toNext.y / nextLen * currentSpeed;
+                }
+                // 追踪类投射物清除旧目标，下一帧按新方向重新索敌。
+                if (auto *seeker = registry.try_get<SeekerComponent>(entity)) {
+                  seeker->target = entt::null;
+                }
+                proj.enemy_bounce_remaining--;
+                hit = true;
+                return false;
+              }
+            }
+
             if (!proj.pierce) {
               hit = true;
               proj.hitLimitReached = true;
               return false; // Stop query after first hit if no pierce
-            } else {
+            } else if (!proj.IsUnlimitedPiercing()) {
+              // 无限穿透（max_pierce == kUnlimitedPiercing）统一不消费 pierceCount，
+              // 避免回旋镖等生成的 pierceCount=99 被误当作有限穿透次数提前耗尽。
               proj.pierceCount--;
               if (proj.pierceCount < 0 || pierceLimitReached) {
                 hit = true;
@@ -760,12 +1105,23 @@ void ProjectileSystem::Update(entt::registry &registry,
       uint32_t skill_id = 0;
       float knockback = 0;
       bool visualOnly = false;
+      uint8_t ailmentType = 0;
+      int ailmentStacks = 0;
+      float ailmentDuration = 0.0f;
+      float ailmentMagnitude = 0.0f;
+      entt::entity projOwner = entt::null;
       if (registry.valid(projEnt)) {
-        if (auto *sc = registry.try_get<SkillComponent>(projEnt))
+        if (auto *sc = registry.try_get<SkillComponent>(projEnt)) {
           skill_id = sc->skill_id;
+          projOwner = sc->owner;
+        }
         if (auto *p = registry.try_get<Projectile>(projEnt)) {
           knockback = p->snapshot.knockback;
           visualOnly = p->visual_only;
+          ailmentType = p->ailment_type;
+          ailmentStacks = p->ailment_stacks;
+          ailmentDuration = p->ailment_duration;
+          ailmentMagnitude = p->ailment_magnitude;
         }
       }
 
@@ -797,6 +1153,11 @@ void ProjectileSystem::Update(entt::registry &registry,
           }
         }
         (void)ResolveDamage(registry, request, act.instigator);
+      }
+      if (!visualOnly) {
+        ApplyConfiguredAilment(registry, target, projOwner,
+                               static_cast<int>(skill_id), ailmentType,
+                               ailmentStacks, ailmentDuration, ailmentMagnitude);
       }
       {
         components::GPULight flash = {};
@@ -895,6 +1256,20 @@ void ProjectileSystem::Update(entt::registry &registry,
           tv.vy += pullDir.y * 12.0f;
         }
       }
+    } else if (act.type == DeferredAction::TriggerCast) {
+      // 复合钩子子施法在串行阶段统一派发，避免并行阶段修改 registry 或触发实体池重排。
+      // 与 TriggerCast 入口深度门禁统一：延迟派发仅接受 1 <= depth < 2，
+      // 父层 >= 2 已在入队/记录处阻断，子层深度恒为 parent_depth + 1。
+      if (act.skill_id == 0 || act.trigger_depth == 0 ||
+          act.trigger_depth >= kMaxCompositeHookParentDepth)
+        continue;
+      if (!registry.valid(act.instigator))
+        continue;
+      const entt::entity triggerTarget =
+          registry.valid(act.target) ? act.target : entt::null;
+      SkillSystem::TriggerCast(registry, act.instigator, act.skill_id,
+                               triggerTarget, act.pos, act.trigger_depth,
+                               act.effectiveness);
     } else if (act.type == DeferredAction::CounterSpin) {
       entt::entity projEnt = act.entity;
       entt::entity owner = act.target;
@@ -986,6 +1361,8 @@ void ProjectileSystem::SpawnSplitProjectiles(entt::registry &registry,
     p.hitLimitReached = false;
     p.hasRendered = false;
     p.ClearHits();
+    // 分裂子投射物继承父层的触发深度、钩子与反弹次数，但清除运行时墙面接触标记。
+    p.wall_bounce_contact = false;
 
     // 清理子剑气的黑洞悬停与牵引字段，确保子剑气绝不再触发黑洞
     p.hover_duration = 0.0f;
@@ -1051,6 +1428,8 @@ void ProjectileSystem::SpawnExplosionProjectiles(entt::registry &registry,
     p.hitLimitReached = false;
     p.hasRendered = false;
     p.ClearHits();
+    // 爆炸子投射物继承父层触发深度、钩子与反弹次数，但清除运行时墙面接触标记。
+    p.wall_bounce_contact = false;
     p.pierce = true; // 微型穿刺剑气
     p.pierceCount = 5;
 

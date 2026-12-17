@@ -14,24 +14,80 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
+#include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
+#include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
 #include "engine/render/SkillVfxEvent.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "raymath.h"
+#include <algorithm>
 #include <vector>
 
 namespace NoMoreDay {
 
 namespace {
-constexpr float kSkyfallImpactEffectiveness = 1.5f;
-constexpr float kSkyfallResidualFieldDuration = 5.0f;
-constexpr float kSkyfallResidualFieldPulseInterval = 0.3f;
-constexpr float kSkyfallResidualFieldDamageMult = 0.5f;
 constexpr float kDefaultAilmentDuration = 3.0f;
 constexpr float kDefaultSkillVfxIntensity = 1.0f;
+constexpr float kDefaultBaseDamage = 20.0f;
+// 与 SkillSystem/ProcEngine/DataDrivenSkillExecutor 统一：深度 >= 2 立即阻断。
+constexpr uint8_t kMaxTriggerDepth = 2;
+
+float SafePositive(float value, float defaultValue) {
+  return value > 0.0f ? value : defaultValue;
+}
+
+bool ResolveAuxProfile(entt::registry &registry, entt::entity owner,
+                       uint32_t skill_id, BakedAuxProfile &out) {
+  if (!registry.valid(owner)) {
+    return false;
+  }
+  const auto *cached =
+      SkillSystem::GetValidBakedAuxProfile(registry, owner, skill_id);
+  if (cached != nullptr && cached->is_baked) {
+    out = *cached;
+    return true;
+  }
+  out = BakedAuxProfile{};
+  return SkillSpecializationBaker::BakeDataDriven(registry, owner, skill_id, out) &&
+         out.is_baked;
+}
+
+DamagePayloadContext BuildAuxDamagePayload(entt::registry &registry,
+                                            entt::entity owner,
+                                            uint32_t skill_id,
+                                            const BakedAuxProfile &baked) {
+  DamagePayloadContext ctx{};
+  ctx.source_skill_id = skill_id;
+  const SkillData *skill_data = SkillRegistry::Get().GetSkill(skill_id);
+  const float base =
+      (skill_data != nullptr && skill_data->base_damage > 0.0f)
+          ? skill_data->base_damage
+          : 0.0f;
+  const int level_offset = std::max(1, baked.effective_level) - 1;
+  const float damage_mult = SafePositive(baked.delivery.damage_mult, 1.0f);
+  const float scale =
+      damage_mult + baked.delivery.per_level_damage_mult * static_cast<float>(level_offset);
+  const float flat_total =
+      baked.delivery.flat_damage +
+      baked.delivery.per_level_flat_damage * static_cast<float>(level_offset);
+  float dmg = base * scale + flat_total;
+  if (dmg <= 0.0f) {
+    dmg = kDefaultBaseDamage;
+  }
+  ctx.base_damage_min = dmg;
+  ctx.base_damage_max = dmg;
+  const CombatStats *stats = registry.try_get<CombatStats>(owner);
+  const float stat_crit = stats != nullptr ? stats->crit_chance : 0.05f;
+  const float stat_crit_dmg = stats != nullptr ? stats->crit_damage : 1.50f;
+  ctx.crit_chance = std::clamp(stat_crit + baked.bonus_crit, 0.0f, 1.0f);
+  ctx.crit_multiplier = std::max(1.0f, stat_crit_dmg + baked.bonus_crit_damage);
+  ctx.more_damage = SafePositive(baked.more_damage_mult, 1.0f);
+  ctx.effective_tags = baked.effective_tags;
+  return ctx;
+}
 } // namespace
 
 void AreaFieldDeliverySystem::Update(entt::registry &registry,
@@ -88,16 +144,17 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
     field.timer += timerAdv;
     if (field.timer >= field.pulse_interval) {
       field.timer = 0.0f;
+      AreaFieldComponent fieldSnap = field;
 
-      if (field.payload_count == 0) {
+      if (fieldSnap.payload_count == 0) {
         continue;
       }
 
       // 提交领域脉冲视觉表现
-      if (field.source_skill_id != 0) {
+      if (fieldSnap.source_skill_id != 0) {
         SkillVfxEvent vfx{};
-        vfx.skillId = field.source_skill_id;
-        vfx.castId = field.cast_id;
+        vfx.skillId = fieldSnap.source_skill_id;
+        vfx.castId = fieldSnap.cast_id;
         vfx.type = SkillVfxEventType::CastImpact;
         vfx.origin = {pos.x, pos.y};
         vfx.target = {pos.x, pos.y};
@@ -105,12 +162,12 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
         systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(vfx);
       }
 
-      const bool ownerIsEnemy = registry.valid(field.owner) && registry.any_of<EnemyTag>(field.owner);
+      const bool ownerIsEnemy = registry.valid(fieldSnap.owner) && registry.any_of<EnemyTag>(fieldSnap.owner);
 
       static thread_local std::vector<entt::entity> candidates;
       candidates.clear();
-      grid.query({pos.x, pos.y}, field.radius, [&](entt::entity target, const Position &tPos) {
-        if (!registry.valid(target) || target == field.owner || registry.any_of<KilledTag>(target)) {
+      grid.query({pos.x, pos.y}, fieldSnap.radius, [&](entt::entity target, const Position &tPos) {
+        if (!registry.valid(target) || target == fieldSnap.owner || registry.any_of<KilledTag>(target)) {
           return;
         }
 
@@ -121,7 +178,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
 
         const float dx = tPos.x - pos.x;
         const float dy = tPos.y - pos.y;
-        if (dx * dx + dy * dy <= field.radius * field.radius) {
+        if (dx * dx + dy * dy <= fieldSnap.radius * fieldSnap.radius) {
           candidates.push_back(target);
         }
       });
@@ -155,11 +212,11 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
 
         // 612 剑气共鸣: 当敌人同时处于多个剑阵重叠区域时，受到的伤害总增 (More) 20%..60%
         int overlapCount = 0;
-        if (array && array->resonance_more_mult > 1.0f && registry.valid(field.owner)) {
+        if (array && array->resonance_more_mult > 1.0f && registry.valid(fieldSnap.owner)) {
           if (const auto *tPos = registry.try_get<Position>(target)) {
             for (auto otherArrEnt : registry.view<SwordArrayComponent, Position>()) {
               const auto &otherArr = registry.get<SwordArrayComponent>(otherArrEnt);
-              if (otherArr.owner == field.owner) {
+              if (otherArr.owner == fieldSnap.owner) {
                 const auto &oPos = registry.get<Position>(otherArrEnt);
                 if (Vector2DistanceSqr({tPos->x, tPos->y}, {oPos.x, oPos.y}) <= otherArr.radius * otherArr.radius) {
                   overlapCount++;
@@ -171,34 +228,50 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
 
         const bool isBoss = registry.any_of<BossBattleComponent>(target);
 
-        for (uint8_t i = 0; i < field.payload_count; ++i) {
-          const auto &payload = field.payloads[i];
+        for (uint8_t i = 0; i < fieldSnap.payload_count; ++i) {
+          const auto &payload = fieldSnap.payloads[i];
           if (payload.type == PayloadType::Damage) {
+            const auto *dd_ctx =
+                registry.try_get<AreaFieldPayloadContextComponent>(entity);
+            const bool use_dd = dd_ctx != nullptr && dd_ctx->has_damage;
+            const uint32_t dd_on_hit_skill =
+                (dd_ctx != nullptr) ? dd_ctx->on_hit_skill_id : 0u;
+            const int dd_trigger_depth =
+                (dd_ctx != nullptr) ? dd_ctx->trigger_depth : 0;
             DamageRequest req;
-            req.attacker = field.owner;
+            req.attacker = fieldSnap.owner;
             req.defender = target;
-            req.skill_id = field.source_skill_id;
+            req.skill_id = fieldSnap.source_skill_id;
             req.source_entity = entity;
-            req.added_effectiveness = payload.value_mult;
-            req.trigger_effectiveness = payload.value_mult;
-
-            // 672 雷池高额单体落雷
-            if (array && array->is_lightning_pool) {
-              req.added_effectiveness *= strikeMult;
-              req.trigger_effectiveness *= strikeMult;
+            if (use_dd) {
+              // DataDriven 场伤使用烘焙载荷，倍率/成长/暴击/标签均已包含在载荷内。
+              req.origin = DamageOrigin::SecondaryProc;
+              req.added_effectiveness = 1.0f;
+              req.trigger_effectiveness = 1.0f;
+              req.payload_context = dd_ctx->damage;
+              req.payload_context->trigger_depth =
+                  static_cast<uint8_t>(dd_ctx->trigger_depth);
+              req.additional_tags = dd_ctx->damage.effective_tags;
+            } else {
+              req.added_effectiveness = payload.value_mult;
+              req.trigger_effectiveness = payload.value_mult;
+              // 672 雷池高额单体落雷
+              if (array && array->is_lightning_pool) {
+                req.added_effectiveness *= strikeMult;
+                req.trigger_effectiveness *= strikeMult;
+              }
+              // 612 重叠增伤
+              if (overlapCount > 1 && array && array->resonance_more_mult > 1.0f) {
+                req.added_effectiveness *= array->resonance_more_mult;
+                req.trigger_effectiveness *= array->resonance_more_mult;
+              }
+              // 633 对 Boss More 20%
+              if (array && isBoss && array->boss_more_damage > 1.0f) {
+                req.added_effectiveness *= array->boss_more_damage;
+                req.trigger_effectiveness *= array->boss_more_damage;
+              }
+              req.additional_tags = payload.damage_tags;
             }
-            // 612 重叠增伤
-            if (overlapCount > 1 && array && array->resonance_more_mult > 1.0f) {
-              req.added_effectiveness *= array->resonance_more_mult;
-              req.trigger_effectiveness *= array->resonance_more_mult;
-            }
-            // 633 对 Boss More 20%
-            if (array && isBoss && array->boss_more_damage > 1.0f) {
-              req.added_effectiveness *= array->boss_more_damage;
-              req.trigger_effectiveness *= array->boss_more_damage;
-            }
-
-            req.additional_tags = payload.damage_tags;
 
             // 633 绝命法场: 斩杀生命值低于 12% 的非 Boss 敌人 (若血量已达线则直接处决，若伤害后达线亦处决)
             // 处决走统一死亡链 CombatSystem::KillEnemy (KilledTag/词缀死亡效果/击杀统计)，与正常致死路径语义一致
@@ -214,9 +287,9 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
               }
               hp->current = 0.0f;
               registry.emplace_or_replace<ExecutedTag>(target);
-              CombatSystem::KillEnemy(registry, target, field.owner);
+              CombatSystem::KillEnemy(registry, target, fieldSnap.owner);
               CombatEvent execHit = CombatEventFactory::CreateSkillHit(
-                  field.owner, target, field.source_skill_id, array->effective_tag);
+                  fieldSnap.owner, target, fieldSnap.source_skill_id, array->effective_tag);
               CombatEventDispatcher::Dispatch(registry, execHit);
               // 事件派发为同步调用，635 阵斩回响在同调用栈内完成判定；
               // 派发后立即清除 ExecutedTag，闭合标记生命周期，避免跨帧残留
@@ -232,6 +305,18 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
                 (void)tryExecute();
               }
             }
+            if (dd_on_hit_skill != 0 && registry.valid(target) &&
+                !registry.any_of<KilledTag>(target) &&
+                dd_trigger_depth < kMaxTriggerDepth &&
+                registry.valid(fieldSnap.owner)) {
+              const auto *target_pos = registry.try_get<Position>(target);
+              const Vector2 hit_pos = target_pos != nullptr
+                                          ? Vector2{target_pos->x, target_pos->y}
+                                          : Vector2{pos.x, pos.y};
+              (void)SkillSystem::TriggerCast(
+                  registry, fieldSnap.owner, dd_on_hit_skill, target, hit_pos,
+                  static_cast<uint8_t>(dd_trigger_depth + 1));
+            }
 
             if (array) {
               // 670 焚天烈焰阵 & 671 炼狱余火: 熔岩命中必然附加多层烧灼，火阵内点燃伤害提升且离阵燃烧 3 秒
@@ -242,7 +327,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
                     data::SkillMechanicsRegistry::Get().GetFloat(6, 671, "linger_burn_duration", 3.0f);
                 systems::AilmentApplyRequest applyReq;
                 applyReq.ailment = AilmentType::Ignite;
-                applyReq.source = field.owner;
+                applyReq.source = fieldSnap.owner;
                 applyReq.duration = array->burn_duration + (array->ignite_more_damage > 0.0f ? lingerBurn : 0.0f);
                 applyReq.stacks = static_cast<uint16_t>(array->burn_stacks);
                 applyReq.magnitude = array->base_ignite_magnitude * (1.0f + array->ignite_more_damage);
@@ -355,7 +440,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
                 if (existing) {
                   existing->duration = dur;
                   existing->remaining = dur;
-                  existing->source_skill_id = static_cast<int>(field.source_skill_id);
+                  existing->source_skill_id = static_cast<int>(fieldSnap.source_skill_id);
                   existing->stacks = std::min(maxSt, existing->stacks + addStacks);
                   existing->modifiers.clear();
                   StatModifier mod;
@@ -371,7 +456,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
                   corrosion.type = BuffType::DefenseDown;
                   corrosion.duration = dur;
                   corrosion.remaining = dur;
-                  corrosion.source_skill_id = static_cast<int>(field.source_skill_id);
+                  corrosion.source_skill_id = static_cast<int>(fieldSnap.source_skill_id);
                   corrosion.stacks = std::min(maxSt, addStacks);
                   corrosion.max_stacks = maxSt;
                   corrosion.is_debuff = true;
@@ -390,9 +475,13 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
             if (payload.ailment_id != 0) {
               systems::AilmentApplyRequest applyReq;
               applyReq.ailment = static_cast<AilmentType>(payload.ailment_id);
-              applyReq.source = field.owner;
+              applyReq.source = fieldSnap.owner;
               applyReq.magnitude = payload.value_mult;
               applyReq.duration = (payload.duration > 0.0f) ? payload.duration : kDefaultAilmentDuration;
+              applyReq.stacks = (payload.ailment_stacks > 0)
+                                    ? static_cast<uint8_t>(std::min<int>(payload.ailment_stacks, 255))
+                                    : 1;
+              applyReq.source_skill_id = static_cast<int>(fieldSnap.source_skill_id);
               (void)systems::AilmentApplier::Apply(registry, target, applyReq);
             }
           }
@@ -410,9 +499,9 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
             // A 和 B 互相受到连锁电弧伤害
             for (auto arcTarget : {entA, entB}) {
               DamageRequest req;
-              req.attacker = field.owner;
+              req.attacker = fieldSnap.owner;
               req.defender = arcTarget;
-              req.skill_id = field.source_skill_id;
+              req.skill_id = fieldSnap.source_skill_id;
               req.source_entity = entity;
               req.added_effectiveness = arcDmg;
               req.trigger_effectiveness = arcDmg;
@@ -428,72 +517,131 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
   // 处理天降打击与流星轰击 (SkyfallImpactComponent - Task 2.6)
   auto skyfall_view = registry.view<SkyfallImpactComponent, Position>();
   for (auto entity : skyfall_view) {
-    auto &skyfall = skyfall_view.get<SkyfallImpactComponent>(entity);
-    auto &pos = skyfall_view.get<Position>(entity);
-    skyfall.timer += dt;
+    auto &skyfall_ref = skyfall_view.get<SkyfallImpactComponent>(entity);
+    const auto &pos_ref = skyfall_view.get<Position>(entity);
+    // 回调可能新增/移除组件，先复制一份 POD 快照再处理。
+    skyfall_ref.timer += dt;
+    SkyfallImpactComponent skyfall = skyfall_ref;
+    const Vector2 pos{pos_ref.x, pos_ref.y};
 
     if (skyfall.waves_spawned < skyfall.wave_count) {
-      const float nextWaveTime = skyfall.delay_before_impact + static_cast<float>(skyfall.waves_spawned) * skyfall.wave_interval;
+      const float nextWaveTime =
+          skyfall.delay_before_impact +
+          static_cast<float>(skyfall.waves_spawned) * skyfall.wave_interval;
       if (skyfall.timer >= nextWaveTime) {
         skyfall.waves_spawned++;
+        skyfall_ref.waves_spawned = skyfall.waves_spawned;
 
-        grid.query({pos.x, pos.y}, skyfall.impact_radius, [&](entt::entity target, const Position &tPos) {
-          if (!registry.valid(target) || target == skyfall.owner || registry.any_of<KilledTag>(target)) {
-            return;
+        BakedAuxProfile aux{};
+        const bool has_aux =
+            ResolveAuxProfile(registry, skyfall.owner, skyfall.skill_id, aux);
+        DamagePayloadContext dd_payload{};
+        if (has_aux) {
+          dd_payload =
+              BuildAuxDamagePayload(registry, skyfall.owner, skyfall.skill_id, aux);
+          dd_payload.trigger_depth = skyfall.trigger_depth;
+        }
+        const auto *legacy_profile =
+            has_aux ? nullptr
+                    : SkillSystem::GetValidBakedSkillProfile(
+                          registry, skyfall.owner, skyfall.skill_id);
+
+        static thread_local std::vector<entt::entity> skyfall_targets;
+        skyfall_targets.clear();
+        grid.query(Position{pos.x, pos.y}, skyfall.impact_radius,
+                   [&](entt::entity target, const Position &) {
+                     if (!registry.valid(target) || target == skyfall.owner ||
+                         registry.any_of<KilledTag>(target)) {
+                       return;
+                     }
+                     const bool ownerIsEnemy =
+                         registry.valid(skyfall.owner) &&
+                         registry.any_of<EnemyTag>(skyfall.owner);
+                     const bool targetIsEnemy = registry.any_of<EnemyTag>(target);
+                     if (ownerIsEnemy != targetIsEnemy) {
+                       skyfall_targets.push_back(target);
+                     }
+                   });
+
+        for (entt::entity target : skyfall_targets) {
+          if (!registry.valid(target) || registry.any_of<KilledTag>(target)) {
+            continue;
           }
-          const bool ownerIsEnemy = registry.valid(skyfall.owner) && registry.any_of<EnemyTag>(skyfall.owner);
-          const bool targetIsEnemy = registry.any_of<EnemyTag>(target);
-          if (ownerIsEnemy != targetIsEnemy) {
-            const auto *p = SkillSystem::GetValidBakedSkillProfile(registry, skyfall.owner, skyfall.skill_id);
-            const float eff = (p && p->more_damage_mult > 0.0f)
-                                  ? (kSkyfallImpactEffectiveness * p->more_damage_mult)
-                                  : kSkyfallImpactEffectiveness;
-            DamageRequest req;
-            req.attacker = skyfall.owner;
-            req.defender = target;
-            req.skill_id = skyfall.skill_id;
-            req.source_entity = entity;
+          DamageRequest req;
+          req.attacker = skyfall.owner;
+          req.defender = target;
+          req.skill_id = skyfall.skill_id;
+          req.source_entity = entity;
+          if (has_aux) {
+            req.origin = DamageOrigin::SecondaryProc;
+            req.added_effectiveness = 1.0f;
+            req.trigger_effectiveness = 1.0f;
+            req.payload_context = dd_payload;
+            req.additional_tags = aux.effective_tags;
+          } else {
+            const float eff =
+                (legacy_profile != nullptr && legacy_profile->more_damage_mult > 0.0f)
+                    ? legacy_profile->more_damage_mult
+                    : 1.0f;
             req.added_effectiveness = eff;
-            if (p) {
-              req.additional_tags = p->effective_tags;
+            req.trigger_effectiveness = eff;
+            if (legacy_profile != nullptr) {
+              req.additional_tags = legacy_profile->effective_tags;
             }
-            (void)ResolveDamage(registry, req, target);
           }
-        });
+          const auto result = ResolveDamage(registry, req, target);
+
+          // 配置了异常时在命中后施加；未配置则跳过。
+          if (skyfall.ailment_type != 0 && registry.valid(target) &&
+              !registry.any_of<KilledTag>(target)) {
+            systems::AilmentApplyRequest applyReq;
+            applyReq.ailment = static_cast<AilmentType>(skyfall.ailment_type);
+            applyReq.source = skyfall.owner;
+            applyReq.magnitude =
+                skyfall.ailment_magnitude > 0.0f ? skyfall.ailment_magnitude : 1.0f;
+            applyReq.duration = skyfall.ailment_duration > 0.0f
+                                    ? skyfall.ailment_duration
+                                    : kDefaultAilmentDuration;
+            applyReq.stacks = static_cast<uint8_t>(
+                std::min(std::max(skyfall.ailment_stacks, 1), 255));
+            applyReq.source_skill_id = static_cast<int>(skyfall.skill_id);
+            (void)systems::AilmentApplier::Apply(registry, target, applyReq);
+          }
+
+          if (skyfall.on_hit_skill_id != 0 && registry.valid(target) &&
+              !registry.any_of<KilledTag>(target) && !result.target_killed &&
+              skyfall.trigger_depth < kMaxTriggerDepth &&
+              registry.valid(skyfall.owner)) {
+            const auto *target_pos = registry.try_get<Position>(target);
+            const Vector2 hit_pos = target_pos != nullptr
+                                        ? Vector2{target_pos->x, target_pos->y}
+                                        : pos;
+            (void)SkillSystem::TriggerCast(
+                registry, skyfall.owner, skyfall.on_hit_skill_id, target, hit_pos,
+                static_cast<uint8_t>(skyfall.trigger_depth + 1));
+          }
+        }
       }
     }
 
     if (skyfall.waves_spawned >= skyfall.wave_count) {
-      if (skyfall.leave_field_skill_id != 0) {
-        const auto *p = SkillSystem::GetValidBakedSkillProfile(registry, skyfall.owner, skyfall.leave_field_skill_id);
-        const float resDuration = (p && p->delivery.duration > 0.0f)
-                                      ? p->delivery.duration
-                                      : kSkyfallResidualFieldDuration;
-        const float resInterval = (p && p->delivery.sub_interval > 0.0f)
-                                      ? p->delivery.sub_interval
-                                      : kSkyfallResidualFieldPulseInterval;
-        const float resDmgMult = (p && p->more_damage_mult > 0.0f)
-                                     ? (kSkyfallResidualFieldDamageMult * p->more_damage_mult)
-                                     : kSkyfallResidualFieldDamageMult;
-        const float resRadius = (p && p->area_radius > 1.0f) ? p->area_radius : skyfall.impact_radius;
-        AreaFieldComponent field{};
-        field.owner = skyfall.owner;
-        field.source_skill_id = skyfall.leave_field_skill_id;
-        field.cast_id = skyfall.cast_id;
-        field.remaining_duration = resDuration;
-        field.pulse_interval = resInterval;
-        field.radius = resRadius;
-        field.payload_count = 1;
-        field.payloads[0].type = PayloadType::Damage;
-        field.payloads[0].value_mult = resDmgMult;
-        if (p) {
-          field.payloads[0].damage_tags = p->effective_tags;
-        }
-        registry.emplace_or_replace<AreaFieldComponent>(entity, field);
-        registry.remove<SkyfallImpactComponent>(entity);
-        continue;
+      // 结束回调只派发一次；统一由 TriggerCast 执行深度 +1 门禁。
+      const entt::entity sky_owner = skyfall.owner;
+      const int child_depth = static_cast<int>(skyfall.trigger_depth) + 1;
+      if (skyfall.on_arrive_skill_id != 0 && registry.valid(sky_owner)) {
+        (void)SkillSystem::TriggerCast(
+            registry, sky_owner, skyfall.on_arrive_skill_id, entt::null, pos,
+            static_cast<uint8_t>(std::min(child_depth, 255)));
       }
-      s_to_destroy.push_back(entity);
+      if (skyfall.leave_field_skill_id != 0 && registry.valid(sky_owner)) {
+        // 2002 等落地场子技能按 DataDriven 烘焙档案与深度 +1 派发。
+        (void)SkillSystem::TriggerCast(
+            registry, sky_owner, skyfall.leave_field_skill_id, entt::null, pos,
+            static_cast<uint8_t>(std::min(child_depth, 255)));
+      }
+      if (registry.valid(entity)) {
+        s_to_destroy.push_back(entity);
+      }
     }
   }
 

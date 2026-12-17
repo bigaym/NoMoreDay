@@ -51,6 +51,8 @@ void BehaviorInjectionRegistry::Init() {
              if (!trig.HasRule(124)) {
                TriggerRule rule;
                rule.rule_id = 124;
+               rule.source_kind = TriggerSourceKind::Mechanism;
+               rule.source_id = 124;
                rule.listen_event = CombatEventType::Count; // 哨值：由 ShadowDuplicationHook 前置钩子直读消费，不走 ProcEngine 通用派发
                rule.target_mode = TriggerTargetPolicy::GroundTarget;
                rule.cast_skill_id = 124;

@@ -306,7 +306,7 @@ TEST_CASE("[Integration] Skill Nodes - IDs must exist in specialization data tab
 }
 
 TEST_CASE(
-    "[Integration] ModifierRuntimeV2 - legacy skill-tree stat modifiers are inactive") {
+    "[Integration] ModifierRuntimeV3 - legacy skill-tree stat modifiers are inactive") {
   entt::registry registry;
   auto player = registry.create();
   registry.emplace<PlayerTag>(player);

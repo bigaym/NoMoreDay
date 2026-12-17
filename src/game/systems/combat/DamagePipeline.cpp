@@ -6,6 +6,7 @@
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -747,6 +748,14 @@ DamageResult DamagePipeline::Calculate(entt::registry &registry,
     return result;
   }
 
+  // CannotCrit 状态：完全禁止守方被暴击（含 100% 暴击率、强制 Critical 标签与
+  // 模拟期望暴击），与是否处于模拟路径无关。
+  const bool defender_cannot_crit = [&]() {
+    const auto *status = registry.try_get<SkillStatusComponent>(defender);
+    return status != nullptr &&
+           HasActiveStatusFlag(*status, StatusFlags::CannotCrit);
+  }();
+
   // 2. Suppressor Check (Distance-based damage reduction)
   float suppressor_multiplier = 1.0f;
   if (registry.valid(attacker) && registry.valid(defender)) {
@@ -1369,7 +1378,7 @@ DamageResult DamagePipeline::Calculate(entt::registry &registry,
     // 5. Final Settlement (Crit & Defense)
     float crit_mult = 1.0f;
     if (!thorns_like_damage && HasTag(inst.tags, Tag::Hit) &&
-        !HasTag(inst.tags, Tag::DamageOverTime)) {
+        !HasTag(inst.tags, Tag::DamageOverTime) && !defender_cannot_crit) {
       bool is_crit = HasTag(additional_tags, Tag::Critical);
       // 条件暴击倍率增量 (P3-1)：150 弱点 / 250 剑气烙印 / 812 撕裂伤口，
       // 由 ConditionalDamageOp 统一按守方条件掩码求值。
@@ -1901,10 +1910,15 @@ void DamagePipeline::CalculateBatch(
     }
 
     // crit_chance 快照与 CombatStats/单目标路径统一为分数制 [0,1]
+    const auto *def_status = registry.try_get<SkillStatusComponent>(defender);
+    const bool cannot_crit =
+        def_status != nullptr &&
+        HasActiveStatusFlag(*def_status, StatusFlags::CannotCrit);
     bool is_crit =
-        snap.crit_chance >= 1.0f ||
-        (snap.crit_chance > 0.0f &&
-         (utils::ThreadSafeRandom::GetFloat01() < snap.crit_chance));
+        !cannot_crit &&
+        (snap.crit_chance >= 1.0f ||
+         (snap.crit_chance > 0.0f &&
+          (utils::ThreadSafeRandom::GetFloat01() < snap.crit_chance)));
     results[idx] = {defender,
                     is_crit ? (final_damage * (snap.crit_damage + cond_crit))
                             : final_damage,
@@ -2079,11 +2093,17 @@ void DamagePipeline::CalculateBatch(
         }
       }
 
-      // crit_chance 快照与 CombatStats/单目标路径统一为分数制 [0,1]
+      // crit_chance 快照与 CombatStats/单目标路径统一为分数制 [0,1]；
+      // CannotCrit 状态加持时禁止暴击。
+      const auto *def_status = registry.try_get<SkillStatusComponent>(defender);
+      const bool cannot_crit =
+          def_status != nullptr &&
+          HasActiveStatusFlag(*def_status, StatusFlags::CannotCrit);
       bool is_crit =
-          snap.crit_chance >= 1.0f ||
-          (snap.crit_chance > 0.0f &&
-           (utils::ThreadSafeRandom::GetFloat01() < snap.crit_chance));
+          !cannot_crit &&
+          (snap.crit_chance >= 1.0f ||
+           (snap.crit_chance > 0.0f &&
+            (utils::ThreadSafeRandom::GetFloat01() < snap.crit_chance)));
       results[start + k] = {defender,
                             is_crit ? (damage * (snap.crit_damage + cond_crit))
                                     : damage,

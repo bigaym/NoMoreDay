@@ -10,6 +10,11 @@
 namespace NoMoreDay {
 
 void MovementStanceSystem::Update(entt::registry& registry, float dt) {
+    // 非法时间步直接跳过，避免计时器被污染或 NaN 扩散
+    if (!(dt > 0.0f) || !std::isfinite(dt)) {
+        return;
+    }
+
     // 1. Update Movement Stances
     auto stance_view = registry.view<MovementStanceComponent, Velocity>();
     for (auto entity : stance_view) {
@@ -21,6 +26,7 @@ void MovementStanceSystem::Update(entt::registry& registry, float dt) {
         bool isMoving = speedSq > STANCE_THRESHOLD_SPEED_SQ; 
 
         if (isMoving) {
+            stanceComp.stationaryTimer = 0.0f;
             if (stanceComp.stance == MovementStance::Walking) {
                 stanceComp.movingTimer += dt;
                 if (stanceComp.movingTimer >= stanceComp.requiredMoveTime) {
@@ -34,6 +40,7 @@ void MovementStanceSystem::Update(entt::registry& registry, float dt) {
                 }
             }
         } else {
+            stanceComp.stationaryTimer += dt;
             if (stanceComp.stance != MovementStance::Walking) {
                 stanceComp.stance = MovementStance::Walking;
                 (void)registry.get_or_emplace<StatsDirty>(entity);
@@ -73,6 +80,7 @@ void MovementStanceSystem::OnTakeDamage(entt::registry& registry, entt::entity e
         if (stanceComp->stance != MovementStance::Walking) {
             stanceComp->stance = MovementStance::Walking;
             stanceComp->movingTimer = 0.0f;
+            stanceComp->stationaryTimer = 0.0f;
             (void)registry.get_or_emplace<StatsDirty>(entity);
             
             // Reset visual

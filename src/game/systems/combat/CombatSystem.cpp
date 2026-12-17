@@ -16,6 +16,7 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/systems/combat/CombatConstants.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
@@ -23,8 +24,10 @@
 #include "game/systems/combat/EffectSystem.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
+#include "game/systems/skill/PersistentCooldownService.hpp"
 #include "game/systems/combat/MovementStanceSystem.hpp"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 
@@ -449,6 +452,240 @@ void CombatSystem::KillEnemy(entt::registry &registry, entt::entity target,
   }
 }
 
+bool CombatSystem::EvaluateLethalProtection(entt::registry &registry,
+                                            entt::entity target,
+                                            entt::entity attacker) {
+  if (!registry.valid(target) || !registry.all_of<HealthComponent>(target)) {
+    return false;
+  }
+
+  // --- 优先级 1：技能9 绝影绝剑 975/977/978 免死 (向死而生) ---
+  // 绝影形态内首次致命伤害被挡下：生命保留 1 点，标记免死已消耗。
+  // 未点出 977 向死而生时立即结束形态 (remaining=0，下一帧由行为结算)；
+  // 点出后维持形态继续战斗。免死仅对玩家的绝影形态生效。
+  if (registry.all_of<PlayerTag>(target)) {
+    if (auto *pt = registry.try_get<NoMoreDay::PhantomTranceComponent>(target)) {
+      if (pt->remaining > 0.0f && !pt->lethal_triggered) {
+        pt->lethal_triggered = true;
+        if (auto *hp = registry.try_get<HealthComponent>(target)) {
+          hp->current = (std::min)(hp->max, 1.0f); // 血量保留 1 点
+        }
+        if (!pt->params.cheat_death_hold) {
+          pt->remaining = 0.0f;
+        }
+        LOG_INFO("Phantom Trance cheat death prevented lethal damage for entity {}",
+                 (uint32_t)target);
+        return true;
+      }
+    }
+  }
+
+  // --- 优先级 2：Blade Formation 不灭剑魂 (Node 353) ---
+  if (const auto *formation =
+          registry.try_get<NoMoreDay::BladeFormationComponent>(target)) {
+    if (formation->has_immortality && formation->immortality_ready &&
+        formation->immortality_cooldown <= 0.0f) {
+      // 先只统计数量，销毁与回调前不持有组件引用/指针。
+      uint32_t swordCount = 0;
+      {
+        auto swordView = registry.view<NoMoreDay::SpiritSwordTag,
+                                       NoMoreDay::SummonComponent>();
+        for (auto sEnt : swordView) {
+          if (swordView.get<NoMoreDay::SummonComponent>(sEnt).owner == target) {
+            ++swordCount;
+          }
+        }
+      }
+      if (swordCount >= 3) {
+        const float maxHp = [&]() {
+          const auto *hp = registry.try_get<HealthComponent>(target);
+          return hp != nullptr && hp->max > 0.0f ? hp->max : 1.0f;
+        }();
+        const float totalHeal =
+            maxHp * 0.04f * static_cast<float>(swordCount);
+
+        // 分批收集并销毁剑实体，避免持有组件引用跨越结构变更且不堆分配。
+        constexpr uint32_t kSwordBatchSize = 64;
+        std::array<entt::entity, kSwordBatchSize> swordBatch{};
+        for (;;) {
+          uint32_t batchCount = 0;
+          auto swordView = registry.view<NoMoreDay::SpiritSwordTag,
+                                         NoMoreDay::SummonComponent>();
+          for (auto sEnt : swordView) {
+            if (swordView.get<NoMoreDay::SummonComponent>(sEnt).owner == target) {
+              if (batchCount < swordBatch.size()) {
+                swordBatch[batchCount++] = sEnt;
+              }
+            }
+          }
+          if (batchCount == 0) {
+            break;
+          }
+          for (uint32_t b = 0; b < batchCount; ++b) {
+            if (registry.valid(swordBatch[b])) {
+              registry.destroy(swordBatch[b]);
+            }
+          }
+        }
+
+        if (auto *hp = registry.try_get<HealthComponent>(target)) {
+          hp->current = (std::min)(hp->max, totalHeal);
+        }
+        if (auto *updatedFormation =
+                registry.try_get<NoMoreDay::BladeFormationComponent>(target)) {
+          updatedFormation->immortality_ready = false;
+          updatedFormation->immortality_cooldown = 90.0f;
+          updatedFormation->current_swords = 0;
+        }
+        const float healedHp = [&]() {
+          const auto *hp = registry.try_get<HealthComponent>(target);
+          return hp != nullptr ? hp->current : 0.0f;
+        }();
+        LOG_INFO("Blade Formation Immortality (353) triggered for entity {}! "
+                 "Consumed {} swords, restored {:.1f} HP (CD 90s)",
+                 (uint32_t)target, swordCount, healedHp);
+
+        // Visual Effect for Immortality.
+        // Legacy text was never atlas-renderable (fell back to "?" glyph);
+        // Immune is the nearest status kind and preserves the popup feedback.
+        if (registry.all_of<Position>(target)) {
+          Position tPos{};
+          if (const auto *pos = registry.try_get<Position>(target)) {
+            tPos = *pos;
+          }
+          NoMoreDay::systems::EffectSystem::EmitStatusPopup(
+              registry, {tPos.x, tPos.y},
+              NoMoreDay::render::StatusPopupKind::Immune, GOLD);
+          auto &particleSys = NoMoreDay::systems::GPUParticleSystem::Get();
+          auto splash = NoMoreDay::systems::InkEffectHelper::CreateInkSplash(
+              {tPos.x, tPos.y}, 20, 15.0f, 200.0f);
+          for (auto &p : splash) {
+            p.color = GOLD;
+            particleSys.Emit(p);
+          }
+          RenderSystem::AddScreenShake(0.3f);
+        }
+        return true;
+      }
+    }
+  }
+
+  // --- 优先级 3：InterceptLethal 触发规则 ---
+  const auto *triggerComp = registry.try_get<NoMoreDay::TriggerRuleComponent>(target);
+  if (triggerComp == nullptr) {
+    return false;
+  }
+  for (uint8_t i = 0; i < triggerComp->rule_count; ++i) {
+    // 先拷贝全部字段，后续写回与子技能施放不持有组件引用。
+    const NoMoreDay::TriggerRule ruleSnapshot = triggerComp->rules[i];
+    if (ruleSnapshot.action_kind != NoMoreDay::TriggerActionKind::InterceptLethal) {
+      continue;
+    }
+    if (ruleSnapshot.current_cooldown > 0.0f) {
+      continue;
+    }
+    // 防御性校验哨值：未归一化规则不得绕过隔离语义，跳过并继续扫描后续槽位。
+    if (ruleSnapshot.listen_event != CombatEventType::Count) {
+      continue;
+    }
+
+    // 持久化长冷却未结束时不得触发，也不得消耗规则/冷却或施放子技能。
+    float existingRemaining = 0.0f;
+    if (NoMoreDay::PersistentCooldownService::GetRemaining(
+            registry, target, ruleSnapshot.source_kind, ruleSnapshot.source_id,
+            ruleSnapshot.rule_id, existingRemaining) &&
+        existingRemaining > 0.0f) {
+      continue;
+    }
+
+    // 冷却：当前冷却与持久化条目取较大剩余，避免覆盖已存在的更长长冷却。
+    float effectiveCooldown = (std::max)(0.0f, ruleSnapshot.internal_cooldown);
+    if (NoMoreDay::PersistentCooldownService::GetRemaining(
+            registry, target, ruleSnapshot.source_kind, ruleSnapshot.source_id,
+            ruleSnapshot.rule_id, existingRemaining)) {
+      effectiveCooldown = (std::max)(effectiveCooldown, existingRemaining);
+    }
+    if (auto *ruleComp = registry.try_get<NoMoreDay::TriggerRuleComponent>(target);
+        ruleComp != nullptr && i < ruleComp->rule_count) {
+      auto &rule = ruleComp->rules[i];
+      if (rule.source_kind == ruleSnapshot.source_kind &&
+          rule.source_id == ruleSnapshot.source_id &&
+          rule.rule_id == ruleSnapshot.rule_id) {
+        rule.current_cooldown = effectiveCooldown;
+      }
+    }
+    if (effectiveCooldown > 0.0f) {
+      NoMoreDay::PersistentCooldownService::SetCooldown(
+          registry, target, ruleSnapshot.source_kind, ruleSnapshot.source_id,
+          ruleSnapshot.rule_id, effectiveCooldown);
+    }
+
+    // 恢复生命：保底 1 点，按最大生命比例回血并钳制到最大生命。
+    float maxHp = 1.0f;
+    float restoredHp = 1.0f;
+    if (auto *hp = registry.try_get<HealthComponent>(target)) {
+      maxHp = hp->max > 0.0f ? hp->max : 1.0f;
+      hp->current = (std::min)(
+          maxHp, (std::max)(1.0f, maxHp * ruleSnapshot.restore_hp_pct));
+      restoredHp = hp->current;
+    }
+
+    float barrierAfter = 0.0f;
+    if (auto *stats = registry.try_get<NoMoreDay::CombatStats>(target)) {
+      stats->health = stats->max_health > 0.0f
+                          ? (std::min)(restoredHp, stats->max_health)
+                          : restoredHp;
+      if (ruleSnapshot.restore_mana_flat > 0.0f) {
+        const float maxMana =
+            stats->max_mana > 0.0f
+                ? stats->max_mana
+                : stats->mana + ruleSnapshot.restore_mana_flat;
+        stats->mana = (std::min)(
+            maxMana, (std::max)(0.0f, stats->mana + ruleSnapshot.restore_mana_flat));
+      }
+      if (ruleSnapshot.restore_barrier_flat > 0.0f) {
+        const float nextBarrier =
+            stats->barrier + ruleSnapshot.restore_barrier_flat;
+        stats->barrier =
+            stats->max_barrier > 0.0f
+                ? (std::clamp)(nextBarrier, 0.0f, stats->max_barrier)
+                : (std::max)(0.0f, nextBarrier);
+        (void)registry.get_or_emplace<BarrierComponent>(target);
+        if (auto *updatedStats = registry.try_get<NoMoreDay::CombatStats>(target)) {
+          barrierAfter = updatedStats->barrier;
+        }
+      } else {
+        barrierAfter = stats->barrier;
+      }
+    }
+    (void)registry.get_or_emplace<NoMoreDay::StatsDirty>(target);
+
+    LOG_INFO("InterceptLethal rule {} (source {}, {}) prevented lethal damage "
+             "for entity {}: cooldown {:.1f}s, hp {:.1f}/{:.1f}, barrier {:.1f}",
+             ruleSnapshot.rule_id,
+             static_cast<uint32_t>(ruleSnapshot.source_kind),
+             ruleSnapshot.source_id, static_cast<uint32_t>(target),
+             effectiveCooldown, restoredHp, maxHp, barrierAfter);
+
+    if (ruleSnapshot.cast_skill_id != 0) {
+      const entt::entity castTarget = registry.valid(attacker) ? attacker : target;
+      Vector2 targetPos = {0.0f, 0.0f};
+      if (registry.valid(attacker) && registry.all_of<Position>(attacker)) {
+        const auto pos = registry.get<Position>(attacker);
+        targetPos = {pos.x, pos.y};
+      } else if (registry.all_of<Position>(target)) {
+        const auto pos = registry.get<Position>(target);
+        targetPos = {pos.x, pos.y};
+      }
+      NoMoreDay::SkillSystem::TriggerCast(registry, target,
+                                          ruleSnapshot.cast_skill_id,
+                                          castTarget, targetPos, 1, 1.0f);
+    }
+    return true;
+  }
+  return false;
+}
+
 bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
                                float amount, entt::entity attacker, bool isCrit,
                                bool showVFX,
@@ -545,73 +782,9 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
   }
 
   if (hp.current <= 0) {
-    // --- 技能9 绝影绝剑 975/977/978: 免死 (向死而生) ---
-    // 绝影形态内首次致命伤害被挡下：生命保留 1 点，标记免死已消耗。
-    // 未点出 977 向死而生时立即结束形态 (remaining=0，下一帧由行为结算)；
-    // 点出后维持形态继续战斗。免死仅对玩家的绝影形态生效。
-    if (registry.all_of<PlayerTag>(target)) {
-      if (auto *pt = registry.try_get<NoMoreDay::PhantomTranceComponent>(target)) {
-        if (pt->remaining > 0.0f && !pt->lethal_triggered) {
-          pt->lethal_triggered = true;
-          hp.current = (std::min)(hp.max, 1.0f); // 血量保留 1 点
-          if (!pt->params.cheat_death_hold) {
-            pt->remaining = 0.0f;
-          }
-          LOG_INFO("Phantom Trance cheat death prevented lethal damage for entity {}",
-                   (uint32_t)target);
-          commitApplyResult(healthDamageApplied, barrierDamage, true);
-          return false; // Death prevented
-        }
-      }
-    }
-
-    // --- Blade Formation: Immortality (Node 353) ---
-    if (auto *formation =
-            registry.try_get<NoMoreDay::BladeFormationComponent>(target)) {
-      if (formation->has_immortality && formation->immortality_ready &&
-          formation->immortality_cooldown <= 0.0f) {
-        std::vector<entt::entity> swordsToConsume;
-        auto swordView = registry.view<NoMoreDay::SpiritSwordTag, NoMoreDay::SummonComponent>();
-        for (auto sEnt : swordView) {
-          if (swordView.get<NoMoreDay::SummonComponent>(sEnt).owner == target) {
-            swordsToConsume.push_back(sEnt);
-          }
-        }
-        if (swordsToConsume.size() >= 3) {
-          formation->immortality_ready = false;
-          formation->immortality_cooldown = 90.0f;
-          const float healPerSword = hp.max * 0.04f;
-          const float totalHeal = healPerSword * static_cast<float>(swordsToConsume.size());
-          hp.current = (std::min)(hp.max, totalHeal);
-          for (auto sEnt : swordsToConsume) {
-            registry.destroy(sEnt);
-          }
-          formation->current_swords = 0;
-          LOG_INFO("Blade Formation Immortality (353) triggered for entity {}! "
-                   "Consumed {} swords, restored {:.1f} HP (CD 90s)",
-                   (uint32_t)target, swordsToConsume.size(), hp.current);
-
-          // Visual Effect for Immortality.
-          // Legacy text was never atlas-renderable (fell back to "?" glyph);
-          // Immune is the nearest status kind and preserves the popup feedback.
-          if (registry.all_of<Position>(target)) {
-            const auto &tPos = registry.get<Position>(target);
-            NoMoreDay::systems::EffectSystem::EmitStatusPopup(
-                registry, {tPos.x, tPos.y},
-                NoMoreDay::render::StatusPopupKind::Immune, GOLD);
-            auto &particleSys = NoMoreDay::systems::GPUParticleSystem::Get();
-            auto splash = NoMoreDay::systems::InkEffectHelper::CreateInkSplash(
-                {tPos.x, tPos.y}, 20, 15.0f, 200.0f);
-            for (auto &p : splash) {
-              p.color = GOLD;
-              particleSys.Emit(p);
-            }
-            RenderSystem::AddScreenShake(0.3f);
-          }
-          commitApplyResult(healthDamageApplied, barrierDamage, true);
-          return false; // Death prevented
-        }
-      }
+    if (EvaluateLethalProtection(registry, target, attacker)) {
+      commitApplyResult(healthDamageApplied, barrierDamage, true);
+      return false; // Death prevented
     }
 
     // Calculate overkill before zeroing HP

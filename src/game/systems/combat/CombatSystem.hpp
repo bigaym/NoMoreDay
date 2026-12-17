@@ -22,6 +22,16 @@ public:
     static void update(entt::registry& registry, NoMoreDay::systems::SpatialHashGrid& grid, const Camera2D& camera, float dt);
 
     /**
+     * @brief 统一致死保护入口：按技能 9、技能 3、InterceptLethal 三级优先级尝试拦截致死伤害。
+     *        调用方需保证 target 的 hp.current 已降至 0 以下。
+     * @param attacker 造成该次致命伤害的攻击者（可为空）。
+     * @return true 表示致死被拦截（目标存活），false 表示未拦截。
+     */
+    static bool EvaluateLethalProtection(entt::registry& registry,
+                                         entt::entity target,
+                                         entt::entity attacker = entt::null);
+
+    /**
      * @brief 对实体施加伤害，处理生命值减少和潜在的死亡。
      * @param attacker 造成伤害的可选实体（用于击杀奖励）。
      * @param isCrit 是否为暴击（用于显示数字和特效）。

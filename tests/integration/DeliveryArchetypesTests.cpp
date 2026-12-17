@@ -12,6 +12,7 @@
 #include "game/systems/skill/BeamChannelDeliverySystem.hpp"
 #include "game/systems/skill/ProjectileSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
+#include "game/systems/skill/DataDrivenSkillExecutor.hpp"
 
 namespace NoMoreDay {
 
@@ -188,27 +189,38 @@ TEST_CASE("[Integration] DeliveryArchetypes - SkyfallImpact Spawns AreaField") {
   registry.emplace<Position>(skyfallEnt, 100.0f, 100.0f);
   auto &skyfall = registry.emplace<SkyfallImpactComponent>(skyfallEnt);
   skyfall.owner = player;
-  // 使用独立哨兵 ID，仅验证字段透传语义，不耦合技能 6 的真实契约。
-  skyfall.skill_id = 106;
+  // 使用正式衍生技能：2001 天降、2002 燃烧地表，验证落地后派生独立区域场实体。
+  skyfall.skill_id = 2001u;
   skyfall.delay_before_impact = 0.1f;
   skyfall.impact_radius = 80.0f;
-  skyfall.leave_field_skill_id = 106;
+  skyfall.leave_field_skill_id = 2002u;
 
-  // Before delay: Skyfall exists, AreaField does not
+  // 延迟未到：天降实体保留，不产生派生施法。
   AreaFieldDeliverySystem::Update(registry, grid, 0.05f);
   CHECK(registry.all_of<SkyfallImpactComponent>(skyfallEnt));
   CHECK_FALSE(registry.all_of<AreaFieldComponent>(skyfallEnt));
+  CHECK(registry.view<SkillExecution>().size() == 0u);
 
-  // After delay: Impact triggers and morphs into AreaFieldComponent
+  // 延迟到达：天降实体销毁并派发 2002 派生施法，不再原地 morph。
   AreaFieldDeliverySystem::Update(registry, grid, 0.1f);
-  CHECK(registry.all_of<AreaFieldComponent>(skyfallEnt));
-  CHECK_FALSE(registry.all_of<SkyfallImpactComponent>(skyfallEnt));
+  CHECK_FALSE(registry.valid(skyfallEnt));
+  auto exec_view = registry.view<SkillExecution>();
+  REQUIRE(exec_view.size() == 1u);
+  const entt::entity exec_entity = *exec_view.begin();
+  SkillExecution exec = registry.get<SkillExecution>(exec_entity);
+  CHECK(exec.skill_id == 2002u);
+  CHECK(exec.trigger_depth == 1);
+  CHECK(registry.view<AreaFieldComponent>().size() == 0u);
 
-  const auto &field = registry.get<AreaFieldComponent>(skyfallEnt);
-  // 断言透传的哨兵 ID 本身，而非以技能 6 身份作为语义依据。
-  CHECK(field.source_skill_id == 106);
-  CHECK(field.source_skill_id == skyfall.leave_field_skill_id);
-  CHECK(field.radius == doctest::Approx(80.0f));
+  // 执行派生的 2002 后生成独立 GroundField 实体并透传技能与半径。
+  REQUIRE(DataDrivenSkillExecutor::Execute(registry, exec));
+  auto field_view = registry.view<AreaFieldComponent>();
+  REQUIRE(field_view.size() == 1u);
+  const entt::entity field_entity = *field_view.begin();
+  CHECK(field_entity != skyfallEnt);
+  const auto &field = registry.get<AreaFieldComponent>(field_entity);
+  CHECK(field.source_skill_id == 2002u);
+  CHECK(field.radius == doctest::Approx(120.0f));
 }
 
 TEST_CASE("[Integration] DeliveryArchetypes - StickyDetonation Lifecycle") {

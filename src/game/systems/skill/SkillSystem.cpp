@@ -15,6 +15,7 @@
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
 #include "engine/render/SkillVfxEvent.hpp"
 #include "game/foundation/components/PlayerState.hpp" // For DashComponent
@@ -34,6 +35,7 @@
 #include "game/systems/modifier/SkillSpecModifierAdapter.hpp"
 #include "game/systems/skill/AreaFieldDeliverySystem.hpp"
 #include "game/systems/skill/BeamChannelDeliverySystem.hpp"
+#include "game/systems/skill/ChainBranchDeliverySystem.hpp"
 #include "game/systems/skill/MobilityDeliverySystem.hpp"
 #include "game/systems/skill/BoomerangDeliverySystem.hpp"
 #include "game/systems/skill/OrbitingSentinelDeliverySystem.hpp"
@@ -51,10 +53,13 @@
 #include "game/systems/skill/behaviors/BladeWardRuntime.hpp"
 #include "game/systems/skill/behaviors/PhantomTrance.hpp"
 #include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/foundation/SkillFrameworkConfig.hpp"
+#include "game/systems/skill/DataDrivenSkillExecutor.hpp"
 #include "game/systems/skill/behaviors/SwordArray.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/systems/skill/ProcEngine.hpp"
 #include "game/systems/skill/ShadowDuplicationHook.hpp"
+#include "game/systems/skill/PersistentCooldownService.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "raymath.h"
 #include <algorithm>
@@ -252,6 +257,8 @@ uint8_t ResolveSkillVfxResistDebuffType(const entt::registry &registry,
   return static_cast<uint8_t>(SkillVfxResistDebuffType::None);
 }
 
+} // namespace
+
 SkillExecutionContext BuildSkillVfxContext(entt::registry &registry,
                                            const SkillExecution &exec) {
   SkillExecutionContext context = {};
@@ -324,6 +331,7 @@ void EmitSkillVfxEvent(const SkillExecutionContext &context,
   event.intensity = std::clamp(intensity, 0.25f, 3.0f);
   event.elementType = context.element_type;
   event.resistDebuffType = context.resist_debuff_type;
+  event.vfxIdHash = context.vfx_id_hash;
   systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(event);
 
   if (type == SkillVfxEventType::CastStart) {
@@ -339,6 +347,8 @@ void EmitSkillVfxEvent(const SkillExecutionContext &context,
     }
   }
 }
+
+namespace {
 
 const SpecializedSkill *FindSpecializedSkill(const ActiveSkillsComponent &active,
                                              uint32_t skill_id,
@@ -544,6 +554,11 @@ void SkillSystem::InitHooks() {
                                         s_onTakeDamageHandlerId);
       s_onTakeDamageHandlerId = 0;
     }
+    // 清空上一轮注册的通用 Proc 事件监听，避免重复注册导致单事件多次派发
+    for (const auto &[evType, hid] : s_procHandlerIds) {
+      CombatEventDispatcher::Unregister(evType, hid);
+    }
+    s_procHandlerIds.clear();
   }
 
   LOG_INFO("Initializing Skill Hooks...");
@@ -917,18 +932,19 @@ void SkillSystem::InitHooks() {
                                 "proc budget denied");
                 continue;
               }
+              float trigger_mana_spent = 0.0f;
               if (node_contract->trigger.consumes_mana) {
                 // 统一结算：优先取烘焙档案（已含专精与装备降耗）；未入槽而
                 // 未烘焙的触发技能回退静态法耗，再叠加装备降耗乘算。
-                float trigger_mana_cost = trigger_skill->mana_cost;
-                if (const auto *trigger_profile =
-                        GetValidBakedSkillProfile(registry, caster, trigger_skill_id)) {
-                  trigger_mana_cost = trigger_profile->effective_mana_cost;
-                } else {
-                  trigger_mana_cost *=
-                      EquipmentModifierAdapter::GetEquippedManaCostMultiplier(
-                          registry, caster, trigger_skill_id, trigger_skill->tags);
-                }
+                const EffectiveSkillProfile trigger_profile =
+                    GetEffectiveSkillProfile(registry, caster, trigger_skill_id);
+                float trigger_mana_cost =
+                    trigger_profile.valid
+                        ? trigger_profile.effective_mana_cost
+                        : trigger_skill->mana_cost *
+                              EquipmentModifierAdapter::GetEquippedManaCostMultiplier(
+                                  registry, caster, trigger_skill_id,
+                                  trigger_skill->tags);
                 if (auto *stats = registry.try_get<CombatStats>(caster)) {
                   if (stats->mana < trigger_mana_cost) {
 #if COMBAT_TELEMETRY_ENABLED
@@ -939,6 +955,7 @@ void SkillSystem::InitHooks() {
                     continue;
                   }
                   stats->mana -= trigger_mana_cost;
+                  trigger_mana_spent = trigger_mana_cost;
                 }
               }
 
@@ -957,6 +974,15 @@ void SkillSystem::InitHooks() {
               trigger_exec.trigger_depth = static_cast<uint8_t>(parent_depth + 1);
               trigger_exec.trigger_effectiveness =
                   (std::max)(0.0f, node_contract->trigger.effectiveness);
+              trigger_exec.target_entity = evt.target;
+              {
+                const EffectiveSkillProfile trigger_eff =
+                    GetEffectiveSkillProfile(registry, caster, trigger_skill_id);
+                trigger_exec.cast_tags = trigger_eff.valid
+                                             ? trigger_eff.effective_tags
+                                             : trigger_skill->tags;
+              }
+              trigger_exec.cast_mana_cost = trigger_mana_spent;
               SkillSystem::RememberCastDepth(trigger_exec.cast_id,
                                              trigger_exec.trigger_depth,
                                              trigger_exec.trigger_effectiveness);
@@ -1104,22 +1130,52 @@ void SkillSystem::InitHooks() {
       50);
 
   // 4. Register generic ProcEngine event listeners for other combat hooks
+  // OnSkillHit/OnTakeDamage 由上方专用监听处理；其余 27 种非 Count 事件统一接入路由。
   constexpr CombatEventType kProcEvents[] = {
       CombatEventType::OnSkillCast,
       CombatEventType::OnDealDamage,
-      CombatEventType::OnCrit,
-      CombatEventType::OnKill,
       CombatEventType::OnDodge,
       CombatEventType::OnBlock,
+      CombatEventType::OnCrit,
+      CombatEventType::OnKill,
+      CombatEventType::OnHeal,
+      CombatEventType::OnOverkill,
+      CombatEventType::OnMeleeHit,
+      CombatEventType::OnProjectileHit,
+      CombatEventType::OnAreaHit,
+      CombatEventType::OnApplyAilment,
+      CombatEventType::OnReceiveAilment,
+      CombatEventType::OnStun,
+      CombatEventType::OnLowHealth,
+      CombatEventType::OnFullHealth,
+      CombatEventType::OnManaSpent,
+      CombatEventType::OnUsePotion,
+      CombatEventType::OnResourceConsumed,
+      CombatEventType::OnChannelTick,
+      CombatEventType::OnChannelEnd,
+      CombatEventType::OnDash,
+      CombatEventType::OnMoveDistance,
+      CombatEventType::OnGoldPickup,
+      CombatEventType::OnSummon,
+      CombatEventType::OnMinionDeath,
+      CombatEventType::OnMinionHit,
   };
   for (const auto evType : kProcEvents) {
     const uint32_t hid = CombatEventDispatcher::Register(
         evType,
         [evType](entt::registry &registry, const CombatEvent &evt) {
-          if (!registry.valid(evt.source)) {
+          // 触发者映射：优先事件 source，缺失时回退到召唤归属者/源实体
+          entt::entity listener = evt.source;
+          if (!registry.valid(listener)) {
+            listener = evt.summon_owner;
+          }
+          if (!registry.valid(listener)) {
+            listener = evt.source_entity;
+          }
+          if (!registry.valid(listener)) {
             return;
           }
-          ProcEngine::DispatchEvent(registry, evt.source, evt);
+          ProcEngine::DispatchEvent(registry, listener, evt);
 
           if (evType == CombatEventType::OnDodge) {
             float speedPoints = 0.0f;
@@ -1316,6 +1372,8 @@ void SkillSystem::ShutdownHooks() {
 void SkillSystem::Update(entt::registry &registry,
                          systems::SpatialHashGrid &grid, float dt,
                          tf::Executor *executor) {
+  // 持久化长冷却独立于装备生命周期逐帧递减。
+  PersistentCooldownService::Update(registry, dt);
   UpdateCooldowns(registry, dt);
   UpdateStates(registry, dt);
   UpdateSwordIntent(registry, dt);
@@ -1444,6 +1502,7 @@ void SkillSystem::Update(entt::registry &registry,
   MobilityDeliverySystem::Update(registry, dt);
   BoomerangDeliverySystem::Update(registry, grid, dt);
   OrbitingSentinelDeliverySystem::Update(registry, grid, dt);
+  ChainBranchDeliverySystem::Update(registry, grid, dt);
 
   // Update Blade Ward
   auto ward_view = registry.view<BladeWardComponent>();
@@ -1667,7 +1726,8 @@ bool SkillSystem::TriggerCast(entt::registry &registry, entt::entity caster,
                               uint32_t skill_id, entt::entity target_entity,
                               Vector2 target_pos, uint8_t depth,
                               float effectiveness) {
-  if (depth > kMaxTriggerDepth) {
+  // 统一深度门禁：父/当前执行层 trigger_depth >= 2 时阻断派生执行。
+  if (depth >= kMaxTriggerDepth) {
     return false;
   }
   if (!registry.valid(caster)) {
@@ -1703,6 +1763,11 @@ bool SkillSystem::TriggerCast(entt::registry &registry, entt::entity caster,
   exec.timer = 0.0f;
   exec.trigger_depth = depth;
   exec.trigger_effectiveness = std::max(0.0f, effectiveness);
+  exec.target_entity = target_entity;
+  const EffectiveSkillProfile effective =
+      GetEffectiveSkillProfile(registry, caster, skill_id);
+  exec.cast_tags = effective.valid ? effective.effective_tags : data->tags;
+  exec.cast_mana_cost = 0.0f;
   SkillSystem::RememberCastDepth(exec.cast_id, exec.trigger_depth,
                                  exec.trigger_effectiveness);
 
@@ -1802,10 +1867,13 @@ void SkillSystem::UpdateCooldowns(entt::registry &registry, float dt) {
       if (!data)
         continue;
 
-      const auto *bakedProfile = GetValidBakedSkillProfile(registry, entity, slot.id);
-      const int maxCharges = (bakedProfile && bakedProfile->effective_charges > 0)
-                                 ? bakedProfile->effective_charges
+      const EffectiveSkillProfile effective =
+          GetEffectiveSkillProfile(registry, entity, slot.id);
+      const int maxCharges = (effective.valid && effective.effective_charges > 0)
+                                 ? effective.effective_charges
                                  : data->max_charges;
+      const Tag effective_tags =
+          effective.valid ? effective.effective_tags : data->tags;
 
       if (maxCharges > 0 && slot.current_charges < maxCharges) {
         // Paused Cooldown Logic: If channeling THIS skill, do not reduce
@@ -1827,10 +1895,10 @@ void SkillSystem::UpdateCooldowns(entt::registry &registry, float dt) {
               float recovery = stats ? stats->cooldown_recovery_speed : 1.0f;
               float cdr = StatsSystem::GetStatWithTags(
                               registry, entity, StatType::CooldownReduction,
-                              data->tags, slot.id) /
+                              effective_tags, slot.id) /
                           100.0f;
-              float raw_cooldown =
-                  bakedProfile ? bakedProfile->effective_cooldown : data->cooldown;
+              float raw_cooldown = effective.valid ? effective.effective_cooldown
+                                                   : data->cooldown;
               slot.cooldown =
                   (raw_cooldown / recovery) * (1.0f - std::min(0.75f, cdr));
             } else {
@@ -1847,90 +1915,201 @@ void SkillSystem::UpdateCooldowns(entt::registry &registry, float dt) {
 
 void SkillSystem::UpdateStates(entt::registry &registry, float dt) {
   static thread_local std::vector<entt::entity> s_to_remove;
+  static thread_local std::vector<entt::entity> s_entities;
   s_to_remove.clear();
+  s_entities.clear();
 
   auto view = registry.view<SkillExecution>();
-  view.each([&](entt::entity entity, SkillExecution &exec) {
-    if (!registry.valid(entity))
-      return;
+  s_entities.assign(view.begin(), view.end());
 
-    exec.timer -= dt;
+  for (const entt::entity entity : s_entities) {
+    if (!registry.valid(entity) || !registry.all_of<SkillExecution>(entity)) {
+      continue;
+    }
 
-    if (exec.timer <= 0.0f) {
-      switch (exec.state) {
-      case SkillState::Preparing:
-        for (auto &hook : s_pre_cast_hooks) {
-          if (registry.valid(entity) &&
-              registry.all_of<SkillExecution>(entity)) {
-            // Re-fetch in case hook caused reallocation
-            hook(registry, entity, registry.get<SkillExecution>(entity));
-          }
+    SkillState snap_state = SkillState::Ready;
+    float snap_timer = 0.0f;
+    {
+      auto &exec = registry.get<SkillExecution>(entity);
+      exec.timer -= dt;
+      snap_state = exec.state;
+      snap_timer = exec.timer;
+    }
+
+    if (snap_timer <= 0.0f) {
+      switch (snap_state) {
+      case SkillState::Preparing: {
+        const uint8_t initial_depth =
+            registry.get<SkillExecution>(entity).trigger_depth;
+        // 统一深度门禁：当前执行层 trigger_depth >= 2 时阻断技能执行。
+        if (initial_depth >= kMaxTriggerDepth) {
+          LOG_WARN("UpdateStates: blocked skill execution at trigger depth {}",
+                   initial_depth);
+          auto &blocked = registry.get<SkillExecution>(entity);
+          blocked.state = SkillState::Settle;
+          blocked.timer = 0.05f;
+          break;
         }
-        
+
+        for (auto &hook : s_pre_cast_hooks) {
+          if (!registry.valid(entity) ||
+              !registry.all_of<SkillExecution>(entity)) {
+            break;
+          }
+          // 每次回调前重新定位组件，防止钩子增删执行体导致引用失效。
+          hook(registry, entity, registry.get<SkillExecution>(entity));
+        }
+        if (!registry.valid(entity) ||
+            !registry.all_of<SkillExecution>(entity)) {
+          break;
+        }
+
+        uint32_t cast_skill_id = 0;
+        entt::entity cast_owner = entt::null;
+        uint64_t cast_event_id = 0;
+        uint8_t cast_trigger_depth = 0;
+        Tag cast_tags = Tag::None;
+        float cast_mana_cost = 0.0f;
+        entt::entity cast_target = entt::null;
+        bool cast_empowered = false;
+        bool is_data_driven = false;
+        SkillExecutionContext vfxContext{};
         {
-          // Re-fetch again after all hooks
-          auto& current_exec = registry.get<SkillExecution>(entity);
+          auto &current_exec = registry.get<SkillExecution>(entity);
           current_exec.state = SkillState::Casting;
           current_exec.timer = 0.05f;
 
-          const SkillExecutionContext vfxContext =
-              BuildSkillVfxContext(registry, current_exec);
+          vfxContext = BuildSkillVfxContext(registry, current_exec);
+          cast_skill_id = current_exec.skill_id;
+          cast_owner = current_exec.owner;
+          cast_event_id = current_exec.cast_id;
+          cast_trigger_depth = current_exec.trigger_depth;
+          cast_tags = current_exec.cast_tags;
+          cast_mana_cost = current_exec.cast_mana_cost;
+          cast_target = current_exec.target_entity;
+          cast_empowered = current_exec.is_empowered;
+          if (const SkillData *skillData =
+                  SkillRegistry::Get().GetSkill(cast_skill_id)) {
+            is_data_driven =
+                skillData->execution_mode == SkillExecutionMode::DataDriven &&
+                SkillFrameworkConfig::IsCapabilitySystemEnabled();
+          }
+        }
+
+        // DataDriven 的 CastImpact/VFX 由执行器统一携带 bake 后的 vfx_id_hash 发出，
+        // 此处跳过以免与 Execute 双发。
+        if (!is_data_driven) {
           EmitSkillVfxEvent(vfxContext, SkillVfxEventType::CastImpact,
-                            current_exec.is_empowered ? 1.2f : 1.0f);
-          if (current_exec.skill_id == 3 || current_exec.skill_id == 4 ||
-              current_exec.skill_id == 6 || current_exec.skill_id == 9) {
-            EmitSkillVfxEvent(vfxContext, SkillVfxEventType::BuffEnter, 1.0f);
+                            cast_empowered ? 1.2f : 1.0f);
+        }
+        if (cast_skill_id == 3 || cast_skill_id == 4 ||
+            cast_skill_id == 6 || cast_skill_id == 9) {
+          EmitSkillVfxEvent(vfxContext, SkillVfxEventType::BuffEnter, 1.0f);
+        }
+
+        LOG_INFO("UpdateStates: Executing skill ID {} for entity {}",
+                 cast_skill_id, (uint32_t)cast_owner);
+
+        if (registry.valid(cast_owner)) {
+          CombatEvent cast_evt = CombatEventFactory::CreateSkillCast(
+              cast_owner, cast_skill_id, cast_tags, cast_mana_cost);
+          cast_evt.castId = cast_event_id;
+          cast_evt.trigger_depth = cast_trigger_depth;
+          if (registry.valid(cast_target)) {
+            cast_evt.target = cast_target;
           }
+          CombatEventDispatcher::Dispatch(registry, cast_evt);
+        }
 
-          LOG_INFO("UpdateStates: Executing skill ID {} for entity {}",
-                   current_exec.skill_id, (uint32_t)current_exec.owner);
+        if (!registry.valid(entity) ||
+            !registry.all_of<SkillExecution>(entity)) {
+          break;
+        }
 
-          if (auto castFunc = SkillBehaviorRegistry::GetCast(current_exec.skill_id)) {
-            castFunc(registry, current_exec.owner, current_exec);
-          } else {
-            LOG_WARN("UpdateStates: No callback found for skill ID {} on entity {}",
-                     current_exec.skill_id, (uint32_t)entity);
-          }
+        // 使用本地副本调用行为/执行器，避免回调内新增/移除执行体使组件引用悬垂；
+        // 回调完成后仅在实体仍持有执行组件时回收其可变字段。
+        SkillExecution exec_copy = registry.get<SkillExecution>(entity);
+        bool castHandled = false;
+        if (auto castFunc = SkillBehaviorRegistry::GetCast(exec_copy.skill_id)) {
+          castFunc(registry, exec_copy.owner, exec_copy);
+          castHandled = true;
+        } else if (is_data_driven) {
+          castHandled = DataDrivenSkillExecutor::Execute(registry, exec_copy);
+        }
+        if (registry.valid(entity) &&
+            registry.all_of<SkillExecution>(entity)) {
+          registry.get<SkillExecution>(entity) = exec_copy;
+        }
+        if (!castHandled) {
+          LOG_WARN("UpdateStates: No callback found for skill ID {} on entity {}",
+                   exec_copy.skill_id, (uint32_t)entity);
+        }
 
-          // Node 354 法术共鸣 (Spell Echo): 当你施放任意法术时，所有灵剑同步发射微型剑气 (20% 效力)
-          if (current_exec.skill_id != 3 && registry.valid(current_exec.owner) &&
-              !registry.any_of<ShadowComponent>(current_exec.owner)) {
-            if (const auto *bf = registry.try_get<BladeFormationComponent>(current_exec.owner)) {
-              if (bf->has_spell_echo) {
-                auto swordView = registry.view<SpiritSwordTag, SummonComponent, Position>();
-                for (auto sEnt : swordView) {
-                  if (swordView.get<SummonComponent>(sEnt).owner == current_exec.owner) {
-                    const auto &sPos = swordView.get<Position>(sEnt);
-                    systems::SummonCombatBridge::CastSpiritSwordEcho(
-                        registry, sEnt, current_exec.target_pos, {sPos.x, sPos.y});
-                  }
+        if (!registry.valid(entity) ||
+            !registry.all_of<SkillExecution>(entity)) {
+          break;
+        }
+
+        // 执行后重新快照施法者信息，避免在遍历/回调期间持有组件引用。
+        entt::entity echo_owner = entt::null;
+        Vector2 echo_target_pos{0, 0};
+        uint32_t echo_skill_id = 0;
+        {
+          const auto &echo_exec = registry.get<SkillExecution>(entity);
+          echo_owner = echo_exec.owner;
+          echo_target_pos = echo_exec.target_pos;
+          echo_skill_id = echo_exec.skill_id;
+        }
+
+        if (echo_skill_id != 3 && registry.valid(echo_owner) &&
+            !registry.any_of<ShadowComponent>(echo_owner)) {
+          if (const auto *bf =
+                  registry.try_get<BladeFormationComponent>(echo_owner)) {
+            if (bf->has_spell_echo) {
+              auto swordView =
+                  registry.view<SpiritSwordTag, SummonComponent, Position>();
+              for (auto sEnt : swordView) {
+                if (swordView.get<SummonComponent>(sEnt).owner == echo_owner) {
+                  const auto &sPos = swordView.get<Position>(sEnt);
+                  const Vector2 sword_pos{sPos.x, sPos.y};
+                  systems::SummonCombatBridge::CastSpiritSwordEcho(
+                      registry, sEnt, echo_target_pos, sword_pos);
                 }
               }
             }
           }
         }
         break;
+      }
 
-      case SkillState::Casting:
+      case SkillState::Casting: {
+        auto &exec = registry.get<SkillExecution>(entity);
         exec.state = SkillState::Settle;
         exec.timer = 0.1f;
         break;
+      }
 
       case SkillState::Settle:
         if (auto *anim = registry.try_get<AnimationStateComponent>(entity)) {
           anim->state = EntityAnimState::Idle;
         }
         s_to_remove.push_back(entity);
-        return;
+        continue;
 
       default:
         s_to_remove.push_back(entity);
-        return;
+        continue;
       }
     }
 
+    if (!registry.valid(entity) || !registry.all_of<SkillExecution>(entity)) {
+      continue;
+    }
+    auto &anim_exec = registry.get<SkillExecution>(entity);
+    const SkillState final_state = anim_exec.state;
+    const float final_timer = anim_exec.timer;
     if (auto *anim = registry.try_get<AnimationStateComponent>(entity)) {
-      switch (exec.state) {
+      switch (final_state) {
       case SkillState::Preparing:
         anim->state = EntityAnimState::SkillWindup;
         break;
@@ -1943,9 +2122,9 @@ void SkillSystem::UpdateStates(entt::registry &registry, float dt) {
       default:
         break;
       }
-      anim->state_timer = exec.timer;
+      anim->state_timer = final_timer;
     }
-  });
+  }
 
   if (!s_to_remove.empty()) {
     for (const auto ent : s_to_remove) {
@@ -1971,6 +2150,13 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
   auto &slot = active->slots[slot_index];
   if (slot.id == 0) {
     LOG_WARN("TryCast FAILED: No skill in slot {}", slot_index);
+    return false;
+  }
+
+  // 沉默状态直接拒绝施放，不消耗资源/充能/冷却，也不创建 SkillExecution。
+  if (const auto *status = registry.try_get<SkillStatusComponent>(entity);
+      status != nullptr && HasActiveStatusFlag(*status, StatusFlags::Silence)) {
+    LOG_TRACE("TryCast FAILED: Entity {} is silenced", (uint32_t)entity);
     return false;
   }
 
@@ -2004,9 +2190,13 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
   }
 
   const auto *bakedProfile = GetValidBakedSkillProfile(registry, entity, slot.id);
-  const int maxCharges = (bakedProfile && bakedProfile->effective_charges > 0)
-                             ? bakedProfile->effective_charges
+  const EffectiveSkillProfile effective =
+      GetEffectiveSkillProfile(registry, entity, slot.id);
+  const int maxCharges = (effective.valid && effective.effective_charges > 0)
+                             ? effective.effective_charges
                              : data->max_charges;
+  const Tag effective_tags =
+      effective.valid ? effective.effective_tags : data->tags;
 
   bool isSwordArrayRelocate = false;
   if (slot.id == 6) {
@@ -2048,12 +2238,12 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
   auto *stats = registry.try_get<CombatStats>(entity);
   float rcr = stats ? StatsSystem::GetStatWithTags(
                           registry, entity, StatType::ResourceCostReduction,
-                          data->tags, slot.id) /
+                          effective_tags, slot.id) /
                           100.0f
                     : 0.0f;
   float raw_mana_cost = 0.0f;
-  if (bakedProfile != nullptr) {
-    raw_mana_cost = bakedProfile->effective_mana_cost;
+  if (effective.valid) {
+    raw_mana_cost = effective.effective_mana_cost;
   } else {
     // 未烘焙（技能尚未重烘焙入档）时在此补上装备降耗，与触发路径和已结算的
     // 显示值保持同一口径；已烘焙档案内已折叠该乘算，此处不得重复应用。
@@ -2087,9 +2277,10 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
   }
 
   const auto shadowHook = CheckPreCastShadowDuplication(registry, entity, data, base_cost, stats);
+  const float final_mana_cost = std::max(0.0f, base_cost + shadowHook.extra_cost);
 
   if (stats) {
-    float total_cost = base_cost + shadowHook.extra_cost;
+    float total_cost = final_mana_cost;
 
     const bool demonBladeLifeSpend =
         total_cost > 0.0f &&
@@ -2115,22 +2306,22 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
       if (slot.current_charges >= maxCharges) {
         float cdr = StatsSystem::GetStatWithTags(registry, entity,
                                                  StatType::CooldownReduction,
-                                                 data->tags, slot.id) /
+                                                 effective_tags, slot.id) /
                     100.0f;
         float recovery = stats ? stats->cooldown_recovery_speed : 1.0f;
         // Optimization: For Channeled skills with very long cooldowns (like 60s),
         // we might NOT want to start cooldown here but when channeling ends?
         // But preventing abuse is safer.
-        float raw_cooldown = bakedProfile ? bakedProfile->effective_cooldown : data->cooldown;
+        float raw_cooldown = effective.valid ? effective.effective_cooldown : data->cooldown;
         slot.cooldown = (raw_cooldown / recovery) * (1.0f - std::min(0.75f, cdr));
       }
       slot.current_charges--;
     } else {
-      float raw_cooldown = bakedProfile ? bakedProfile->effective_cooldown : data->cooldown;
+      float raw_cooldown = effective.valid ? effective.effective_cooldown : data->cooldown;
       if (raw_cooldown > 0.0f) {
         float cdr = StatsSystem::GetStatWithTags(registry, entity,
                                                  StatType::CooldownReduction,
-                                                 data->tags, slot.id) /
+                                                 effective_tags, slot.id) /
                     100.0f;
         float recovery = stats ? stats->cooldown_recovery_speed : 1.0f;
         slot.cooldown = (raw_cooldown / recovery) * (1.0f - std::min(0.75f, cdr));
@@ -2149,6 +2340,9 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
   exec.timer = 0.1f;
   exec.target_pos = target_pos;
   exec.trigger_depth = 0;
+  exec.cast_tags = effective_tags;
+  exec.cast_mana_cost = final_mana_cost;
+  exec.target_entity = entt::null;
   SkillSystem::RememberCastDepth(exec.cast_id, exec.trigger_depth);
 
   // Populate active_nodes from Specialization
@@ -2802,6 +2996,182 @@ SkillSystem::GetValidBakedSkillProfile(const entt::registry &registry,
                                       entt::entity entity, uint32_t skill_id) {
   const BakedSkillProfile *profile = GetBakedSkillProfile(registry, entity, skill_id);
   return (profile != nullptr && profile->is_baked) ? profile : nullptr;
+}
+
+void SkillSystem::RebakeAuxProfiles(
+    entt::registry &registry, entt::entity entity,
+    const std::vector<uint32_t> &extra_aux_ids) {
+  if (!registry.valid(entity)) {
+    return;
+  }
+
+  auto is_aux_active = [](uint32_t id) { return id >= 1000 && id <= 1999; };
+  auto is_aux_derived = [](uint32_t id) { return id >= 2000 && id <= 2999; };
+  auto is_aux_any = [&](uint32_t id) {
+    return is_aux_active(id) || is_aux_derived(id);
+  };
+
+  std::vector<uint32_t> candidates;
+  auto push_candidate = [&](uint32_t id) {
+    if (id == 0 || id == INVALID_SKILL_ID) {
+      return;
+    }
+    if (std::find(candidates.begin(), candidates.end(), id) ==
+        candidates.end()) {
+      candidates.push_back(id);
+    }
+  };
+
+  // 1) 实体已装配的 1000..1999 DataDriven 主动技能；同时收集其直接派生钩子。
+  if (const auto *active = registry.try_get<ActiveSkillsComponent>(entity)) {
+    std::vector<uint32_t> equipped_active;
+    for (const auto &slot : active->slots) {
+      if (!is_aux_active(slot.id)) {
+        continue;
+      }
+      const SkillData *skillData = SkillRegistry::Get().GetSkill(slot.id);
+      if (!skillData ||
+          skillData->execution_mode != SkillExecutionMode::DataDriven) {
+        LOG_WARN("RebakeAuxProfiles skipped non-DataDriven active aux skill {}",
+                 slot.id);
+        continue;
+      }
+      push_candidate(slot.id);
+      equipped_active.push_back(slot.id);
+    }
+
+    for (const uint32_t active_id : equipped_active) {
+      const SkillData *active_data = SkillRegistry::Get().GetSkill(active_id);
+      if (!active_data) {
+        continue;
+      }
+      const DataDrivenSkillProfile &profile =
+          active_data->data_driven_profile;
+      const uint32_t derived_ids[] = {
+          profile.on_hit_skill_id,
+          profile.on_arrive_skill_id,
+          profile.on_expire_skill_id,
+          profile.apply_status_skill_id,
+      };
+      for (const uint32_t derived_id : derived_ids) {
+        if (is_aux_derived(derived_id)) {
+          push_candidate(derived_id);
+        }
+      }
+    }
+  }
+
+  // 2) 调用方追加的辅助技能 ID（如状态机扩展能力）。
+  for (const uint32_t extra_id : extra_aux_ids) {
+    if (!is_aux_any(extra_id)) {
+      LOG_WARN("RebakeAuxProfiles ignored out-of-range aux id {}", extra_id);
+      continue;
+    }
+    push_candidate(extra_id);
+  }
+
+  // 3) 升序去重，保证缓存布局确定性稳定。
+  std::sort(candidates.begin(), candidates.end());
+
+  BakedAuxProfileCache new_cache{};
+  for (const uint32_t skill_id : candidates) {
+    const SkillData *skillData = SkillRegistry::Get().GetSkill(skill_id);
+    if (!skillData ||
+        skillData->execution_mode != SkillExecutionMode::DataDriven) {
+      LOG_WARN("RebakeAuxProfiles skipped non-DataDriven or unknown aux id {}",
+               skill_id);
+      continue;
+    }
+    if (new_cache.count >= BakedAuxProfileCache::kMaxAuxProfiles) {
+      LOG_WARN("RebakeAuxProfiles cache full ({} slots), stopping insertions",
+               BakedAuxProfileCache::kMaxAuxProfiles);
+      break;
+    }
+
+    BakedAuxProfile profile{};
+    if (!SkillSpecializationBaker::BakeDataDriven(registry, entity, skill_id,
+                                                 profile)) {
+      LOG_WARN("RebakeAuxProfiles failed to bake aux skill {}", skill_id);
+      continue;
+    }
+    new_cache.profiles[new_cache.count++] = profile;
+  }
+
+  registry.emplace_or_replace<BakedAuxProfileCache>(entity, new_cache);
+}
+
+const BakedAuxProfile *SkillSystem::GetValidBakedAuxProfile(
+    const entt::registry &registry, entt::entity entity, uint32_t skill_id) {
+  const auto *cache = registry.try_get<BakedAuxProfileCache>(entity);
+  if (!cache) {
+    return nullptr;
+  }
+  const size_t count =
+      std::min<size_t>(cache->count, BakedAuxProfileCache::kMaxAuxProfiles);
+  for (size_t i = 0; i < count; ++i) {
+    if (cache->profiles[i].skill_id == skill_id) {
+      return cache->profiles[i].is_baked ? &cache->profiles[i] : nullptr;
+    }
+  }
+  return nullptr;
+}
+
+EffectiveSkillProfile SkillSystem::GetEffectiveSkillProfile(
+    const entt::registry &registry, entt::entity entity, uint32_t skill_id) {
+  EffectiveSkillProfile out{};
+  const auto *data = SkillRegistry::Get().GetSkill(skill_id);
+  if (!data) {
+    return out;
+  }
+  out.data_driven = data->execution_mode == SkillExecutionMode::DataDriven;
+  out.effective_level = 1;
+  out.effective_cooldown = data->cooldown;
+  out.effective_mana_cost = data->mana_cost;
+  out.effective_charges = data->max_charges;
+  out.effective_tags = data->tags;
+  out.more_damage_mult = 1.0f;
+
+  if (out.data_driven) {
+    const BakedAuxProfile *aux = GetValidBakedAuxProfile(registry, entity, skill_id);
+    BakedAuxProfile stack_profile{};
+    if (aux == nullptr && registry.valid(entity) && skill_id >= 1000) {
+      // 缓存失效或缺失时以栈上烘焙兜底，仅读取实体状态，不修改世界。
+      if (SkillSpecializationBaker::BakeDataDriven(
+              const_cast<entt::registry &>(registry), entity, skill_id,
+              stack_profile) &&
+          stack_profile.is_baked) {
+        aux = &stack_profile;
+      }
+    }
+    if (aux == nullptr || !aux->is_baked) {
+      return out;
+    }
+    out.valid = true;
+    out.effective_level = std::max(1, aux->effective_level);
+    out.effective_cooldown = aux->effective_cooldown;
+    out.effective_mana_cost = aux->effective_mana_cost;
+    out.effective_charges = aux->effective_charges > 0
+                                ? aux->effective_charges
+                                : data->max_charges;
+    out.effective_tags = aux->effective_tags;
+    out.more_damage_mult = aux->more_damage_mult * aux->delivery.damage_mult;
+    return out;
+  }
+
+  const BakedSkillProfile *profile = GetValidBakedSkillProfile(registry, entity, skill_id);
+  if (profile == nullptr) {
+    return out;
+  }
+  out.valid = true;
+  out.effective_level = std::max(1, profile->effective_level);
+  out.effective_cooldown = profile->effective_cooldown;
+  out.effective_mana_cost = profile->effective_mana_cost;
+  out.effective_charges = profile->effective_charges > 0
+                              ? profile->effective_charges
+                              : data->max_charges;
+  out.effective_tags = profile->effective_tags;
+  out.more_damage_mult = profile->more_damage_mult;
+  return out;
 }
 
 } // namespace NoMoreDay

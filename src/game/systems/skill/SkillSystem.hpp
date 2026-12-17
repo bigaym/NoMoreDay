@@ -1,6 +1,7 @@
 #pragma once
 #include "entt/entt.hpp"
 #include <functional>
+#include <vector>
 #include <taskflow/taskflow.hpp>
 #include "raylib.h"
 #include "game/foundation/data/TagRegistry.hpp"
@@ -34,6 +35,21 @@ struct SkillExecution {
     uint8_t trigger_depth = 0;
     float trigger_effectiveness = 1.0f;
     std::bitset<128> active_nodes;
+    Tag cast_tags = Tag::None;
+    float cast_mana_cost = 0.0f;
+    entt::entity target_entity = entt::null;
+};
+
+// 统一有效技能档案快照：合并 BakedSkillProfile/BakedAuxProfile 与原始数据回退。
+struct EffectiveSkillProfile {
+    bool valid = false;
+    bool data_driven = false;
+    int effective_level = 1;
+    float effective_cooldown = 0.0f;
+    float effective_mana_cost = 0.0f;
+    int effective_charges = 0;
+    Tag effective_tags = Tag::None;
+    float more_damage_mult = 1.0f;
 };
 
 struct SkillExecutionContext {
@@ -49,7 +65,14 @@ struct SkillExecutionContext {
     entt::entity caster = entt::null;
     Vector2 origin{0, 0};
     Vector2 target{0, 0};
+    uint32_t vfx_id_hash = 0;
 };
+
+SkillExecutionContext BuildSkillVfxContext(entt::registry& registry,
+                                           const SkillExecution& exec);
+void EmitSkillVfxEvent(const SkillExecutionContext& context,
+                       SkillVfxEventType type, float intensity,
+                       uint32_t nodeRoleMask);
 
 struct TriggerBudget {
     uint8_t depth = 0;
@@ -154,6 +177,26 @@ public:
     [[nodiscard]] static const BakedSkillProfile*
     GetValidBakedSkillProfile(const entt::registry& registry, entt::entity entity,
                               uint32_t skill_id);
+
+    /**
+     * @brief 重烘焙实体的数据驱动辅助技能缓存（整体替换 BakedAuxProfileCache）。
+     * 收集已装配 1000..1999 DataDriven 主动技、其直接派生 2000..2999 子技能
+     * 以及 extra_aux_ids，按 skill_id 去重后最多写入 16 槽，满槽告警停止。
+     */
+    static void RebakeAuxProfiles(entt::registry& registry, entt::entity entity,
+                                  const std::vector<uint32_t>& extra_aux_ids = {});
+
+    /**
+     * @brief 查询实体已烘焙的辅助技能档案；命中且 is_baked 才返回指针，否则 nullptr。
+     */
+    [[nodiscard]] static const BakedAuxProfile*
+    GetValidBakedAuxProfile(const entt::registry& registry, entt::entity entity,
+                            uint32_t skill_id);
+
+    // 统一有效档案查询入口：优先已烘焙缓存，DataDriven 缺失时以栈上烘焙兜底。
+    [[nodiscard]] static EffectiveSkillProfile
+    GetEffectiveSkillProfile(const entt::registry& registry, entt::entity entity,
+                             uint32_t skill_id);
 
     /**
      * @brief Get the effective tags for a skill after talent modifications.

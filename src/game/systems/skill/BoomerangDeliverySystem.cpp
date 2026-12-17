@@ -23,16 +23,20 @@
 #include "engine/render/RenderSystem.hpp"
 
 #include "raymath.h"
+#include "core/logging/Logger.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <string>
 #include <string_view>
-#include <vector>
 
 namespace NoMoreDay {
 namespace {
 
+// 单帧回旋体快照上限与延迟销毁队列上限（定容栈缓冲，避免热路径堆分配）。
+constexpr size_t kMaxBoomerangsPerFrame = 128;
 // 回旋体统一接刃阈值：全工程唯一权威判定，避免双状态机各执一套
 constexpr float kReturnCatchThreshold = 32.0f;
 // 870/872 元素路径沿轨迹生成的节流间隔
@@ -117,7 +121,8 @@ void ApplyHoverCut(entt::registry &registry, systems::SpatialHashGrid &grid,
       (proj != nullptr && proj->radius > 0.0f) ? proj->radius : 40.0f;
   grid.query({bladePos.x, bladePos.y}, radius,
              [&](entt::entity target, const Position &) {
-               if (!registry.any_of<EnemyTag>(target) ||
+               if (!registry.valid(target) ||
+                   !registry.any_of<EnemyTag>(target) ||
                    registry.any_of<KilledTag>(target)) {
                  return;
                }
@@ -136,7 +141,8 @@ void ApplyReturnPull(entt::registry &registry, systems::SpatialHashGrid &grid,
   }
   grid.query({bladePos.x, bladePos.y}, radius,
              [&](entt::entity target, const Position &tpos) {
-               if (!registry.any_of<EnemyTag>(target) ||
+               if (!registry.valid(target) ||
+                   !registry.any_of<EnemyTag>(target) ||
                    registry.any_of<KilledTag>(target)) {
                  return;
                }
@@ -285,8 +291,32 @@ void HandleCatch(entt::registry &registry, entt::entity blade,
 
 void BoomerangDeliverySystem::Update(entt::registry &registry,
                                      systems::SpatialHashGrid &grid, float dt) {
-  static thread_local std::vector<entt::entity> s_to_destroy;
-  s_to_destroy.clear();
+  // 先快照实体列表并在每帧内以值拷贝读写组件，避免回调（命中/眩晕/接刃）
+  // 创建或销毁实体、修改组件池后令视图迭代器或引用失效。
+  std::array<entt::entity, kMaxBoomerangsPerFrame> boomerangs{};
+  size_t boomerangCount = 0;
+  for (auto entity : registry.view<BoomerangComponent, Position, Velocity>()) {
+    if (boomerangCount >= boomerangs.size()) {
+      LOG_WARN("BoomerangDeliverySystem: boomerang batch full ({}), deferred to next frame",
+               boomerangs.size());
+      break;
+    }
+    boomerangs[boomerangCount++] = entity;
+  }
+  if (boomerangCount == 0) {
+    return;
+  }
+
+  std::array<entt::entity, kMaxBoomerangsPerFrame> toDestroy{};
+  size_t destroyCount = 0;
+  auto queueDestroy = [&](entt::entity e) {
+    if (destroyCount < toDestroy.size()) {
+      toDestroy[destroyCount++] = e;
+    } else {
+      LOG_WARN("BoomerangDeliverySystem: destroy queue full ({}), deferred to next frame",
+               toDestroy.size());
+    }
+  };
 
   // 统一进入折返：清空命中缓存并一次性应用折返伤害倍率
   const auto enterReturning = [&](entt::entity e, BoomerangComponent &b,
@@ -314,11 +344,20 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
     }
   };
 
-  auto view = registry.view<BoomerangComponent, Position, Velocity>();
-  for (auto entity : view) {
-    auto &bc = view.get<BoomerangComponent>(entity);
-    auto &pos = view.get<Position>(entity);
-    auto &vel = view.get<Velocity>(entity);
+  for (size_t idx = 0; idx < boomerangCount; ++idx) {
+    const entt::entity entity = boomerangs[idx];
+    if (!registry.valid(entity)) {
+      continue;
+    }
+    const auto *bcPtr = registry.try_get<BoomerangComponent>(entity);
+    const auto *posPtr = registry.try_get<Position>(entity);
+    const auto *velPtr = registry.try_get<Velocity>(entity);
+    if (bcPtr == nullptr || posPtr == nullptr || velPtr == nullptr) {
+      continue;
+    }
+    BoomerangComponent bc = *bcPtr;
+    Position pos = *posPtr;
+    Velocity vel = *velPtr;
     const bool isBladeBoomerang = (bc.skill_id == 8u);
 
     // 870/872：元素路径在飞行各阶段持续沿轨迹生成
@@ -333,7 +372,10 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
           registry.valid(bc.owner) && registry.all_of<Position>(bc.owner);
       if (isBladeBoomerang && ownerHasPos) {
         // 设计 §3.8：飞出至最大距离立即折返
-        const auto &ownerPos = registry.get<Position>(bc.owner);
+        Position ownerPos{};
+        if (const auto *ownerPosPtr = registry.try_get<Position>(bc.owner)) {
+          ownerPos = *ownerPosPtr;
+        }
         const float maxDist = bc.max_distance > 0.0f ? bc.max_distance : 300.0f;
         const float dx = pos.x - ownerPos.x;
         const float dy = pos.y - ownerPos.y;
@@ -352,13 +394,14 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
 
       // 顶点冲击波粒子：由原 ProjectileSystem 回旋分支迁移而来，技能2/8 共用
       if (const auto *proj = registry.try_get<Projectile>(entity)) {
+        const float projRadius = proj->radius;
         components::GPUParticle shockwave;
         shockwave.position = {pos.x, pos.y};
         shockwave.velocity = {0.0f, 0.0f};
         shockwave.color = {180, 240, 255, 200};
         shockwave.lifetime = 0.4f;
         shockwave.maxLifetime = 0.4f;
-        shockwave.scale = proj->radius;
+        shockwave.scale = projRadius;
         shockwave.flags = 2;           // Glow
         shockwave.growthRate = 120.0f; // 快速膨胀
         systems::GPUParticleSystem::Get().Emit(shockwave);
@@ -391,9 +434,12 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
         }
       } else if (bc.pull_radius > 0.0f && bc.pull_strength > 0.0f) {
         // 技能2顶点的引力牵引
-        grid.query({pos.x, pos.y}, bc.pull_radius,
+        const float pullRadius = bc.pull_radius;
+        const float pullStrength = bc.pull_strength;
+        grid.query({pos.x, pos.y}, pullRadius,
                    [&](entt::entity target, const Position &tpos) {
-                     if (!registry.any_of<EnemyTag>(target) ||
+                     if (!registry.valid(target) ||
+                         !registry.any_of<EnemyTag>(target) ||
                          registry.any_of<KilledTag>(target)) {
                        return;
                      }
@@ -404,20 +450,20 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
                        const Vector2 pullDir =
                            Vector2Scale(toCenter, 1.0f / dist);
                        if (auto *tvel = registry.try_get<Velocity>(target)) {
-                         tvel->vx += pullDir.x * bc.pull_strength * dt;
-                         tvel->vy += pullDir.y * bc.pull_strength * dt;
+                         tvel->vx += pullDir.x * pullStrength * dt;
+                         tvel->vy += pullDir.y * pullStrength * dt;
                        }
                        // 直接叠加微量位移补偿，克服速度阻尼与 AI 覆盖，增强吸附手感
                        if (auto *tp = registry.try_get<Position>(target)) {
-                         tp->x += pullDir.x * (bc.pull_strength * 0.45f) * dt;
-                         tp->y += pullDir.y * (bc.pull_strength * 0.45f) * dt;
+                         tp->x += pullDir.x * (pullStrength * 0.45f) * dt;
+                         tp->y += pullDir.y * (pullStrength * 0.45f) * dt;
                        }
                      }
                    });
 
         // 黑洞视觉表现：
         // 1. 引力透镜空间扭曲
-        ::RenderSystem::AddDistortionSource(pos.x, pos.y, bc.pull_radius * 0.75f, 0.28f);
+        ::RenderSystem::AddDistortionSource(pos.x, pos.y, pullRadius * 0.75f, 0.28f);
 
         // 2. 黑洞核心（深黑水墨圆）
         components::GPUSkillEffect holeCore = {};
@@ -425,7 +471,7 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
         holeCore.velocity = {0.0f, 0.0f};
         holeCore.coreColor = {0.05f, 0.05f, 0.08f, 0.95f}; // 深黑水墨
         holeCore.glowColor = {0.10f, 0.15f, 0.25f, 0.70f};
-        holeCore.radius = bc.pull_radius * 0.35f;
+        holeCore.radius = pullRadius * 0.35f;
         holeCore.sectorAngle = 360.0f;
         holeCore.type = 1.0f; // 核心圆
         holeCore.flags = NoMoreDay::render::skillfx::PackSkillEffectFlags(0u, bc.skill_id);
@@ -437,7 +483,7 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
         holeRing.velocity = {0.0f, 0.0f};
         holeRing.coreColor = {0.40f, 0.85f, 1.00f, 0.90f}; // 淡青
         holeRing.glowColor = {0.75f, 0.95f, 1.00f, 0.80f};
-        holeRing.radius = bc.pull_radius * 0.65f;
+        holeRing.radius = pullRadius * 0.65f;
         holeRing.sectorAngle = 360.0f;
         holeRing.type = 4.0f; // 环形流光
         holeRing.flags = NoMoreDay::render::skillfx::PackSkillEffectFlags(0u, bc.skill_id);
@@ -446,7 +492,7 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
         // 4. 每帧向中心汇聚的水墨吸入粒子
         for (int p_i = 0; p_i < 2; ++p_i) {
           float angle = NoMoreDay::utils::ThreadSafeRandom::GetFloat(0.0f, 360.0f) * DEG2RAD;
-          float spawnDist = NoMoreDay::utils::ThreadSafeRandom::GetFloat(bc.pull_radius * 0.4f, bc.pull_radius);
+          float spawnDist = NoMoreDay::utils::ThreadSafeRandom::GetFloat(pullRadius * 0.4f, pullRadius);
           Vector2 spawnPos = {pos.x + cosf(angle) * spawnDist, pos.y + sinf(angle) * spawnDist};
           Vector2 toHole = Vector2Subtract({pos.x, pos.y}, spawnPos);
           float d = Vector2Length(toHole);
@@ -454,7 +500,7 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
             Vector2 pDir = Vector2Scale(toHole, 1.0f / d);
             components::GPUParticle p;
             p.position = spawnPos;
-            p.velocity = Vector2Scale(pDir, bc.pull_strength * 0.9f);
+            p.velocity = Vector2Scale(pDir, pullStrength * 0.9f);
             p.color = (p_i % 2 == 0) ? Color{195, 248, 245, 220} : Color{26, 26, 26, 200}; // Pale Cyan & Ink Black
             p.lifetime = 0.25f;
             p.maxLifetime = 0.25f;
@@ -470,9 +516,11 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
 
       // 技能2：悬停结束时按需眩晕（深渊边缘 233）
       if (!isBladeBoomerang && bc.stun_on_apex_end && bc.pull_radius > 0.0f) {
-        grid.query({pos.x, pos.y}, bc.pull_radius,
+        const float pullRadius = bc.pull_radius;
+        grid.query({pos.x, pos.y}, pullRadius,
                    [&](entt::entity target, const Position &) {
-                     if (!registry.any_of<EnemyTag>(target) ||
+                     if (!registry.valid(target) ||
+                         !registry.any_of<EnemyTag>(target) ||
                          registry.any_of<KilledTag>(target)) {
                        return;
                      }
@@ -501,17 +549,20 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
     case BoomerangPhase::Returning: {
       // 非法 returnTarget 统一销毁，避免无限飞行
       if (bc.returnTarget != entt::null && !registry.valid(bc.returnTarget)) {
-        s_to_destroy.push_back(entity);
+        queueDestroy(entity);
         break;
       }
       const entt::entity targetEnt =
           registry.valid(bc.returnTarget) ? bc.returnTarget : bc.owner;
       if (!registry.valid(targetEnt) ||
           !registry.all_of<Position>(targetEnt)) {
-        s_to_destroy.push_back(entity);
+        queueDestroy(entity);
         break;
       }
-      const auto &targetPos = registry.get<Position>(targetEnt);
+      Position targetPos{};
+      if (const auto *targetPosPtr = registry.try_get<Position>(targetEnt)) {
+        targetPos = *targetPosPtr;
+      }
 
       if (isBladeBoomerang) {
         MarkReturningKills(registry, entity, bc);
@@ -530,7 +581,7 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
         if (bc.catch_by_owner && registry.valid(bc.owner)) {
           HandleCatch(registry, entity, bc);
         }
-        s_to_destroy.push_back(entity);
+        queueDestroy(entity);
       } else {
         const float speed = (bc.returnSpeed > 0.1f) ? bc.returnSpeed : 600.0f;
         const Vector2 dir = Vector2Scale(toTarget, 1.0f / dist);
@@ -540,9 +591,23 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
       break;
     }
     }
+
+    // 回调可能已销毁当前实体或移除了组件；仅当仍存在时写回局部状态。
+    if (registry.valid(entity)) {
+      if (auto *liveBc = registry.try_get<BoomerangComponent>(entity)) {
+        *liveBc = bc;
+      }
+      if (auto *livePos = registry.try_get<Position>(entity)) {
+        *livePos = pos;
+      }
+      if (auto *liveVel = registry.try_get<Velocity>(entity)) {
+        *liveVel = vel;
+      }
+    }
   }
 
-  for (auto e : s_to_destroy) {
+  for (size_t i = 0; i < destroyCount; ++i) {
+    const entt::entity e = toDestroy[i];
     if (registry.valid(e)) {
       registry.destroy(e);
     }
