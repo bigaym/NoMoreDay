@@ -69,6 +69,16 @@ if(BUILD_TESTING AND NMD_ENABLE_CTEST_INTEGRATION)
         TIMEOUT 1200
     )
 
+    add_test(NAME SkillFrameworkV2Benchmark
+        COMMAND NoMoreDayTests --test-case=*SkillFrameworkV2Benchmark*
+    )
+    set_tests_properties(SkillFrameworkV2Benchmark PROPERTIES
+        LABELS "ci;performance"
+        CONFIGURATIONS "Release;RelWithDebInfo"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        TIMEOUT 300
+    )
+
     add_test(NAME nmd.tests.unit
         COMMAND NoMoreDayTests --test-case=[Unit]*
     )

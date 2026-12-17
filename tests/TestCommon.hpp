@@ -3,6 +3,7 @@
 #include "core/logging/Logger.hpp"
 #include "doctest.h"
 #include "game/systems/item/ItemFactory.hpp" // If TestSetupScope uses it
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 
 #include <cstdint>
@@ -15,7 +16,7 @@
 
 using namespace NoMoreDay;
 
-// 从构建产物强制重载 Modifier Runtime V2 registry。
+// 从构建产物强制重载 Modifier Runtime V3 registry。
 // 该 registry 是进程级单例，可能被其它用例注入的合成数据覆盖；
 // 依赖真实生成数据的用例（地图/怪物适配器、AttributePipeline、怪物词缀行为）
 // 应在用例开始时显式重载，避免受执行顺序影响。
@@ -23,7 +24,7 @@ using namespace NoMoreDay;
 // 失败原因区分“资产缺失”与“解析失败”并各自 WARN 输出，便于在未生成 .bin
 // 的机器上定位；资产缺失时提示先运行生成脚本。
 inline bool ReloadModifierRuntimeFromAsset() {
-  constexpr const char *kAssetPath = "assets/generated/modifier_runtime_v2.bin";
+  constexpr const char *kAssetPath = "assets/generated/modifier_runtime_v3.bin";
   NoMoreDay::ModifierRuntimeRegistry &registry =
       NoMoreDay::ModifierRuntimeRegistry::Get();
 
@@ -31,7 +32,7 @@ inline bool ReloadModifierRuntimeFromAsset() {
   if (!std::filesystem::exists(kAssetPath, ec)) {
     DOCTEST_WARN_MESSAGE(
         false, "modifier runtime asset missing: " << kAssetPath
-               << " (run: python scripts/gen_modifier_runtime_v2.py --build)");
+               << " (run: python scripts/gen_modifier_runtime.py --build)");
     return false;
   }
 
@@ -43,6 +44,12 @@ inline bool ReloadModifierRuntimeFromAsset() {
 
   return true;
 }
+
+// 测试隔离：构造与析构都重载正式 UMR 运行时，避免合成记录污染后续用例。
+struct ModifierRuntimeRestoreGuard {
+  ModifierRuntimeRestoreGuard() { (void)ReloadModifierRuntimeFromAsset(); }
+  ~ModifierRuntimeRestoreGuard() { (void)ReloadModifierRuntimeFromAsset(); }
+};
 
 // RAII Helper for Logger
 struct LoggerScope {
@@ -80,6 +87,7 @@ struct TestSetupScope {
     CombatTelemetry::Get().SetRuntimeEnabled(false);
     StatsSystem::Reset(); // Clear static cache from previous tests
     ResetSkillRegistries();
+    (void)ReloadModifierRuntimeFromAsset();
   }
   ~TestSetupScope() {
     ProcBudgetManager::Get().ResetForTests();
@@ -87,6 +95,7 @@ struct TestSetupScope {
     CombatTelemetry::Get().SetRuntimeEnabled(false);
     StatsSystem::Reset(); // Clean up
     ResetSkillRegistries();
+    (void)ReloadModifierRuntimeFromAsset();
     RestoreSettingsFileIfChanged();
                           // tools::Logger::Shutdown();
   }
@@ -188,5 +197,18 @@ private:
     // LoadFromJson 无返回值：加载失败会静默清空数据表，故显式断言非空防止空跑。
     SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
     CHECK_FALSE(SkillRegistry::Get().GetAllSkills().empty());
+    // 重载权威主动技能表后追加正式扩展技能（1001..2003），保证全量测试可用。
+    std::error_code aux_ec;
+    if (std::filesystem::exists("assets/data/aux_skills.json", aux_ec)) {
+      CHECK(SkillRegistry::Get().LoadAuxSkillsFromJson(
+          "assets/data/aux_skills.json"));
+    }
+    // 状态技能注册表同样为进程级单例，测试注入的 fixture 必须显式清除。
+    StatusSkillRegistry::Get().Clear();
+    std::error_code status_ec;
+    if (std::filesystem::exists("assets/data/status_skills.json", status_ec)) {
+      CHECK(StatusSkillRegistry::Get().LoadFromJson(
+          "assets/data/status_skills.json"));
+    }
   }
 };
