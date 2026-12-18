@@ -1,0 +1,21 @@
+open_status=<Result: 'Success'>
+open_capture=<Result: 'Success'>
+api=GraphicsAPI.OpenGL
+actions=25 draws=13 dispatches=3 clears=2 markers=3
+total_instances=17
+marker event=69 name=ParticleFinalize
+marker event=61 name=ParticleEmit
+marker event=46 name=ParticleUpdate
+draw event=183 name= indices=156 instances=1
+draw event=159 name=glDrawArraysIndirect(<6, 3>) indices=6 instances=3
+draw event=153 name=glDrawArraysIndirect(<6, 3>) indices=6 instances=3
+draw event=117 name= indices=48 instances=1
+draw event=115 name= indices=6 instances=1
+draw event=113 name= indices=432 instances=1
+draw event=111 name= indices=96 instances=1
+draw event=109 name= indices=6 instances=1
+draw event=107 name= indices=432 instances=1
+draw event=105 name= indices=84 instances=1
+draw event=103 name= indices=6 instances=1
+draw event=101 name= indices=432 instances=1
+draw event=99 name= indices=6 instances=1
