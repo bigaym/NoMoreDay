@@ -13,6 +13,7 @@
 #include "game/systems/skill/AreaFieldDeliverySystem.hpp"
 #include "game/systems/skill/ChainBranchDeliverySystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
+#include "engine/render/GPUSkillEffectSystem.hpp"
 #include <cstdint>
 #include <type_traits>
 #include <vector>
@@ -118,6 +119,9 @@ TEST_CASE("[Integration] ChainAndBounce - ChainBranch Jumps Nearest Unvisited En
 
   const auto carrier = MakeChainCarrier(registry, 100.0f, 100.0f, player, start,
                                         3, 50.0f, 0.3f);
+  // 使用唯一施法 ID 过滤本用例提交的视觉事件，避免与其他用例的暂存事件混淆。
+  constexpr uint64_t kChainContractCastId = 0xC4A1'0001ull;
+  registry.get<ChainBranchComponent>(carrier).cast_id = kChainContractCastId;
   grid.rebuild(registry.view<Position>(), registry);
 
   ChainBranchDeliverySystem::Update(registry, grid, 0.016f);
@@ -143,6 +147,21 @@ TEST_CASE("[Integration] ChainAndBounce - ChainBranch Jumps Nearest Unvisited En
   CHECK(FindAilment(registry, nearEnemy, AilmentType::Shock) != nullptr);
   CHECK(FindAilment(registry, nearEnemy2, AilmentType::Shock) != nullptr);
   CHECK(FindAilment(registry, farEnemy, AilmentType::Shock) == nullptr);
+
+  // 契约：每一跳都提交一条可观测的视觉事件，半径取实际搜索半径，
+  // 持续时间取命中异常的真实生命周期，供渲染层按真实数值驱动图层。
+  size_t chainEventCount = 0;
+  for (const auto &vfx :
+       systems::GPUSkillEffectSystem::Get().GetStagedSkillEventsForTesting()) {
+    if (vfx.castId != kChainContractCastId) {
+      continue;
+    }
+    ++chainEventCount;
+    CHECK(vfx.skillId == kChainTestSkillId);
+    CHECK(vfx.radius == doctest::Approx(50.0f));
+    CHECK(vfx.duration > 0.0f);
+  }
+  CHECK(chainEventCount == 3);
 
   // 整条连锁完成后销毁载体实体，避免链结束后残留空壳实体。
   CHECK_FALSE(registry.valid(carrier));
@@ -304,6 +323,11 @@ TEST_CASE("[Integration] ChainAndBounce - SkyfallImpact Uint32 Field Id and Trig
   REQUIRE(skill2002 != nullptr);
   REQUIRE(skill2003 != nullptr);
 
+  // 2002 的倍率与异常持续时间属于内容调优值；测试使用独立固定期望，
+  // 不读取被测数据源，避免解析器漏读时测试与数据一同通过。
+  constexpr float kExpected2002DamageMult = 0.4f;
+  constexpr float kExpected2002AilmentDuration = 1.6f;
+
   // 真实 1005 -> 2001 -> 2002/2003 数据参数
   const auto &p1005 = skill1005->data_driven_profile;
   CHECK(p1005.delivery_kind == DataDrivenDeliveryKind::Skyfall);
@@ -327,10 +351,10 @@ TEST_CASE("[Integration] ChainAndBounce - SkyfallImpact Uint32 Field Id and Trig
   CHECK(p2002.radius == doctest::Approx(120.0f));
   CHECK(p2002.duration == doctest::Approx(3.0f));
   CHECK(p2002.tick_interval == doctest::Approx(0.5f));
-  CHECK(p2002.damage_mult == doctest::Approx(0.5f));
+  CHECK(p2002.damage_mult == doctest::Approx(kExpected2002DamageMult));
   CHECK(p2002.ailment_type == static_cast<uint8_t>(AilmentType::Ignite));
   CHECK(p2002.ailment_stacks == 1);
-  CHECK(p2002.ailment_duration == doctest::Approx(2.0f));
+  CHECK(p2002.ailment_duration == doctest::Approx(kExpected2002AilmentDuration));
 
   const auto &p2003 = skill2003->data_driven_profile;
   CHECK(p2003.delivery_kind == DataDrivenDeliveryKind::Nova);

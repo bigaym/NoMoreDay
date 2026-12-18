@@ -21,6 +21,8 @@
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
+#include "game/foundation/stats/EntityModifierState.hpp"
+#include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/combat/EffectSystem.hpp"
 #include "game/systems/combat/MovementStanceSystem.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
@@ -31,6 +33,19 @@
 #include "game/systems/skill/SkillStatusService.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/ProjectileSystem.hpp"
+#include "game/systems/combat/VisualFXSystem.hpp"
+#include "game/systems/vfx/GhostSystem.hpp"
+#include "game/systems/vfx/VFXSequencerSystem.hpp"
+
+#include "engine/vfx/VFXPlayerComponent.hpp"
+#include "engine/vfx/VFXSequenceManager.hpp"
+#include "engine/render/MaterialManager.hpp"
+
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#endif
 
 #include <algorithm>
 #include <array>
@@ -68,6 +83,10 @@ static_assert(kSampleFrames % kSampleRounds == 0);
 const std::array<uint32_t, kFormalStatusCount> kFormalStatusIds = {
     3001u, 3002u, 3003u, 3004u, 3005u, 3006u, 3008u};
 
+// 合成状态与触发规则使用正式数据尚未占用的高段 ID，避免与资源文件冲突。
+constexpr uint32_t kSyntheticStatusIdBase = 3900u;
+constexpr uint32_t kSyntheticRuleIdBase = 9501u;
+
 const std::array<uint32_t, 13> kFormalAuxSkillIds = {
     1001u, 1002u, 1003u, 1004u, 1005u, 1006u, 1007u,
     1008u, 1009u, 1010u, 2001u, 2002u, 2003u};
@@ -75,7 +94,7 @@ const std::array<uint32_t, 13> kFormalAuxSkillIds = {
 std::vector<uint32_t> AllFixtureStatusIds() {
   std::vector<uint32_t> ids(kFormalStatusIds.begin(), kFormalStatusIds.end());
   for (int i = 0; i < kSyntheticStatusCount; ++i) {
-    ids.push_back(static_cast<uint32_t>(3011 + i));
+    ids.push_back(kSyntheticStatusIdBase + static_cast<uint32_t>(i));
   }
   return ids;
 }
@@ -85,8 +104,9 @@ std::vector<uint32_t> AllFixtureStatusIds() {
 std::string BuildSyntheticStatusesJson() {
   std::ostringstream out;
   for (int i = 0; i < kSyntheticStatusCount; ++i) {
-    const uint32_t id = 3011u + static_cast<uint32_t>(i);
-    const uint32_t rule_id = 9101u + static_cast<uint32_t>(i);
+    const uint32_t id = kSyntheticStatusIdBase + static_cast<uint32_t>(i);
+    const uint32_t rule_id =
+        kSyntheticRuleIdBase + static_cast<uint32_t>(i);
     if (i > 0) {
       out << ",";
     }
@@ -968,4 +988,345 @@ TEST_CASE("[Performance] SkillFrameworkV2Benchmark - Attribute pipeline UMR v3 r
                 "dynamic MissingHpPercent did not increase damage multiplier");
 }
 
+namespace skill_framework_v2_benchmark_detail {
+
+// Stage 5.4 压力场景：32 槽状态容量 + 持续技能施放 + 高频事件与 VFX 提交。
+// 持续 kStressFrames 帧（30 秒 @60Hz 的等效帧数），断言实体/组件容量稳定、
+// 工作集无持续增长、状态容量未溢出且 VFX 播放器全部回收。
+constexpr int kStressSyntheticCount = 25;
+constexpr int kStressFrames = 1800;
+constexpr int kStressCastInterval = 2;
+constexpr size_t kStressMaxVfxPlayers = 64;
+
+// 与夹具共用正式光环链路，仅把基准专用状态扩到 25 条，使 7 条正式状态 + 25 条
+// 基准状态恰好占满 SkillStatusComponent 的 32 个槽位。
+std::string BuildStressStatusesJson() {
+  std::ostringstream out;
+  for (int i = 0; i < kStressSyntheticCount; ++i) {
+    const uint32_t id = kSyntheticStatusIdBase + static_cast<uint32_t>(i);
+    const uint32_t rule_id = kSyntheticRuleIdBase + static_cast<uint32_t>(i);
+    if (i > 0) {
+      out << ",";
+    }
+    out << "{\"id\":" << id << ",\"key\":\"status_benchmark_stress_"
+        << id << "\",\"name_key\":\"Benchmark Stress Status " << id
+        << "\",\"category\":\"EquipmentAffix\",\"is_debuff\":false,"
+        << "\"default_duration\":-1.0,\"max_stacks\":1,"
+        << "\"stack_policy\":\"RefreshOnly\",\"modifier_record_ids\":[],"
+        << "\"triggers\":[{\"rule_id\":" << rule_id
+        << ",\"listen_event\":\"OnSkillHit\",\"action\":\"ModifyStatusStacks\","
+        << "\"base_chance\":1.0,\"internal_cooldown\":0.0,"
+        << "\"target_status_skill_id\":" << id
+        << ",\"status_stack_delta\":1,\"target_mode\":\"Self\"}],"
+        << "\"mechanisms\":[";
+    if (i < 14) {
+      const uint32_t mechanism_id = id * 100u + 1u;
+      out << "{\"mechanism_id\":" << mechanism_id
+          << ",\"kind\":\"PeriodicPulse\",\"interval\":1.0,"
+          << "\"decay_delay\":0.0,\"max_stacks\":1,"
+          << "\"target_status_skill_id\":" << id << ","
+          << "\"target_mode\":\"Self\",\"faction\":\"Any\"}";
+    }
+    out << "]}";
+  }
+  return out.str();
+}
+
+void LoadStressStatusRegistry() {
+  std::ifstream in("assets/data/status_skills.json", std::ios::binary);
+  REQUIRE_MESSAGE(in.is_open(), "failed to open assets/data/status_skills.json");
+  std::string jsonText((std::istreambuf_iterator<char>(in)),
+                       std::istreambuf_iterator<char>());
+  const size_t arrayEnd = jsonText.rfind(']');
+  REQUIRE_MESSAGE(arrayEnd != std::string::npos,
+                  "status_skills.json missing status array terminator");
+  jsonText.insert(arrayEnd, "," + BuildStressStatusesJson());
+  const std::filesystem::path combinedPath =
+      std::filesystem::temp_directory_path() /
+      "nmd_skill_v2_stress_statuses.json";
+  {
+    std::ofstream out(combinedPath, std::ios::binary | std::ios::trunc);
+    REQUIRE_MESSAGE(out.is_open(), "failed to create stress status file");
+    out.write(jsonText.data(), static_cast<std::streamsize>(jsonText.size()));
+    REQUIRE_MESSAGE(out.good(), "failed to write stress status file");
+  }
+  const bool loaded =
+      StatusSkillRegistry::Get().LoadFromJson(combinedPath.string());
+  std::error_code ec;
+  std::filesystem::remove(combinedPath, ec);
+  REQUIRE_MESSAGE(loaded, "failed to load stress status registry");
+}
+
+std::vector<uint32_t> StressStatusIds() {
+  std::vector<uint32_t> ids(kFormalStatusIds.begin(), kFormalStatusIds.end());
+  for (int i = 0; i < kStressSyntheticCount; ++i) {
+    ids.push_back(kSyntheticStatusIdBase + static_cast<uint32_t>(i));
+  }
+  return ids;
+}
+
+// 读取进程工作集（字节），用于判断长时间运行是否存在持续内存增长。
+size_t CurrentWorkingSetBytes() {
+  PROCESS_MEMORY_COUNTERS_EX counters{};
+  if (K32GetProcessMemoryInfo(GetCurrentProcess(),
+                              reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(
+                                  &counters),
+                              sizeof(counters)) == 0) {
+    return 0;
+  }
+  return static_cast<size_t>(counters.WorkingSetSize);
+}
+
+} // namespace skill_framework_v2_benchmark_detail
+
+TEST_CASE("SkillFrameworkV2 Benchmark - status 32 slot stress [Performance]") {
+  using namespace skill_framework_v2_benchmark_detail;
+  SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
+  REQUIRE_MESSAGE(
+      SkillRegistry::Get().LoadAuxSkillsFromJson("assets/data/aux_skills.json"),
+      "failed to load auxiliary skills for stress scenario");
+  LoadStressStatusRegistry();
+  for (const uint32_t statusId : StressStatusIds()) {
+    REQUIRE_MESSAGE(StatusSkillRegistry::Get().Get(statusId) != nullptr,
+                    "stress status definition missing after load");
+  }
+  SkillBehaviorRegistry::Initialize();
+  CombatEventDispatcher::Init();
+  SkillSystem::InitHooks();
+  REQUIRE_MESSAGE(ReloadModifierRuntimeFromAsset(),
+                  "failed to reload modifier runtime asset");
+
+  entt::registry registry;
+  systems::SpatialHashGrid grid(128, 128, 32.0f);
+  SharedContext sharedContext;
+  sharedContext.registry = &registry;
+  sharedContext.spatialGrid = &grid;
+  registry.ctx().emplace<SharedContext *>(&sharedContext);
+
+  const entt::entity player = registry.create();
+  registry.emplace<Position>(player, 0.0f, 0.0f);
+  registry.emplace<PlayerTag>(player);
+  registry.emplace<CombatStats>(player);
+  registry.emplace<HealthComponent>(player, 1000.0f, 1000.0f);
+  registry.emplace<PlayerStats>(player);
+  AddLegendaryGear(registry, player);
+  AddLegacyBuffs(registry, player);
+  for (const uint32_t statusId : StressStatusIds()) {
+    ApplyStatus(registry, player, statusId);
+  }
+  CapabilityAssembler::Rebuild(registry, player);
+  const auto *statuses = registry.try_get<SkillStatusComponent>(player);
+  REQUIRE_MESSAGE(statuses != nullptr, "stress player status component missing");
+  REQUIRE_MESSAGE(static_cast<int>(statuses->ClampedCount()) ==
+                      static_cast<int>(StressStatusIds().size()),
+                  "stress fixture did not fill all status slots");
+
+  constexpr int kStressMonsterCount = 500;
+  std::array<entt::entity, kStressMonsterCount> monsters{};
+  for (int i = 0; i < kStressMonsterCount; ++i) {
+    const entt::entity monster = registry.create();
+    monsters[static_cast<size_t>(i)] = monster;
+    registry.emplace<Position>(monster, static_cast<float>((i % 20) * 40) - 380.0f,
+                               static_cast<float>((i / 20) * 36) - 180.0f);
+    registry.emplace<EnemyTag>(monster);
+    registry.emplace<HealthComponent>(monster, 100000.0f, 100000.0f);
+    auto &stats = registry.emplace<CombatStats>(monster);
+    stats.health = 100000.0f;
+    stats.max_health = 100000.0f;
+  }
+  grid.rebuild(registry.view<Position>(), registry);
+
+  auto &sequenceManager = NoMoreDay::vfx::VFXSequenceManager::Get();
+  sequenceManager.Shutdown();
+  sequenceManager.Initialize();
+  sequenceManager.LoadFromJson("assets/vfx");
+
+  const size_t baselineEntities = registry.storage<entt::entity>().size();
+  const size_t baselineStatusStorage =
+      registry.storage<SkillStatusComponent>().size();
+  const size_t baselineExecutionStorage =
+      registry.storage<SkillExecution>().size();
+  const size_t baselineVfxStorage =
+      registry.storage<NoMoreDay::vfx::VFXPlayerComponent>().size();
+  const size_t baselineWorkingSet = CurrentWorkingSetBytes();
+  // 记录基准实体集合，压力结束后据此回收施法临时实体并验证无残留。
+  std::vector<entt::entity> baselineEntitySet;
+  baselineEntitySet.reserve(baselineEntities);
+  for (const auto [entity] : registry.storage<entt::entity>().each()) {
+    baselineEntitySet.push_back(entity);
+  }
+  const int sequenceCount = sequenceManager.GetSequenceCount();
+
+  int castCount = 0;
+  int vfxSubmitCount = 0;
+  size_t steadyMaxEntities = 0;
+  size_t steadyMinEntities = static_cast<size_t>(-1);
+  std::vector<entt::entity> pendingVfxEntities;
+  int eventCount = 0;
+  size_t peakVfxPlayers = 0;
+  size_t peakWorkingSet = baselineWorkingSet;
+  const auto castIds = kFormalAuxSkillIds;
+  for (int frame = 0; frame < kStressFrames; ++frame) {
+    ProcBudgetManager::Get().BeginFrame(kDt);
+    MovementStanceSystem::Update(registry, kDt);
+    StatsSystem::UpdateBuffs(registry, kDt);
+    systems::EffectSystem::update(registry, kDt);
+    systems::PassiveMechanismSystem::Update(registry, kDt);
+    CapabilityAssembler::ProcessDirtyEntities(registry);
+    StatsSystem::UpdateDynamicWatches(registry, kDt);
+    StatsSystem::update(registry);
+    ProcEngine::UpdateCooldowns(registry, kDt);
+    SkillSystem::Update(registry, grid, kDt);
+    // 生产帧序列中的弹道/残影/视觉特效寿命系统，负责回收施法产生的临时实体。
+    ProjectileSystem::Update(registry, grid, kDt);
+    NoMoreDay::systems::GhostSystem::Update(registry, kDt);
+    systems::VisualFXSystem::Update(registry, kDt);
+    NoMoreDay::vfx::VFXSequencerSystem::Update(registry, kDt);
+
+    // 高频 VFX 提交：按 13 条技能对应的序列轮转，模拟命中特效的播放与回收。
+    if (frame % 5 == 0 && sequenceCount > 0) {
+      const int sequenceId =
+          (vfxSubmitCount * 7) % sequenceCount; // 与 1001..1010/2001..2003 轮转对齐
+      const auto *sequence = sequenceManager.GetSequence(sequenceId);
+      if (sequence != nullptr) {
+        const entt::entity vfxEntity = registry.create();
+        NoMoreDay::vfx::VFXPlayerComponent vfxPlayer = {};
+        vfxPlayer.sequenceId = sequenceId;
+        vfxPlayer.elapsed = 0.0f;
+        vfxPlayer.nextEventIdx = 0;
+        vfxPlayer.target = player;
+        vfxPlayer.loop = false;
+        vfxPlayer.active = true;
+        registry.emplace<NoMoreDay::vfx::VFXPlayerComponent>(vfxEntity, vfxPlayer);
+        pendingVfxEntities.push_back(vfxEntity);
+        ++vfxSubmitCount;
+      }
+    }
+    // 播放结束的 VFX 播放器由序列系统摘除组件，这里回收其宿主实体。
+    for (size_t i = 0; i < pendingVfxEntities.size();) {
+      const entt::entity vfxEntity = pendingVfxEntities[i];
+      if (!registry.valid(vfxEntity) ||
+          !registry.all_of<NoMoreDay::vfx::VFXPlayerComponent>(vfxEntity)) {
+        if (registry.valid(vfxEntity)) {
+          registry.destroy(vfxEntity);
+        }
+        pendingVfxEntities[i] = pendingVfxEntities.back();
+        pendingVfxEntities.pop_back();
+        continue;
+      }
+      ++i;
+    }
+
+    // 高频技能施放：13 条正式辅助技能轮转，覆盖 1001..1010 / 2001..2003 的
+    // vfx_id 发射链路；目标为存活的压力怪物，避免无效施放被丢弃。
+    if (frame % kStressCastInterval == 0) {
+      const uint32_t skillId =
+          castIds[static_cast<size_t>(castCount) % castIds.size()];
+      entt::entity target = monsters[static_cast<size_t>(castCount) %
+                                     kStressMonsterCount];
+      if (!registry.valid(target)) {
+        target = monsters[0];
+      }
+      if (SkillSystem::TriggerCast(registry, player, skillId, target,
+                                   Vector2{0.0f, 0.0f}, 1, 1.0f)) {
+        ++castCount;
+      }
+    }
+
+    const CombatEvent hit = CombatEventFactory::CreateSkillHit(
+        player, monsters[static_cast<size_t>(frame) % kStressMonsterCount],
+        1u, Tag::Hit | Tag::Melee, false);
+    CombatEventDispatcher::Dispatch(registry, hit);
+    ++eventCount;
+
+    peakVfxPlayers = std::max(
+        peakVfxPlayers, registry.view<NoMoreDay::vfx::VFXPlayerComponent>().size());
+    if (frame % 60 == 0) {
+      peakWorkingSet = std::max(peakWorkingSet, CurrentWorkingSetBytes());
+      // 预热 300 帧后开始采样实体规模，用稳态波动幅度判断是否持续增长。
+      if (frame >= 300) {
+        const size_t alive = registry.storage<entt::entity>().size();
+        steadyMaxEntities = std::max(steadyMaxEntities, alive);
+        steadyMinEntities = std::min(steadyMinEntities, alive);
+      }
+    }
+  }
+
+  const size_t rawFinalEntities = registry.storage<entt::entity>().size();
+  // 统计压力窗口内尚未到期的临时实体（弹道/场地/特效），其规模应有界。
+  size_t transientAlive = 0;
+  for (const auto [entity] : registry.storage<entt::entity>().each()) {
+    if (std::find(baselineEntitySet.begin(), baselineEntitySet.end(), entity) ==
+        baselineEntitySet.end()) {
+      ++transientAlive;
+    }
+  }
+  const size_t finalEntities = registry.storage<entt::entity>().size();
+  const size_t finalStatusStorage = registry.storage<SkillStatusComponent>().size();
+  const size_t finalExecutionStorage = registry.storage<SkillExecution>().size();
+  const size_t finalVfxStorage =
+      registry.storage<NoMoreDay::vfx::VFXPlayerComponent>().size();
+  const size_t finalWorkingSet = CurrentWorkingSetBytes();
+  const auto *finalStatuses = registry.try_get<SkillStatusComponent>(player);
+  REQUIRE_MESSAGE(finalStatuses != nullptr,
+                  "stress player lost status component after run");
+
+  std::stringstream summary;
+  summary << "stress frames=" << kStressFrames << " casts=" << castCount
+          << " vfx_submits=" << vfxSubmitCount << " events=" << eventCount
+          << " peak_vfx=" << peakVfxPlayers
+          << " peak_vfx_budget=" << kStressMaxVfxPlayers
+          << " steady_entities=["
+          << (steadyMinEntities == static_cast<size_t>(-1) ? 0 : steadyMinEntities)
+          << "," << steadyMaxEntities << "]"
+          << " raw_final_entities=" << rawFinalEntities
+          << " transient_alive=" << transientAlive
+          << " entities=" << finalEntities
+          << " status_storage=" << finalStatusStorage
+          << " execution_storage=" << finalExecutionStorage
+          << " vfx_storage=" << finalVfxStorage
+          << " working_set_delta_kb="
+          << ((finalWorkingSet > baselineWorkingSet)
+                  ? (finalWorkingSet - baselineWorkingSet) / 1024
+                  : 0)
+          << " peak_working_set_delta_kb="
+          << ((peakWorkingSet > baselineWorkingSet)
+                  ? (peakWorkingSet - baselineWorkingSet) / 1024
+                  : 0);
+  LOG_WARN("Stage5.4 32-slot status stress: {} "
+           "(>=500 casts, 1800 frames, stable capacity)",
+           summary.str());
+
+  CHECK_MESSAGE(castCount >= 500, "stress scenario produced too few casts");
+  CHECK_MESSAGE(eventCount == kStressFrames,
+                "stress scenario lost combat events");
+  CHECK_MESSAGE(static_cast<int>(finalStatuses->ClampedCount()) ==
+                    static_cast<int>(StressStatusIds().size()),
+                "status capacity changed during stress run");
+  CHECK_MESSAGE(steadyMaxEntities - steadyMinEntities <= 16,
+                "entity count kept growing during steady state");
+  CHECK_MESSAGE(vfxSubmitCount >= 300,
+                "stress scenario produced too few vfx submissions");
+  CHECK_MESSAGE(finalEntities <= steadyMaxEntities + 16,
+                "entity count grew after the steady state window");
+  CHECK_MESSAGE(transientAlive <= 128,
+                "transient entity population exceeded the documented bound");
+  CHECK_MESSAGE(finalStatusStorage == baselineStatusStorage,
+                "status component storage grew during stress run");
+  // 结束瞬间仍在推进的技能执行与特效播放器数量有界，不属于泄漏。
+  CHECK_MESSAGE(finalExecutionStorage <= 8,
+                "skill execution storage leaked during stress run");
+  CHECK_MESSAGE(finalVfxStorage <= kStressMaxVfxPlayers,
+                "vfx player storage leaked during stress run");
+  CHECK_MESSAGE(peakVfxPlayers <= kStressMaxVfxPlayers,
+                "vfx player count exceeded the 64 slot budget");
+  CHECK_MESSAGE(finalWorkingSet <= baselineWorkingSet + (64u * 1024u * 1024u),
+                "working set grew beyond the 64MB tolerance");
+
+  // 显式清空注册表，避免残留的演出实体在注册表析构时访问已销毁的服务。
+  registry.clear();
+  // 与 GameplayState::Shutdown 对齐，先于进程静态析构释放渲染侧单例资源。
+  NoMoreDay::vfx::VFXSequenceManager::Get().Shutdown();
+  render::MaterialManager::Get().Shutdown();
+}
 } // namespace NoMoreDay::tests

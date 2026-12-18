@@ -10,6 +10,11 @@
 
 using namespace NoMoreDay;
 
+// 物品二进制 v4：新增 granted_active_skill_id，同时保持读取 v2/v3 旧档。
+static_assert(ITEM_STORE_BINARY_VERSION == 4, "Item store binary version must be 4.");
+static_assert(ITEM_STORE_MIN_READABLE_VERSION == 2,
+              "Item store must keep reading v2 saves.");
+
 TEST_CASE("[Unit] ItemPersistenceCodec - CRC32 Calculation") {
   SUBCASE("Null and empty data") {
     CHECK(calculateCrc32(nullptr, 0) == 0);
@@ -790,8 +795,18 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Legacy v2 Compatibility") {
 
   std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
   REQUIRE(ItemPersistenceCodec::encodeStore(store, out));
-  const std::string v3Bytes = out.str();
+  const std::string v4Bytes = out.str();
 
+  auto stripGrantedField = [](uint32_t type, std::vector<uint8_t> &payload) {
+    if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+      REQUIRE(payload.size() >= 4);
+      // v4 在 status_skill_ids 后追加 4 字节 granted_active_skill_id（未授予为哨兵）。
+      const uint32_t trailing = INVALID_SKILL_ID;
+      REQUIRE(std::memcmp(payload.data() + payload.size() - 4, &trailing,
+                          sizeof(trailing)) == 0);
+      payload.resize(payload.size() - 4);
+    }
+  };
   auto stripStatusField = [](uint32_t type, std::vector<uint8_t> &payload) {
     if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
       REQUIRE(payload.size() >= 4);
@@ -803,6 +818,24 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Legacy v2 Compatibility") {
     }
   };
 
+  // v3 旧档：缺少 granted_active_skill_id，读档补 INVALID_SKILL_ID。
+  const std::string v3Bytes = RewriteItemStoreSections(
+      v4Bytes, 3, [&](uint32_t type, std::vector<uint8_t> &payload) {
+        stripGrantedField(type, payload);
+      });
+  {
+    std::stringstream in(v3Bytes, std::ios::in | std::ios::binary);
+    ItemStore restored;
+    REQUIRE(ItemPersistenceCodec::decodeStore(in, restored));
+    auto *restoredSide = restored.getSideTableMutable(handle);
+    REQUIRE(restoredSide != nullptr);
+    CHECK(restoredSide->modifier_record_ids ==
+          std::vector<uint32_t>{1000001u, 3000001u});
+    CHECK(restoredSide->status_skill_ids.empty());
+    CHECK(restoredSide->granted_active_skill_id == INVALID_SKILL_ID);
+  }
+
+  // v2 旧档：同时缺少 status_skill_ids 与 granted_active_skill_id。
   const std::string v2Bytes = RewriteItemStoreSections(
       v3Bytes, 2, [&](uint32_t type, std::vector<uint8_t> &payload) {
         stripStatusField(type, payload);
@@ -816,6 +849,88 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Legacy v2 Compatibility") {
   CHECK(restoredSide->modifier_record_ids ==
         std::vector<uint32_t>{1000001u, 3000001u});
   CHECK(restoredSide->status_skill_ids.empty());
+  CHECK(restoredSide->granted_active_skill_id == INVALID_SKILL_ID);
+}
+
+TEST_CASE("[Unit] ItemPersistence - GrantedActiveSkillId v4 Round-Trip") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  ItemStorageService service;
+  constexpr uint32_t kBaseId = 1001;
+
+  ItemInstance proto{};
+  proto.baseId = kBaseId;
+  proto.instanceId = 8301;
+  const ItemHandle hValid = service.getStoreMutable().create(proto);
+  proto.instanceId = 8302;
+  const ItemHandle hZero = service.getStoreMutable().create(proto);
+  proto.instanceId = 8303;
+  const ItemHandle hOutOfRange = service.getStoreMutable().create(proto);
+  REQUIRE(hValid);
+  REQUIRE(hZero);
+  REQUIRE(hOutOfRange);
+
+  service.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}, hValid);
+  service.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 1}, hZero);
+  service.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 2},
+                         hOutOfRange);
+
+  ItemSideTableData validSide;
+  validSide.granted_active_skill_id = 1305u;
+  CHECK_FALSE(validSide.empty());
+  service.getStoreMutable().setSideTable(hValid, validSide);
+
+  // 未授予（INVALID_SKILL_ID）与超出 1000..1999 的非法值均非有效授予；写盘统一落哨兵。
+  ItemSideTableData unsetSide;
+  unsetSide.status_skill_ids = {3001u};
+  unsetSide.granted_active_skill_id = INVALID_SKILL_ID;
+  CHECK_FALSE(unsetSide.empty());
+  service.getStoreMutable().setSideTable(hZero, unsetSide);
+
+  ItemSideTableData outOfRangeSide;
+  outOfRangeSide.status_skill_ids = {3001u};
+  outOfRangeSide.granted_active_skill_id = 2600u;
+  CHECK_FALSE(outOfRangeSide.empty());
+  service.getStoreMutable().setSideTable(hOutOfRange, outOfRangeSide);
+
+  std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
+  REQUIRE(ItemPersistenceCodec::encode(service, out, nullptr,
+                                       ContainerDirtyFlags::All));
+
+  ItemStorageService restored;
+  out.seekg(0, std::ios::beg);
+  REQUIRE(ItemPersistenceCodec::decode(out, restored));
+
+  const auto *restoredValid = restored.getStore().getSideTable(hValid);
+  REQUIRE(restoredValid != nullptr);
+  CHECK(restoredValid->granted_active_skill_id == 1305u);
+
+  const auto *restoredUnset = restored.getStore().getSideTable(hZero);
+  REQUIRE(restoredUnset != nullptr);
+  CHECK(restoredUnset->granted_active_skill_id == INVALID_SKILL_ID);
+  CHECK_FALSE(restoredUnset->empty());
+
+  const auto *restoredOutOfRange =
+      restored.getStore().getSideTable(hOutOfRange);
+  REQUIRE(restoredOutOfRange != nullptr);
+  CHECK(restoredOutOfRange->granted_active_skill_id == INVALID_SKILL_ID);
+  CHECK_FALSE(restoredOutOfRange->empty());
+
+  // operator== 纳入该字段，clear() 复位为 INVALID_SKILL_ID 哨兵。
+  ItemSideTableData equalSide;
+  equalSide.granted_active_skill_id = 1305u;
+  CHECK(equalSide == *restoredValid);
+  ItemSideTableData differingSide = equalSide;
+  differingSide.granted_active_skill_id = 1306u;
+  CHECK(differingSide != *restoredValid);
+
+  auto *restoredValidMutable =
+      restored.getStoreMutable().getSideTableMutable(hValid);
+  REQUIRE(restoredValidMutable != nullptr);
+  restoredValidMutable->clear();
+  CHECK(restoredValidMutable->granted_active_skill_id == INVALID_SKILL_ID);
+  CHECK(restoredValidMutable->empty());
 }
 
 TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Corrupted v3 Rejected") {
@@ -841,9 +956,10 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Corrupted v3 Rejected") {
         validBytes, ITEM_STORE_BINARY_VERSION,
         [](uint32_t type, std::vector<uint8_t> &payload) {
           if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
-            REQUIRE(payload.size() >= 4);
-            // 去掉最后一个 status id，但保留计数 2，模拟段内截断。
-            payload.resize(payload.size() - 4);
+            REQUIRE(payload.size() >= 16);
+            // 尾部布局：status0, status1, granted, 计数；计数位于倒数第 4 字节之前。
+            // 删除最后一个 status id，但保留计数 2，模拟段内截断。
+            payload.erase(payload.end() - 8, payload.end() - 4);
           }
         });
     std::stringstream in(truncated, std::ios::in | std::ios::binary);
@@ -856,10 +972,10 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Corrupted v3 Rejected") {
         validBytes, ITEM_STORE_BINARY_VERSION,
         [](uint32_t type, std::vector<uint8_t> &payload) {
           if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
-            REQUIRE(payload.size() >= 8);
-            // 定位末尾 2 个 id 前的 uint32 计数并改为 65（超上限）。
+            REQUIRE(payload.size() >= 16);
+            // 尾部布局：计数, status0, status1, granted；计数位于倒数第 16 字节。
             const uint32_t tooMany = 65;
-            std::memcpy(payload.data() + payload.size() - 12, &tooMany,
+            std::memcpy(payload.data() + payload.size() - 16, &tooMany,
                         sizeof(tooMany));
           }
         });

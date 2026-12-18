@@ -40,6 +40,10 @@
 
 using namespace NoMoreDay;
 
+// 角色存档保持 4：unlocked_aux_skills 为可选 JSON 键，旧档缺省为空。
+static_assert(CURRENT_CHARACTER_SAVE_VERSION == 4,
+              "Character save must stay v4; unlocked_aux_skills is optional.");
+
 namespace {
 
 const char *kCapabilityStatusFixture = R"JSON({
@@ -363,12 +367,17 @@ TEST_CASE("[Unit] SaveManagerCapability - progression JSON roundtrip and legacy 
       {3107, TriggerSourceKind::SkillSpec, 88, 2, 10.0f, 6.5f});
   source.timed_skill_statuses.push_back(
       {3108, static_cast<TriggerSourceKind>(200), 99, 1, 3.0f, 2.0f});
+  // v4 可选字段：落盘前排序去重，乱序与重复输入归一到稳定顺序。
+  source.unlocked_aux_skills = {1200u, 1001u, 1200u, 1100u};
 
   const nlohmann::json encoded = SaveManager::BuildProgressionJson(source);
   REQUIRE(encoded.contains("persistent_cooldowns"));
   REQUIRE(encoded.contains("timed_skill_statuses"));
+  REQUIRE(encoded.contains("unlocked_aux_skills"));
   CHECK(encoded.at("persistent_cooldowns").is_array());
   CHECK(encoded.at("timed_skill_statuses").is_array());
+  CHECK(encoded.at("unlocked_aux_skills") ==
+        nlohmann::json::array({1001u, 1100u, 1200u}));
 
   const CharacterSaveData decoded = SaveManager::ParseProgressionJson(encoded);
   CHECK(decoded.header.name == "JsonHero");
@@ -393,16 +402,187 @@ TEST_CASE("[Unit] SaveManagerCapability - progression JSON roundtrip and legacy 
   CHECK(decoded.timed_skill_statuses[1].status_skill_id == 3108u);
   CHECK(static_cast<uint8_t>(decoded.timed_skill_statuses[1].source_kind) ==
         200u);
+  CHECK(decoded.unlocked_aux_skills ==
+        std::vector<uint32_t>{1001u, 1100u, 1200u});
 
   // 旧 v4 存档缺少新字段时视为空向量。
   nlohmann::json legacy = encoded;
   legacy.erase("persistent_cooldowns");
   legacy.erase("timed_skill_statuses");
+  legacy.erase("unlocked_aux_skills");
   const CharacterSaveData legacyDecoded =
       SaveManager::ParseProgressionJson(legacy);
   CHECK(legacyDecoded.persistent_cooldowns.empty());
   CHECK(legacyDecoded.timed_skill_statuses.empty());
+  CHECK(legacyDecoded.unlocked_aux_skills.empty());
   CHECK(legacyDecoded.header.name == "JsonHero");
+}
+
+TEST_CASE("[Unit] SaveManagerCapability - unlocked_aux_skills v4 optional field golden fixture") {
+  TestSetupScope scope;
+
+  // 设计定案 B：角色存档版本保持 4，unlocked_aux_skills 仅作为可选键扩展。
+  CHECK(CURRENT_CHARACTER_SAVE_VERSION == 4u);
+
+  const std::string fixturePath =
+      "tests/fixtures/saves/legacy_v4_missing_unlocked_aux_skills.json";
+  std::ifstream fixtureStream(fixturePath);
+  REQUIRE(fixtureStream.is_open());
+  nlohmann::json legacyJson;
+  fixtureStream >> legacyJson;
+  REQUIRE_FALSE(legacyJson.contains("unlocked_aux_skills"));
+
+  // 1) 读档：缺字段的旧 v4 黄金存档按空集合无损加载，版本保持 4。
+  const CharacterSaveData legacy =
+      SaveManager::ParseProgressionJson(legacyJson);
+  CHECK(legacy.header.version == 4u);
+  CHECK(legacy.header.name == "LegacyV4Hero");
+  CHECK(legacy.header.level == 12);
+  CHECK(legacy.unlocked_aux_skills.empty());
+
+  // 2) 写回：新字段恒定写出（空集合为 []），版本保持 v5。
+  const nlohmann::json rewritten = SaveManager::BuildProgressionJson(legacy);
+  REQUIRE(rewritten.contains("unlocked_aux_skills"));
+  CHECK(rewritten.at("unlocked_aux_skills").is_array());
+  CHECK(rewritten.at("unlocked_aux_skills").empty());
+  CHECK(rewritten.at("header").at("version") == 4);
+
+  // 3) 再加载：写回后的 v5 存档仍可读取，集合仍为空。
+  const CharacterSaveData reloaded =
+      SaveManager::ParseProgressionJson(rewritten);
+  CHECK(reloaded.header.version == 4u);
+  CHECK(reloaded.unlocked_aux_skills.empty());
+  CHECK(reloaded.header.name == legacy.header.name);
+
+  // 4) CharacterSaveData::to_json/from_json 直达路径同样宽容缺键。
+  nlohmann::json dtoJson;
+  {
+    CharacterSaveData dto;
+    dto.header.name = "DtoHero";
+    nlohmann::to_json(dtoJson, dto);
+    REQUIRE(dtoJson.contains("unlocked_aux_skills"));
+  }
+  dtoJson.erase("unlocked_aux_skills");
+  CharacterSaveData dtoDecoded;
+  nlohmann::from_json(dtoJson, dtoDecoded);
+  CHECK(dtoDecoded.header.name == "DtoHero");
+  CHECK(dtoDecoded.unlocked_aux_skills.empty());
+  nlohmann::json dtoRewrite;
+  nlohmann::to_json(dtoRewrite, dtoDecoded);
+  REQUIRE(dtoRewrite.contains("unlocked_aux_skills"));
+  CHECK(dtoRewrite.at("unlocked_aux_skills").empty());
+
+  // 5) 二进制真实路径：缺键旧档 -> 读档 -> 写回 -> 再加载。
+  const std::string saveDirectory = "build/test_saves_aux_golden";
+  constexpr int slot = 91;
+  std::error_code ec;
+  std::filesystem::create_directories(saveDirectory, ec);
+  CleanupSaveFiles(saveDirectory, slot);
+
+  ItemStorageService storage;
+  WriteRawBinarySave(saveDirectory, slot, legacyJson, storage);
+
+  tf::Executor executor;
+  SaveManager saveManager;
+  saveManager.Initialize(&executor);
+  saveManager.SetSaveDirectory(saveDirectory);
+  saveManager.SetItemStorageService(&storage);
+
+  entt::registry firstRegistry;
+  REQUIRE(saveManager.loadCharacter(firstRegistry, slot));
+  const entt::entity firstPlayer = FindPlayer(firstRegistry);
+  REQUIRE(firstPlayer != entt::null);
+  CHECK(firstRegistry.get<PlayerName>(firstPlayer).value == "LegacyV4Hero");
+
+  const CharacterSaveData snapshot = saveManager.createSnapshot(firstRegistry);
+  CHECK(snapshot.header.version == 4u);
+  CHECK(snapshot.unlocked_aux_skills.empty());
+
+  auto future = saveManager.saveCharacterAsync(firstRegistry, slot);
+  REQUIRE(future.valid());
+  REQUIRE(future.get());
+
+  // 写回文件的 progression JSON 必须包含 unlocked_aux_skills 键。
+  {
+    const std::string path =
+        saveDirectory + "/slot_" + std::to_string(slot) + ".nmd";
+    std::ifstream in(path, std::ios::binary);
+    REQUIRE(in.is_open());
+    std::stringstream buffer;
+    buffer << in.rdbuf();
+    std::stringstream stream(buffer.str(), std::ios::in | std::ios::binary);
+    ItemStorageService decodedStorage;
+    std::string payload;
+    REQUIRE(ItemPersistenceCodec::decode(stream, decodedStorage, &payload));
+    const nlohmann::json written = nlohmann::json::parse(payload);
+    REQUIRE(written.contains("unlocked_aux_skills"));
+    CHECK(written.at("unlocked_aux_skills").empty());
+    CHECK(written.at("header").at("version") == 4);
+  }
+
+  entt::registry secondRegistry;
+  SaveManager reloadManager;
+  reloadManager.Initialize(&executor);
+  reloadManager.SetSaveDirectory(saveDirectory);
+  ItemStorageService reloadStorage;
+  reloadManager.SetItemStorageService(&reloadStorage);
+  REQUIRE(reloadManager.loadCharacter(secondRegistry, slot));
+  REQUIRE(FindPlayer(secondRegistry) != entt::null);
+  const CharacterSaveData second = reloadManager.createSnapshot(secondRegistry);
+  CHECK(second.header.version == 4u);
+  CHECK(second.unlocked_aux_skills.empty());
+
+  CleanupSaveFiles(saveDirectory, slot);
+}
+
+TEST_CASE("[Unit] SaveManagerCapability - unlocked_aux_skills v4 optional field") {
+  TestSetupScope scope;
+
+  // 乱序且重复的输入在写出时排序去重，保证存档字节稳定。
+  CharacterSaveData source;
+  source.header.name = "AuxHero";
+  source.header.version = CURRENT_CHARACTER_SAVE_VERSION;
+  source.unlocked_aux_skills = {1005u, 1001u, 1005u, 1010u, 1001u};
+
+  const nlohmann::json encoded = SaveManager::BuildProgressionJson(source);
+  REQUIRE(encoded.contains("unlocked_aux_skills"));
+  CHECK(encoded.at("unlocked_aux_skills").is_array());
+  CHECK(encoded.at("unlocked_aux_skills").get<std::vector<uint32_t>>() ==
+        std::vector<uint32_t>{1001u, 1005u, 1010u});
+
+  const CharacterSaveData decoded = SaveManager::ParseProgressionJson(encoded);
+  CHECK(decoded.unlocked_aux_skills ==
+        std::vector<uint32_t>{1001u, 1005u, 1010u});
+
+  // 黄金夹具：旧 v4 缺字段 -> 读档为空 -> 写回仍然 v4 -> 再加载仍为空。
+  nlohmann::json legacy = encoded;
+  legacy.erase("unlocked_aux_skills");
+  const CharacterSaveData legacyDecoded =
+      SaveManager::ParseProgressionJson(legacy);
+  CHECK(legacyDecoded.unlocked_aux_skills.empty());
+  const nlohmann::json rewritten =
+      SaveManager::BuildProgressionJson(legacyDecoded);
+  CHECK(rewritten.at("header").at("version").get<uint32_t>() ==
+        CURRENT_CHARACTER_SAVE_VERSION);
+  REQUIRE(rewritten.contains("unlocked_aux_skills"));
+  CHECK(rewritten.at("unlocked_aux_skills").empty());
+  const CharacterSaveData reloaded = SaveManager::ParseProgressionJson(rewritten);
+  CHECK(reloaded.unlocked_aux_skills.empty());
+
+  // CharacterSaveData 自身的 JSON 路径同步支持该可选字段。
+  const nlohmann::json dtoJson = source;
+  REQUIRE(dtoJson.contains("unlocked_aux_skills"));
+  CHECK(dtoJson.at("unlocked_aux_skills").get<std::vector<uint32_t>>() ==
+        std::vector<uint32_t>{1001u, 1005u, 1010u});
+  const CharacterSaveData dtoDecoded = dtoJson.get<CharacterSaveData>();
+  CHECK(dtoDecoded.unlocked_aux_skills ==
+        std::vector<uint32_t>{1001u, 1005u, 1010u});
+
+  nlohmann::json legacyDto = dtoJson;
+  legacyDto.erase("unlocked_aux_skills");
+  const CharacterSaveData legacyDtoDecoded =
+      legacyDto.get<CharacterSaveData>();
+  CHECK(legacyDtoDecoded.unlocked_aux_skills.empty());
 }
 
 TEST_CASE("[Unit] SaveManagerCapability - createSnapshot filters cooldowns and timed statuses") {

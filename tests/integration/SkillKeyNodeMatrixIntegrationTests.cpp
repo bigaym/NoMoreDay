@@ -27,6 +27,9 @@ inline void InitContext(entt::registry &) {
   CombatEventDispatcher::Clear();
   SkillSystem::ShutdownHooks();
   SkillSystem::InitHooks();
+  // 隔离跨用例全局预算状态：其他用例可能已启动帧并消耗同 ID 实体的令牌桶，
+  // 导致本矩阵在整套测试运行顺序下触发预算被错误拒绝。
+  ProcBudgetManager::Get().ResetForTests();
 }
 
 inline void RunTicks(entt::registry &registry, systems::SpatialHashGrid &grid,

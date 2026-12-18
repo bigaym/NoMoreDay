@@ -35,6 +35,7 @@
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/systems/combat/HealthEdgeEvents.hpp"
 #include "game/systems/item/InventorySystem.hpp"
 #include "game/systems/combat/MovementStanceSystem.hpp"
 #include "game/systems/physics/PhysicsSystem.hpp"
@@ -46,6 +47,7 @@
 #include "game/systems/skill/CapabilityAssembler.hpp"
 #include "game/systems/skill/ChainBranchDeliverySystem.hpp"
 #include "game/systems/skill/DataDrivenSkillExecutor.hpp"
+#include "game/systems/skill/MobilityDeliverySystem.hpp"
 #include "game/systems/skill/OrbitingSentinelDeliverySystem.hpp"
 #include "game/systems/skill/PassiveMechanismSystem.hpp"
 #include "game/systems/skill/PersistentCooldownService.hpp"
@@ -310,7 +312,7 @@ void InitProbe(EventProbe &probe) {
 
 } // namespace
 
-TEST_CASE("[Integration] SkillFrameworkV2 - All 29 event types route from real emitters") {
+TEST_CASE("[Integration] SkillFrameworkV2 - All 30 event types route from real emitters") {
   TestSetupScope scope;
   LoadFormalData();
 
@@ -493,67 +495,169 @@ TEST_CASE("[Integration] SkillFrameworkV2 - All 29 event types route from real e
     CHECK(w.registry.get<HealthComponent>(w.enemy).current < 5000.0f);
   });
 
-  // --- 10 种无发射点事件的合成路由验证 ---
-  auto synthetic = [](CombatEventType event, uint32_t rule_id,
-                      const CombatEvent &evt) {
+  // --- Stage 3：11 种新增/接线事件从真实发射点验证（含关键负向断言） ---
+  // 规则挂在 pick_listener 指定的实体上；分派语义见 ProcEngine 的 evt.source 约定。
+  auto probeOn = [](CombatEventType event, uint32_t rule_id, auto &&pick_listener,
+                    auto &&emit_and_verify, int expected_count = 1) {
     EventProbe w;
     InitProbe(w);
     auto probe_rule =
         MakeTempRule(rule_id, event, TriggerActionKind::CastSkill);
     probe_rule.cast_skill_id = 2002;
-    AddTempRule(w.registry, w.player, probe_rule);
-    const entt::entity &p = w.player;
-    const entt::entity &e = w.enemy;
-    CombatEvent built = evt;
-    switch (event) {
-    case CombatEventType::OnApplyAilment:
-      built = CombatEventFactory::CreateApplyAilment(p, e, AilmentType::Ignite);
-      break;
-    case CombatEventType::OnReceiveAilment:
-      built = CombatEventFactory::CreateReceiveAilment(p, e, AilmentType::Ignite);
-      break;
-    case CombatEventType::OnStun:
-      built = CombatEventFactory::CreateOnStun(p, e, 1.0f);
-      break;
-    case CombatEventType::OnLowHealth:
-      built = CombatEventFactory::CreateOnLowHealth(p, 100.0f, 1000.0f);
-      break;
-    case CombatEventType::OnFullHealth:
-      built = CombatEventFactory::CreateOnFullHealth(p, 1000.0f);
-      break;
-    case CombatEventType::OnManaSpent:
-      built = CombatEventFactory::CreateOnManaSpent(p, 1001, 20.0f);
-      break;
-    case CombatEventType::OnChannelTick:
-      built = CombatEventFactory::CreateChannelTick(p, 1009, Tag::None, 1);
-      break;
-    case CombatEventType::OnDash:
-      built = CombatEventFactory::CreateOnDash(p, 1001, 100.0f);
-      break;
-    case CombatEventType::OnGoldPickup:
-      built = CombatEventFactory::CreateGoldPickup(p, 10.0f);
-      break;
-    case CombatEventType::OnSummon:
-      built = CombatEventFactory::CreateOnSummon(p, e, 1008);
-      break;
-    default:
-      FAIL("unexpected synthetic event type");
-      break;
-    }
-    CombatEventDispatcher::Dispatch(w.registry, built);
-    CHECK(CountExecutions(w.registry, 2002) == 1);
+    AddTempRule(w.registry, pick_listener(w), probe_rule);
+    emit_and_verify(w);
+    CHECK(CountExecutions(w.registry, 2002) == expected_count);
+  };
+  const auto listener_player = [](EventProbe &w) { return w.player; };
+  const auto listener_enemy = [](EventProbe &w) { return w.enemy; };
+
+  const auto apply_ailment = [](EventProbe &w, AilmentType type) {
+    REQUIRE(systems::AilmentRegistry::Get().EnsureLoaded());
+    systems::AilmentApplyRequest request{};
+    request.ailment = type;
+    request.source = w.player;
+    request.magnitude = 10.0f;
+    request.duration = 3.0f;
+    request.stacks = 1;
+    request.source_skill_id = 1001;
+    REQUIRE(systems::AilmentApplier::Apply(w.registry, w.enemy, request));
   };
 
-  synthetic(CombatEventType::OnApplyAilment, 9201, CombatEvent{});
-  synthetic(CombatEventType::OnReceiveAilment, 9202, CombatEvent{});
-  synthetic(CombatEventType::OnStun, 9203, CombatEvent{});
-  synthetic(CombatEventType::OnLowHealth, 9204, CombatEvent{});
-  synthetic(CombatEventType::OnFullHealth, 9205, CombatEvent{});
-  synthetic(CombatEventType::OnManaSpent, 9206, CombatEvent{});
-  synthetic(CombatEventType::OnChannelTick, 9207, CombatEvent{});
-  synthetic(CombatEventType::OnDash, 9208, CombatEvent{});
-  synthetic(CombatEventType::OnGoldPickup, 9209, CombatEvent{});
-  synthetic(CombatEventType::OnSummon, 9210, CombatEvent{});
+  // OnResourceGained：真实剑意获取出口；满值增量 0 时不发射。
+  probeAndExpect(CombatEventType::OnResourceGained, 9201, [](EventProbe &w) {
+    auto &intent = w.registry.emplace<SwordIntentComponent>(w.player);
+    intent.stacks = 0;
+    intent.max_stacks = 5;
+    REQUIRE(SkillSystem::GainSwordIntent(w.registry, w.player, 3, 1001));
+  });
+  probeAndExpect(CombatEventType::OnResourceGained, 9211, [](EventProbe &w) {
+    auto &intent = w.registry.emplace<SwordIntentComponent>(w.player);
+    intent.stacks = 5;
+    intent.max_stacks = 5;
+    CHECK_FALSE(SkillSystem::GainSwordIntent(w.registry, w.player, 3, 1001));
+  }, 0);
+
+  // OnApplyAilment：真实异常施加出口，source=施加者、规则挂在施加者上。
+  probeAndExpect(CombatEventType::OnApplyAilment, 9202, [&](EventProbe &w) {
+    apply_ailment(w, AilmentType::Ignite);
+  });
+  // OnReceiveAilment：source=受害者，规则挂在受害者上。
+  probeOn(CombatEventType::OnReceiveAilment, 9203, listener_enemy,
+          [&](EventProbe &w) { apply_ailment(w, AilmentType::Ignite); });
+  // 负向：非眩晕异常不得产生 OnStun。
+  probeOn(CombatEventType::OnStun, 9204, listener_enemy,
+          [&](EventProbe &w) { apply_ailment(w, AilmentType::Ignite); }, 0);
+
+  // OnManaSpent：真实 TryCast 扣蓝出口；蓝不足时不发射。
+  probeAndExpect(CombatEventType::OnManaSpent, 9205, [](EventProbe &w) {
+    SetSlot(w.registry, w.player, 0, 1001);
+    REQUIRE(SkillSystem::TryCast(w.registry, w.player, 0, Vector2{200.0f, 0.0f}));
+    CHECK(w.registry.get<CombatStats>(w.player).mana < 500.0f);
+  });
+  probeAndExpect(CombatEventType::OnManaSpent, 9206, [](EventProbe &w) {
+    w.registry.get<CombatStats>(w.player).mana = 0.0f;
+    SetSlot(w.registry, w.player, 0, 1001);
+    CHECK_FALSE(
+        SkillSystem::TryCast(w.registry, w.player, 0, Vector2{200.0f, 0.0f}));
+  }, 0);
+
+  // OnChannelTick：引导固定周期结算点；同一周期重复 Update 不得重复发射。
+  probeAndExpect(CombatEventType::OnChannelTick, 9207, [](EventProbe &w) {
+    auto &beam = w.registry.emplace<BeamChannelComponent>(w.player);
+    beam.skill_id = 5;
+    beam.target_pos = Vector2{300.0f, 0.0f};
+    beam.current_channel_time = 0.0f;
+    beam.max_channel_time = 1.0f;
+    beam.tick_interval = 0.5f;
+    beam.tick_timer = 0.0f;
+    beam.trigger_depth = 0;
+    BeamChannelDeliverySystem::Update(w.registry, w.grid, kDt);
+    // 第二帧 tick_timer 已复位，不应再发。
+    BeamChannelDeliverySystem::Update(w.registry, w.grid, kDt);
+  });
+
+  // OnDash：位移起手发一次；逐帧步进不重复。
+  probeAndExpect(CombatEventType::OnDash, 9208, [](EventProbe &w) {
+    auto &mob = w.registry.emplace<MobilityComponent>(w.player);
+    mob.target_entity = w.enemy;
+    mob.speed = 600.0f;
+    mob.duration = 0.2f;
+    mob.timer = 0.0f;
+    mob.owner = w.player;
+    mob.skill_id = 1001;
+    MobilityDeliverySystem::Update(w.registry, kDt);
+    MobilityDeliverySystem::Update(w.registry, kDt);
+  });
+
+  // OnGoldPickup：金币入账后、销毁实体前；amount=0 与超出拾取范围不发射。
+  probeAndExpect(CombatEventType::OnGoldPickup, 9209, [](EventProbe &w) {
+    w.registry.emplace<InventoryComponent>(w.player);
+    auto gold = w.registry.create();
+    w.registry.emplace<GoldComponent>(gold).amount = 7;
+    w.registry.emplace<Position>(gold, 0.0f, 0.0f);
+    InventorySystem::update(w.registry, kDt);
+    CHECK_FALSE(w.registry.valid(gold));
+  });
+  probeAndExpect(CombatEventType::OnGoldPickup, 9210, [](EventProbe &w) {
+    w.registry.emplace<InventoryComponent>(w.player);
+    auto gold = w.registry.create();
+    w.registry.emplace<GoldComponent>(gold).amount = 0;
+    w.registry.emplace<Position>(gold, 0.0f, 0.0f);
+    InventorySystem::update(w.registry, kDt);
+  }, 0);
+  probeAndExpect(CombatEventType::OnGoldPickup, 9212, [](EventProbe &w) {
+    w.registry.emplace<InventoryComponent>(w.player);
+    auto gold = w.registry.create();
+    w.registry.emplace<GoldComponent>(gold).amount = 7;
+    w.registry.emplace<Position>(gold, 5000.0f, 5000.0f);
+    InventorySystem::update(w.registry, kDt);
+    CHECK(w.registry.valid(gold));
+  }, 0);
+
+  // OnSummon：真实召唤物创建出口；普通实体创建不发射。
+  probeAndExpect(CombatEventType::OnSummon, 9213, [](EventProbe &w) {
+    const auto *stats = w.registry.try_get<CombatStats>(w.player);
+    const entt::entity echo =
+        SkillSystem::SpawnShadowEcho(w.registry, w.player, 1008,
+                                     Vector2{0.0f, 0.0f}, Vector2{100.0f, 0.0f},
+                                     stats, 1.0f, 0.1f, 3.0f,
+                                     Color{255, 255, 255, 255});
+    REQUIRE(echo != entt::null);
+  });
+  probeAndExpect(CombatEventType::OnSummon, 9214, [](EventProbe &w) {
+    auto plain = w.registry.create();
+    w.registry.emplace<Position>(plain, 0.0f, 0.0f);
+  }, 0);
+
+  // OnLowHealth：真实伤害结算出口，跌破 35% 即触发；满血附近不误触发。
+  probeAndExpect(CombatEventType::OnLowHealth, 9215, [](EventProbe &w) {
+    w.registry.get<HealthComponent>(w.player).current = 360.0f;
+    (void)DamagePipeline::Execute(w.registry,
+                                  MakeDamageRequest(w.enemy, w.player, 0, 40.0f));
+    CHECK(w.registry.get<HealthComponent>(w.player).current <=
+          w.registry.get<HealthComponent>(w.player).max * 0.35f);
+  });
+  probeAndExpect(CombatEventType::OnLowHealth, 9216, [](EventProbe &w) {
+    w.registry.get<HealthComponent>(w.player).current = 900.0f;
+    (void)DamagePipeline::Execute(w.registry,
+                                  MakeDamageRequest(w.enemy, w.player, 0, 40.0f));
+  }, 0);
+
+  // OnFullHealth：StatsSystem 动态监视兜底出口（真实 HP 已达满值）。
+  probeAndExpect(CombatEventType::OnFullHealth, 9217, [](EventProbe &w) {
+    auto &hp = w.registry.get<HealthComponent>(w.player);
+    hp.current = hp.max;
+    w.registry.emplace<DynamicStatWatchComponent>(w.player).watch_mask =
+        DynamicStatWatch::kWatchFullHealth;
+    StatsSystem::UpdateDynamicWatches(w.registry, 0.2f);
+  });
+  probeAndExpect(CombatEventType::OnFullHealth, 9218, [](EventProbe &w) {
+    auto &hp = w.registry.get<HealthComponent>(w.player);
+    hp.current = hp.max * 0.5f;
+    w.registry.emplace<DynamicStatWatchComponent>(w.player).watch_mask =
+        DynamicStatWatch::kWatchFullHealth;
+    StatsSystem::UpdateDynamicWatches(w.registry, 0.2f);
+  }, 0);
 }
 
 TEST_CASE("[Integration] SkillFrameworkV2 - Active slots cast all 1001..1010") {
@@ -1881,6 +1985,145 @@ TEST_CASE("[Integration] SkillFrameworkV2 - source_prebaked two-phase attrs appl
   AttributePipeline::Calculate(r_many, many);
   CHECK(r_many.get<CombatStats>(many).damage_multipliers[0] ==
         doctest::Approx(once_dmg).epsilon(0.001));
+}
+
+// OnStun 双向矩阵：被晕者收到 OnStun，施晕者只收到 OnApplyAilment(Stun)。
+TEST_CASE("[Integration] SkillFrameworkV2 - OnStun directional matrix") {
+  LoadFormalData();
+  EventProbe w;
+  InitProbe(w);
+  REQUIRE(systems::AilmentRegistry::Get().EnsureLoaded());
+
+  auto player_apply_rule =
+      MakeTempRule(9301, CombatEventType::OnApplyAilment,
+                   TriggerActionKind::CastSkill);
+  // 注意：CastSkill 必须指向已加载的真实技能 ID（aux_skills.json 中的 2001..2003、1002..1005），
+  // 否则 TriggerCast 因技能不存在提前失败，无法观测到规则执行记录。
+  player_apply_rule.cast_skill_id = 1002;
+  AddTempRule(w.registry, w.player, player_apply_rule);
+  auto player_stun_rule =
+      MakeTempRule(9302, CombatEventType::OnStun, TriggerActionKind::CastSkill);
+  player_stun_rule.cast_skill_id = 1003;
+  AddTempRule(w.registry, w.player, player_stun_rule);
+  auto enemy_receive_rule =
+      MakeTempRule(9303, CombatEventType::OnReceiveAilment,
+                   TriggerActionKind::CastSkill);
+  enemy_receive_rule.cast_skill_id = 1004;
+  AddTempRule(w.registry, w.enemy, enemy_receive_rule);
+  auto enemy_stun_rule =
+      MakeTempRule(9304, CombatEventType::OnStun, TriggerActionKind::CastSkill);
+  enemy_stun_rule.cast_skill_id = 1005;
+  AddTempRule(w.registry, w.enemy, enemy_stun_rule);
+
+  systems::AilmentApplyRequest request{};
+  request.ailment = AilmentType::Stun;
+  request.source = w.player;
+  request.magnitude = 1.0f;
+  request.duration = 1.0f;
+  request.stacks = 1;
+  request.source_skill_id = 1001;
+  REQUIRE(systems::AilmentApplier::Apply(w.registry, w.enemy, request));
+
+  CHECK(CountExecutions(w.registry, 1002) == 1); // 施晕者：OnApplyAilment
+  CHECK(CountExecutions(w.registry, 1003) == 0); // 施晕者：不收 OnStun
+  CHECK(CountExecutions(w.registry, 1004) == 1); // 被晕者：OnReceiveAilment
+  CHECK(CountExecutions(w.registry, 1005) == 1); // 被晕者：OnStun
+}
+
+// 无 UMR 的状态技监听也应维持 DynamicStatWatch；低血/满血边沿带迟滞防抖。
+TEST_CASE("[Integration] SkillFrameworkV2 - Health edge hysteresis without UMR") {
+  LoadFormalData();
+  EventProbe w;
+  InitProbe(w);
+
+  auto low_rule = MakeTempRule(9311, CombatEventType::OnLowHealth,
+                               TriggerActionKind::CastSkill);
+  low_rule.cast_skill_id = 2002;
+  // 用 SkillSpec 来源，避免 CapabilityAssembler::Rebuild 按状态技重建时清除该规则；
+  // 场景等价于「仅技能规格监听、无 UMR」。
+  low_rule.source_kind = TriggerSourceKind::SkillSpec;
+  AddTempRule(w.registry, w.player, low_rule);
+  auto full_rule = MakeTempRule(9312, CombatEventType::OnFullHealth,
+                                TriggerActionKind::CastSkill);
+  full_rule.cast_skill_id = 2003;
+  full_rule.source_kind = TriggerSourceKind::SkillSpec;
+  AddTempRule(w.registry, w.player, full_rule);
+
+  // 纯状态技监听（无 UMR）也必须挂载并保留动态监视位。
+  CapabilityAssembler::Rebuild(w.registry, w.player);
+  REQUIRE(w.registry.all_of<DynamicStatWatchComponent>(w.player));
+  CHECK((w.registry.get<DynamicStatWatchComponent>(w.player).watch_mask &
+         (DynamicStatWatch::kWatchLowHealth |
+          DynamicStatWatch::kWatchFullHealth)) != 0u);
+
+  auto &hp = w.registry.get<HealthComponent>(w.player);
+  const auto tick_damage = [&]() {
+    (void)DamagePipeline::Execute(w.registry,
+                                  MakeDamageRequest(w.enemy, w.player, 0, 1.0f));
+  };
+
+  // 1) 跌破 35% 触发一次。
+  hp.current = 340.0f;
+  tick_damage();
+  CHECK(CountExecutions(w.registry, 2002) == 1);
+
+  // 2) 迟滞带内震荡（30%→38%→30%）不重复触发。
+  hp.current = 380.0f;
+  tick_damage();
+  hp.current = 340.0f;
+  tick_damage();
+  CHECK(CountExecutions(w.registry, 2002) == 1);
+
+  // 3) 升至 45% 复位后再次跌破，才允许第二次触发。
+  hp.current = 450.0f;
+  tick_damage();
+  hp.current = 340.0f;
+  tick_damage();
+  CHECK(CountExecutions(w.registry, 2002) == 2);
+
+  // 4) 满血边沿：99.8% 不触发；100% 受伤后在 99.9% 触发；95% 以下复位。
+  hp.current = 998.0f;
+  tick_damage();
+  CHECK(CountExecutions(w.registry, 2003) == 0);
+  hp.current = hp.max;
+  tick_damage();
+  CHECK(CountExecutions(w.registry, 2003) == 1);
+  hp.current = 998.0f;
+  tick_damage();
+  CHECK(CountExecutions(w.registry, 2003) == 1);
+  hp.current = 900.0f;
+  tick_damage();
+  hp.current = hp.max;
+  tick_damage();
+  CHECK(CountExecutions(w.registry, 2003) == 2);
+}
+
+// 新事件同样受触发深度上限约束：depth=2 时不再派生事件。
+TEST_CASE("[Integration] SkillFrameworkV2 - New events respect trigger depth") {
+  LoadFormalData();
+  EventProbe w;
+  InitProbe(w);
+  REQUIRE(systems::AilmentRegistry::Get().EnsureLoaded());
+
+  auto stun_rule =
+      MakeTempRule(9313, CombatEventType::OnStun, TriggerActionKind::CastSkill);
+  stun_rule.cast_skill_id = 2002;
+  AddTempRule(w.registry, w.enemy, stun_rule);
+
+  systems::AilmentApplyRequest request{};
+  request.ailment = AilmentType::Stun;
+  request.source = w.player;
+  request.magnitude = 1.0f;
+  request.duration = 1.0f;
+  request.stacks = 1;
+  request.source_skill_id = 1001;
+  request.trigger_depth = 2;
+  REQUIRE(systems::AilmentApplier::Apply(w.registry, w.enemy, request));
+  CHECK(CountExecutions(w.registry, 2002) == 0); // 深度阻断
+
+  request.trigger_depth = 0;
+  REQUIRE(systems::AilmentApplier::Apply(w.registry, w.enemy, request));
+  CHECK(CountExecutions(w.registry, 2002) == 1); // 正常深度仍可触发
 }
 
 } // namespace NoMoreDay

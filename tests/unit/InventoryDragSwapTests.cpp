@@ -176,4 +176,84 @@ TEST_CASE("[Unit] InventoryDragSwap - failed two-handed swap rolls back inventor
     CHECK(std::find(inv.items.begin(), inv.items.end(), equippedOffHand) == inv.items.end());
 }
 
+TEST_CASE("[Unit] InventoryDragSwap - 双手武器与副手互斥且卸下主手时重校验副手") {
+    TestSetupScope scope;
+    entt::registry registry;
+    auto player = registry.create();
+    auto& inv = registry.emplace<InventoryComponent>(player);
+    auto& equip = registry.emplace<EquipmentComponent>(player);
+    registry.emplace<Position>(player, 0.0f, 0.0f);
+
+    auto make_item = [&](uint32_t id, const char *name, ItemType type,
+                         EquipmentSlot slot, bool two_handed) {
+        auto item = registry.create();
+        auto& comp = registry.emplace<ItemComponent>(item);
+        comp.id = id;
+        comp.name = name;
+        comp.type = type;
+        comp.slot = slot;
+        comp.isTwoHanded = two_handed;
+        return item;
+    };
+
+    // 1. 双手武器不能装备到副手槽。
+    auto two_handed_off = make_item(301, "Two Handed Off", ItemType::Weapon,
+                                    EquipmentSlot::MainHand, true);
+    CHECK_FALSE(InventorySystem::equipItem(registry, player, two_handed_off,
+                                           EquipmentSlot::OffHand));
+    CHECK_FALSE(registry.valid(equip.get(EquipmentSlot::OffHand)));
+
+    // 2. 副手已有盾牌时，双手武器不能占主手，且副手保持不变（不做隐式卸下）。
+    auto shield = make_item(302, "Shield", ItemType::Shield,
+                            EquipmentSlot::OffHand, false);
+    REQUIRE(InventorySystem::equipItem(registry, player, shield,
+                                       EquipmentSlot::OffHand));
+    auto greatsword = make_item(303, "Greatsword", ItemType::Weapon,
+                                EquipmentSlot::MainHand, true);
+    CHECK_FALSE(InventorySystem::equipItem(registry, player, greatsword,
+                                           EquipmentSlot::MainHand));
+    CHECK(equip.get(EquipmentSlot::OffHand) == shield);
+    CHECK_FALSE(registry.valid(equip.get(EquipmentSlot::MainHand)));
+
+    // 3. 主手已有双手武器时，副手槽不能再装备物品。
+    REQUIRE(InventorySystem::unequipItem(registry, player, EquipmentSlot::OffHand));
+    REQUIRE(InventorySystem::equipItem(registry, player, greatsword,
+                                       EquipmentSlot::MainHand));
+    auto shield2 = make_item(305, "Shield 2", ItemType::Shield,
+                             EquipmentSlot::OffHand, false);
+    CHECK_FALSE(InventorySystem::equipItem(registry, player, shield2,
+                                           EquipmentSlot::OffHand));
+    CHECK(equip.get(EquipmentSlot::MainHand) == greatsword);
+    CHECK_FALSE(registry.valid(equip.get(EquipmentSlot::OffHand)));
+
+    // 4. 合法状态下的主手双手武器可以正常卸下。
+    REQUIRE(InventorySystem::unequipItem(registry, player, EquipmentSlot::MainHand));
+    CHECK_FALSE(registry.valid(equip.get(EquipmentSlot::MainHand)));
+    CHECK_FALSE(registry.valid(equip.get(EquipmentSlot::OffHand)));
+
+    // 5. 构造非法状态（主手单手 + 副手遗留双手武器），卸下主手会导致非法组合，必须拒绝；
+    //    拖拽卸装同样不能绕过该检查。
+    auto one_handed = make_item(306, "One Handed", ItemType::Weapon,
+                                EquipmentSlot::MainHand, false);
+    auto illegal_off = make_item(307, "Illegal Two Handed", ItemType::Weapon,
+                                 EquipmentSlot::MainHand, true);
+    REQUIRE(InventorySystem::equipItem(registry, player, one_handed,
+                                       EquipmentSlot::MainHand));
+    equip.set(EquipmentSlot::OffHand, illegal_off);
+    CHECK_FALSE(InventorySystem::unequipItem(registry, player, EquipmentSlot::MainHand));
+    CHECK(equip.get(EquipmentSlot::MainHand) == one_handed);
+
+    int empty_index = -1;
+    for (int i = 0; i < static_cast<int>(inv.items.size()); ++i) {
+        if (inv.items[i] == entt::null) {
+            empty_index = i;
+            break;
+        }
+    }
+    REQUIRE(empty_index >= 0);
+    CHECK_FALSE(InventorySystem::moveEquippedItemToInventorySlot(
+        registry, player, EquipmentSlot::MainHand, empty_index));
+    CHECK(equip.get(EquipmentSlot::MainHand) == one_handed);
+}
+
 } // namespace NoMoreDay

@@ -32,6 +32,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 #include <vector>
 
@@ -457,6 +458,77 @@ CapabilityFixtureEntities BuildEquipmentAndAstrolabeFixture(
   return result;
 }
 
+// 生成 32/64 边界与优先级测试共用的临时状态表。
+// 3298 光环子状态、3299 限时状态、3335 免死保护，其余为永久普通状态。
+std::string BuildOverflowStatusFixture() {
+  std::ostringstream out;
+  out << R"({"schema_version":1,"status_skills":[)";
+  bool first = true;
+  const auto append_entry = [&](const uint32_t id, const char *extra) {
+    if (!first) {
+      out << ',';
+    }
+    first = false;
+    out << R"({"id":)" << id << R"(,"key":"cap_overflow_)" << id
+        << R"(","max_stacks":1,"stack_policy":"RefreshOnly",)"
+        << extra << '}';
+  };
+  for (uint32_t id = 3290; id <= 3469; ++id) {
+    if (id == 3335u) {
+      append_entry(
+          id,
+          R"("default_duration":-1.0,"triggers":[{"rule_id":7001,"listen_event":"none","action":"InterceptLethal","restore_hp_pct":0.2,"base_chance":1.0}])");
+    } else if (id == 3299u) {
+      append_entry(id, R"("default_duration":5.0)");
+    } else if (id == 3298u) {
+      append_entry(id,
+                   R"("default_duration":-1.0,"status_flags":["is_aura_child"])");
+    } else {
+      append_entry(id, R"("default_duration":-1.0)");
+    }
+  }
+  out << "]}";
+  return out.str();
+}
+
+bool LoadCapabilityOverflowFixture() {
+  const std::string path =
+      WriteTempStatusJson("overflow_fixture", BuildOverflowStatusFixture());
+  return StatusSkillRegistry::Get().LoadFromJson(path);
+}
+
+uint32_t CountCapabilityStatuses(const entt::registry &registry,
+                                 const entt::entity entity) {
+  const auto *component = registry.try_get<SkillStatusComponent>(entity);
+  if (component == nullptr) {
+    return 0;
+  }
+  uint32_t count = 0;
+  for (uint8_t i = 0; i < component->ClampedCount(); ++i) {
+    const auto &inst = component->instances[i];
+    if (inst.source_kind == TriggerSourceKind::Capability && inst.stacks > 0) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+std::vector<uint32_t> CollectCapabilityStatusOrder(
+    const entt::registry &registry, const entt::entity entity) {
+  std::vector<uint32_t> ids;
+  const auto *component = registry.try_get<SkillStatusComponent>(entity);
+  if (component == nullptr) {
+    return ids;
+  }
+  for (uint8_t i = 0; i < component->ClampedCount(); ++i) {
+    const auto &inst = component->instances[i];
+    if (inst.source_kind == TriggerSourceKind::Capability && inst.stacks > 0) {
+      ids.push_back(inst.status_skill_id);
+    }
+  }
+  return ids;
+}
+
 } // namespace
 
 TEST_CASE("[Unit] CapabilityAssembler - equipment rune set astrolabe grants and removal") {
@@ -880,4 +952,137 @@ TEST_CASE("[Unit] CapabilityAssembler - status linked aux skills enter RebakeAux
         nullptr);
   CHECK(SkillSystem::GetValidBakedAuxProfile(registry, player, 2202) ==
         nullptr);
+}
+
+TEST_CASE("[Unit] CapabilityAssembler - status capacity 32 instances and 64 ids") {
+  TestSetupScope scope;
+  REQUIRE(LoadCapabilityOverflowFixture());
+
+  struct CapacityCase {
+    uint32_t input;
+    uint32_t expected_active;
+    uint32_t expected_dropped;
+  };
+  const CapacityCase cases[] = {
+      {31u, 31u, 0u},  {32u, 32u, 0u},  {33u, 32u, 1u},
+      {63u, 32u, 31u}, {64u, 32u, 32u}, {65u, 32u, 33u},
+  };
+
+  for (const auto &test_case : cases) {
+    CapabilityAssembler::ResetOverflowDropCountForTests();
+    entt::registry registry;
+    const entt::entity player = CreateCapabilityPlayer(registry);
+    const entt::entity weapon =
+        MakeItem(registry, ItemType::Weapon, EquipmentSlot::MainHand);
+    Affix affix;
+    for (uint32_t i = 0; i < test_case.input; ++i) {
+      affix.status_skill_ids.push_back(3400u + i);
+    }
+    registry.get<ItemComponent>(weapon).affixes.push_back(std::move(affix));
+    registry.get<EquipmentComponent>(player)
+        .slots[static_cast<size_t>(EquipmentSlot::MainHand)] = weapon;
+
+    CapabilityAssembler::ProcessDirtyEntities(registry);
+    CHECK(CountCapabilityStatuses(registry, player) ==
+          test_case.expected_active);
+    CHECK(CapabilityAssembler::GetOverflowDropCount() ==
+          test_case.expected_dropped);
+    const auto order = CollectCapabilityStatusOrder(registry, player);
+    REQUIRE(order.size() == test_case.expected_active);
+    for (uint32_t i = 0; i < test_case.expected_active; ++i) {
+      CHECK(order[i] == 3400u + i);
+    }
+  }
+}
+
+TEST_CASE("[Unit] CapabilityAssembler - overflow deterministic priority and id order") {
+  TestSetupScope scope;
+  AstrolabeGraphGuard graph_guard;
+  REQUIRE(LoadCapabilityOverflowFixture());
+  CapabilityAssembler::ResetOverflowDropCountForTests();
+
+  entt::registry registry;
+  const entt::entity player = CreateCapabilityPlayer(registry);
+  const entt::entity weapon =
+      MakeItem(registry, ItemType::Weapon, EquipmentSlot::MainHand);
+  auto &weapon_item = registry.get<ItemComponent>(weapon);
+
+  // 装备普通词缀 3300..3328 + 限时状态 3299 + 符文之语 tier=10 状态 3329。
+  Affix equipment_affix;
+  for (uint32_t id = 3300u; id <= 3328u; ++id) {
+    equipment_affix.status_skill_ids.push_back(id);
+  }
+  weapon_item.affixes.push_back(std::move(equipment_affix));
+  Affix timed_affix;
+  timed_affix.status_skill_ids = {3299u};
+  weapon_item.affixes.push_back(std::move(timed_affix));
+  Affix runeword_affix;
+  runeword_affix.tier = 10;
+  runeword_affix.status_skill_ids = {3329u};
+  weapon_item.affixes.push_back(std::move(runeword_affix));
+  registry.get<EquipmentComponent>(player)
+      .slots[static_cast<size_t>(EquipmentSlot::MainHand)] = weapon;
+
+  // 星盘：高 ID 免死保护 3335、普通 3331、光环子状态 3298。
+  TalentGraph graph;
+  AstrolabeTalentNode node;
+  node.id = 501;
+  node.type = TalentNodeType::Major;
+  node.status_skill_ids = {3335u, 3331u, 3298u};
+  graph.nodes.emplace(node.id, node);
+  AstrolabeRegistry::Get().SetGraph(graph);
+  registry.get<AstrolabeComponent>(player).nodePoints[501] = 1;
+
+  CapabilityAssembler::ProcessDirtyEntities(registry);
+  CHECK(CapabilityAssembler::GetOverflowDropCount() == 2u);
+
+  // 优先级：LethalProtection(0) > Equipment/Runeword(1) > Astrolabe(2)
+  // > TimedBuff/AuraChild(3)；同优先级按 status_skill_id 升序。
+  std::vector<uint32_t> expected;
+  expected.push_back(3335u);
+  for (uint32_t id = 3300u; id <= 3329u; ++id) {
+    expected.push_back(id);
+  }
+  expected.push_back(3331u);
+  const auto order = CollectCapabilityStatusOrder(registry, player);
+  REQUIRE(order.size() == expected.size());
+  for (size_t i = 0; i < expected.size(); ++i) {
+    CHECK(order[i] == expected[i]);
+  }
+
+  CHECK(HasCapabilityStatus(registry, player, 3335u));
+  CHECK(HasCapabilityStatus(registry, player, 3329u));
+  CHECK(HasCapabilityStatus(registry, player, 3331u));
+  CHECK_FALSE(HasCapabilityStatus(registry, player, 3299u));
+  CHECK_FALSE(HasCapabilityStatus(registry, player, 3298u));
+}
+
+TEST_CASE("[Unit] CapabilityAssembler - zero status_skill_ids arrays are safe") {
+  TestSetupScope scope;
+  AstrolabeGraphGuard graph_guard;
+  REQUIRE(LoadCapabilityStatusFixture());
+  CapabilityAssembler::ResetOverflowDropCountForTests();
+  entt::registry registry;
+
+  TalentGraph graph;
+  AstrolabeTalentNode node;
+  node.id = 601;
+  node.type = TalentNodeType::Core;
+  node.status_skill_ids.clear();
+  graph.nodes.emplace(node.id, node);
+  AstrolabeRegistry::Get().SetGraph(graph);
+  const entt::entity player = CreateCapabilityPlayer(registry);
+  registry.get<AstrolabeComponent>(player).nodePoints[601] = 1;
+
+  const entt::entity weapon =
+      MakeItem(registry, ItemType::Weapon, EquipmentSlot::MainHand);
+  Affix empty_affix;
+  empty_affix.tier = 10;
+  registry.get<ItemComponent>(weapon).affixes.push_back(empty_affix);
+  registry.get<EquipmentComponent>(player)
+      .slots[static_cast<size_t>(EquipmentSlot::MainHand)] = weapon;
+
+  CapabilityAssembler::ProcessDirtyEntities(registry);
+  CHECK_FALSE(registry.any_of<SkillStatusComponent>(player));
+  CHECK(CapabilityAssembler::GetOverflowDropCount() == 0u);
 }

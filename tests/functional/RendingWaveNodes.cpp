@@ -7,6 +7,7 @@
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -110,6 +111,44 @@ void CastRendingWave(entt::registry &registry, entt::entity player, Vector2 targ
   auto castFunc = SkillBehaviorRegistry::GetCast(kSkillId);
   REQUIRE(castFunc != nullptr);
   castFunc(registry, player, exec);
+}
+
+// 手动施加 3056 裂空风暴状态实例：只写旗标与层数，参数在数据缺失时
+// 走 kStormDefaultDamageScale 回退 (0.75)，避免依赖进程级状态数据加载顺序。
+void ApplyRendingStorm(entt::registry &registry, entt::entity target) {
+  auto &statuses = registry.emplace_or_replace<SkillStatusComponent>(target);
+  statuses.Clear();
+  auto &inst = statuses.instances[0];
+  inst.status_skill_id = 3056;
+  inst.source_kind = TriggerSourceKind::StatusSkill;
+  inst.source_id = 3056;
+  inst.caster = target;
+  inst.stacks = 1;
+  inst.max_stacks = 1;
+  inst.duration = -1.0f;
+  inst.remaining = -1.0f;
+  inst.status_flags = static_cast<uint32_t>(StatusFlags::RendingStorm);
+  statuses.count = 1;
+}
+
+// 汇总玩家本次施放所有主波的 more_damage：即总伤害倍率预算，
+// 用于验证风暴补足波数后的总伤害守恒。
+float SumWaveDamageScale(entt::registry &registry, entt::entity owner,
+                         int *outCount = nullptr) {
+  float total = 0.0f;
+  int count = 0;
+  for (const entt::entity entity : registry.view<Projectile>()) {
+    const auto &proj = registry.get<Projectile>(entity);
+    if (proj.owner != owner || !proj.payload_context.has_value()) {
+      continue;
+    }
+    total += proj.payload_context->more_damage;
+    ++count;
+  }
+  if (outCount != nullptr) {
+    *outCount = count;
+  }
+  return total;
 }
 
 } // namespace
@@ -1035,6 +1074,108 @@ TEST_CASE("[Unit] RendingWave - 235 ArmorShred scales with stacks and refreshes"
   REQUIRE(refreshed != nullptr);
   CHECK(refreshed->stacks == 2);
   CHECK(refreshed->modifiers[0].value == doctest::Approx(-20.0f));
+}
+
+// ============================================================================
+// Legendary Affix 1112: RendingStorm (3056) total damage conservation
+// ============================================================================
+
+// 1112 裂空风暴以 360° 环向释放，波数不足时补足 8 波。旧实现每波仍取满
+// 0.75 倍率，总伤害约 8×0.75 ≈ 6 倍。修复后单发按 原始波数/补足后波数 摊薄：
+// waveDamageScale = damage_scale × originalCount / totalCount。
+TEST_CASE("[Unit] RendingWave - 1112 RendingStorm conserves total damage across 8 padded waves") {
+  TestSetupScope scope;
+  LoadSkillData();
+
+  // 基线：无风暴为单发前向波，总倍率即单波倍率。
+  entt::registry baseline;
+  const auto baselinePlayer = MakePlayer(baseline, 0.0f, 0.0f, {});
+  CastRendingWave(baseline, baselinePlayer, {200.0f, 0.0f});
+  int baselineWaves = 0;
+  const float baselineTotal =
+      SumWaveDamageScale(baseline, baselinePlayer, &baselineWaves);
+  CHECK(baselineWaves == 1);
+  REQUIRE(baselineTotal > 0.0f);
+
+  // 风暴：补足到 8 波，单发 = 0.75 × 1/8。
+  entt::registry storm;
+  const auto stormPlayer = MakePlayer(storm, 0.0f, 0.0f, {});
+  ApplyRendingStorm(storm, stormPlayer);
+  CastRendingWave(storm, stormPlayer, {200.0f, 0.0f});
+  int stormWaves = 0;
+  const float stormTotal =
+      SumWaveDamageScale(storm, stormPlayer, &stormWaves);
+  CHECK(stormWaves == 8);
+
+  auto stormView = storm.view<Projectile, Velocity>();
+  for (const entt::entity entity : stormView) {
+    const auto &proj = stormView.get<Projectile>(entity);
+    if (proj.owner != stormPlayer) {
+      continue;
+    }
+    REQUIRE(proj.payload_context.has_value());
+    CHECK(proj.payload_context->more_damage ==
+          doctest::Approx(baselineTotal * 0.75f / 8.0f).epsilon(1e-5));
+  }
+
+  // 总倍率守恒：0.75 × 原始单波；明确否定旧的 8 × 0.75 ≈ 6 倍超模。
+  CHECK(stormTotal == doctest::Approx(baselineTotal * 0.75f).epsilon(1e-5));
+  CHECK(stormTotal < baselineTotal);
+
+  // 360° 覆盖不应因摊薄改动：仍存在向后飞行的波刃。
+  bool hasBackward = false;
+  for (const entt::entity entity : stormView) {
+    if (stormView.get<Projectile>(entity).owner != stormPlayer) {
+      continue;
+    }
+    if (stormView.get<Velocity>(entity).vx < 0.0f) {
+      hasBackward = true;
+    }
+  }
+  CHECK(hasBackward);
+}
+
+// 210 多重剑气已发射 4 波时，风暴补足到 8 波后单发 = 0.75 × 4/8 = 0.375，
+// 总倍率 = 0.75 × 4 波基线，验证摊薄使用原始波数而非硬编码 1。
+TEST_CASE("[Unit] RendingWave - 1112 RendingStorm uses original wave count when padding") {
+  TestSetupScope scope;
+  LoadSkillData();
+
+  const std::unordered_map<uint32_t, int> nodes = {{210, 3}}; // 4 发波刃
+
+  entt::registry baseline;
+  const auto baselinePlayer = MakePlayer(baseline, 0.0f, 0.0f, nodes);
+  CastRendingWave(baseline, baselinePlayer, {200.0f, 0.0f});
+  int baselineWaves = 0;
+  const float baselineTotal =
+      SumWaveDamageScale(baseline, baselinePlayer, &baselineWaves);
+  CHECK(baselineWaves == 4);
+  REQUIRE(baselineTotal > 0.0f);
+  const float baselinePerWave = baselineTotal / 4.0f;
+
+  entt::registry storm;
+  const auto stormPlayer = MakePlayer(storm, 0.0f, 0.0f, nodes);
+  ApplyRendingStorm(storm, stormPlayer);
+  CastRendingWave(storm, stormPlayer, {200.0f, 0.0f});
+  int stormWaves = 0;
+  const float stormTotal =
+      SumWaveDamageScale(storm, stormPlayer, &stormWaves);
+  CHECK(stormWaves == 8);
+
+  // 单发 = 每波基线 × 0.75 × 4 / 8。
+  auto stormView = storm.view<Projectile, Velocity>();
+  for (const entt::entity entity : stormView) {
+    const auto &proj = stormView.get<Projectile>(entity);
+    if (proj.owner != stormPlayer) {
+      continue;
+    }
+    REQUIRE(proj.payload_context.has_value());
+    CHECK(proj.payload_context->more_damage ==
+          doctest::Approx(baselinePerWave * 0.75f * 4.0f / 8.0f).epsilon(1e-5));
+  }
+
+  // 总倍率守恒：0.75 × 未补足 4 波的总倍率。
+  CHECK(stormTotal == doctest::Approx(baselineTotal * 0.75f).epsilon(1e-5));
 }
 
 TEST_CASE("[Integration] RendingWave - TryCast succeeds with current_charges == 0 (zero-charge zero-CD skill)") {

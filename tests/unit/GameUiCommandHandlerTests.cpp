@@ -3,6 +3,7 @@
 
 #include "game/application/ui/GameUiCommandHandler.hpp"
 #include "game/application/ui/GameUiIntent.hpp"
+#include "game/application/ui/SkillHubViewModel.hpp"
 
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
@@ -11,8 +12,12 @@
 #include "game/foundation/components/ItemStats.hpp"
 #include "game/foundation/components/MaterialBankComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/components/Stats.hpp"
+
+#include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/SkillUnlockService.hpp"
 
 #include "game/systems/item/ItemFactory.hpp" // loadAffixDefinitions (refine range table)
 #include "game/systems/item/StashSystem.hpp"
@@ -20,6 +25,7 @@
 #include <entt/entt.hpp>
 #include <algorithm>
 #include <cstdint>
+#include <vector>
 
 using namespace NoMoreDay;
 
@@ -1900,4 +1906,182 @@ TEST_CASE("[Unit] GameUiCommandHandler - socket and attribute intents fail witho
     CHECK_FALSE(result.success);
     CHECK(result.code == NoMoreDay::ui::GameUiResultCode::NoPlayer);
   }
+}
+
+namespace {
+
+NoMoreDay::ui::GameUiIntent SkillAssignIntent(std::uint32_t skillId, int slot,
+                                              NoMoreDay::ui::GameUiSkillTarget target) {
+  NoMoreDay::ui::GameUiIntent intent;
+  intent.kind = NoMoreDay::ui::GameUiIntentKind::SkillAssign;
+  intent.payload.skillId = skillId;
+  intent.payload.sourceSlot = slot;
+  intent.payload.skillTarget = static_cast<std::uint8_t>(target);
+  return intent;
+}
+
+entt::entity CreatePlayerWithActiveSkills(entt::registry& registry) {
+  const entt::entity player = CreatePlayer(registry, 0.0f, 0.0f);
+  registry.emplace<ActiveSkillsComponent>(player);
+  return player;
+}
+
+// 技能指派依赖真实技能表与辅助技能表；本文件其余用例不经过技能注册表。
+void EnsureSkillData() {
+  auto& skills = NoMoreDay::SkillRegistry::Get();
+  skills.LoadFromJson("assets/data/skills.json");
+  REQUIRE(skills.LoadAuxSkillsFromJson("assets/data/aux_skills.json") > 0);
+}
+
+} // namespace
+
+TEST_CASE("[Unit] GameUiCommandHandler - derived skills are rejected by hotbar and specialization") {
+  EnsureSkillData();
+  entt::registry registry;
+  const entt::entity player = CreatePlayerWithActiveSkills(registry);
+  NoMoreDay::ui::GameUiCommandHandler handler;
+
+  for (const std::uint32_t skillId : {2001u, 2002u, 2003u}) {
+    const auto hotbar = handler.Execute(
+        registry, SkillAssignIntent(skillId, 0, NoMoreDay::ui::GameUiSkillTarget::Hotbar));
+    CAPTURE(skillId);
+    CHECK_FALSE(hotbar.success);
+    CHECK(hotbar.code == NoMoreDay::ui::GameUiResultCode::InvalidTarget);
+
+    const auto specialized = handler.Execute(
+        registry, SkillAssignIntent(skillId, 0, NoMoreDay::ui::GameUiSkillTarget::Specialized));
+    CAPTURE(skillId);
+    CHECK_FALSE(specialized.success);
+    CHECK(specialized.code == NoMoreDay::ui::GameUiResultCode::InvalidTarget);
+  }
+
+  auto& active = registry.get<ActiveSkillsComponent>(player);
+  CHECK(active.slots[0].id == 0);
+  CHECK(active.specialized_slots[0].skill_id == NoMoreDay::INVALID_SKILL_ID);
+}
+
+TEST_CASE("[Unit] GameUiCommandHandler - enemy skill range cannot enter any slot") {
+  EnsureSkillData();
+  entt::registry registry;
+  CreatePlayerWithActiveSkills(registry);
+  NoMoreDay::ui::GameUiCommandHandler handler;
+
+  for (const std::uint32_t skillId : {3000u, 3001u, 3999u}) {
+    const auto hotbar = handler.Execute(
+        registry, SkillAssignIntent(skillId, 1, NoMoreDay::ui::GameUiSkillTarget::Hotbar));
+    CAPTURE(skillId);
+    CHECK_FALSE(hotbar.success);
+    const auto specialized = handler.Execute(
+        registry, SkillAssignIntent(skillId, 1, NoMoreDay::ui::GameUiSkillTarget::Specialized));
+    CAPTURE(skillId);
+    CHECK_FALSE(specialized.success);
+  }
+}
+
+TEST_CASE("[Unit] GameUiCommandHandler - data-driven aux skills need unlock before specialization slots") {
+  EnsureSkillData();
+  entt::registry registry;
+  const entt::entity player = CreatePlayerWithActiveSkills(registry);
+  NoMoreDay::ui::GameUiCommandHandler handler;
+
+  auto& active = registry.get<ActiveSkillsComponent>(player);
+  for (std::size_t i = 0; i < 5; ++i) {
+    const std::uint32_t skillId = 1001u + static_cast<std::uint32_t>(i);
+    REQUIRE(NoMoreDay::SkillRegistry::Get().GetSkill(skillId) != nullptr);
+
+    // 未解锁：专精槽拒绝，且槽位保持空。
+    const auto locked = handler.Execute(
+        registry, SkillAssignIntent(skillId, static_cast<int>(i),
+                                     NoMoreDay::ui::GameUiSkillTarget::Specialized));
+    CAPTURE(skillId);
+    CHECK_FALSE(locked.success);
+    CHECK(locked.code == NoMoreDay::ui::GameUiResultCode::Locked);
+    CHECK(active.specialized_slots[i].skill_id == NoMoreDay::INVALID_SKILL_ID);
+
+    // 持久解锁后允许指派到专精槽。
+    REQUIRE(NoMoreDay::SkillUnlockService::GrantPersistentAuxSkill(
+        registry, player, skillId));
+    const auto result = handler.Execute(
+        registry, SkillAssignIntent(skillId, static_cast<int>(i),
+                                     NoMoreDay::ui::GameUiSkillTarget::Specialized));
+    CAPTURE(skillId);
+    CHECK(result.success);
+    CHECK(active.specialized_slots[i].skill_id == skillId);
+  }
+}
+
+TEST_CASE("[Unit] GameUiCommandHandler - hotbar accepts base and unlocked data-driven active skills") {
+  EnsureSkillData();
+  entt::registry registry;
+  const entt::entity player = CreatePlayerWithActiveSkills(registry);
+  NoMoreDay::ui::GameUiCommandHandler handler;
+
+  auto& active = registry.get<ActiveSkillsComponent>(player);
+  // 基础技能（1..99）无需解锁即可上快捷栏。
+  const auto base = handler.Execute(
+      registry, SkillAssignIntent(1, 0, NoMoreDay::ui::GameUiSkillTarget::Hotbar));
+  CHECK(base.success);
+  CHECK(active.slots[0].id == 1);
+
+  // 未解锁的辅助技能被拒绝，槽位保持原值。
+  const auto locked = handler.Execute(
+      registry, SkillAssignIntent(1001, 1, NoMoreDay::ui::GameUiSkillTarget::Hotbar));
+  CHECK_FALSE(locked.success);
+  CHECK(locked.code == NoMoreDay::ui::GameUiResultCode::Locked);
+  CHECK(active.slots[1].id == 0);
+
+  // 持久解锁后可以放入快捷栏。
+  REQUIRE(NoMoreDay::SkillUnlockService::GrantPersistentAuxSkill(
+      registry, player, 1001));
+  const auto aux = handler.Execute(
+      registry, SkillAssignIntent(1001, 1, NoMoreDay::ui::GameUiSkillTarget::Hotbar));
+  CHECK(aux.success);
+  CHECK(active.slots[1].id == 1001);
+}
+
+TEST_CASE("[Unit] GameUiCommandHandler - skill assign rejects an out-of-range slot") {
+  EnsureSkillData();
+  entt::registry registry;
+  CreatePlayerWithActiveSkills(registry);
+  NoMoreDay::ui::GameUiCommandHandler handler;
+
+  const auto result = handler.Execute(
+      registry, SkillAssignIntent(1, 5, NoMoreDay::ui::GameUiSkillTarget::Hotbar));
+  CHECK_FALSE(result.success);
+  CHECK(result.code == NoMoreDay::ui::GameUiResultCode::InvalidSlot);
+}
+
+TEST_CASE("[Unit] GameUiCommandHandler - skill hub model keeps sorted deterministic order") {
+  // H-05：Rebuild 先排序后截断，超限时保留最小 ID 的固定子集，不随 unordered_map
+  // 遍历顺序漂移。当前技能表不足以构造 >kMaxEntries 场景，这里核对模型顺序与
+  // 注册表过滤结果一致，并验证同一注册表连续两次重建结果相同。
+  EnsureSkillData();
+  auto& registry = NoMoreDay::SkillRegistry::Get();
+
+  std::vector<std::uint32_t> expectedIds;
+  for (const auto& [skillId, skill] : registry.GetAllSkills()) {
+    if (NoMoreDay::SkillRegistry::IsEquipableActiveSkill(skill)) {
+      expectedIds.push_back(skillId);
+    }
+  }
+  std::sort(expectedIds.begin(), expectedIds.end());
+  if (expectedIds.size() > NoMoreDay::ui::SkillHubViewModel::kMaxEntries) {
+    expectedIds.resize(NoMoreDay::ui::SkillHubViewModel::kMaxEntries);
+  }
+
+  NoMoreDay::ui::SkillHubViewModel first;
+  NoMoreDay::ui::SkillHubViewModel second;
+  first.Rebuild(registry);
+  second.Rebuild(registry);
+
+  REQUIRE(first.Size() == expectedIds.size());
+  REQUIRE(second.Size() == expectedIds.size());
+  for (std::size_t i = 0; i < expectedIds.size(); ++i) {
+    REQUIRE(first.At(i) != nullptr);
+    REQUIRE(second.At(i) != nullptr);
+    CAPTURE(i);
+    CHECK(first.At(i)->id == expectedIds[i]);
+    CHECK(second.At(i)->id == expectedIds[i]);
+  }
+  CHECK(first.At(first.Size()) == nullptr);
 }

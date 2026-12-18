@@ -13,6 +13,7 @@
 #include "game/systems/skill/ProjectileSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/DataDrivenSkillExecutor.hpp"
+#include "engine/render/GPUSkillEffectSystem.hpp"
 
 namespace NoMoreDay {
 
@@ -31,12 +32,33 @@ TEST_CASE("[Integration] DeliveryArchetypes - Mobility Pipeline and PhantasmClon
   mob.duration = 0.2f;
   mob.timer = 0.0f;
   mob.spawn_clone_node = 130;
+  mob.skill_id = 1u; // 流云刺（FlowingThrust）对应的冲刺技能
+  constexpr uint64_t kMobilityContractCastId = 0xC4A1'0002ull;
+  mob.cast_id = kMobilityContractCastId;
 
   // Step 1: Advance halfway
   MobilityDeliverySystem::Update(registry, 0.1f);
   const auto &pos = registry.get<Position>(player);
   CHECK(pos.x > 130.0f);
   CHECK(registry.all_of<MobilityComponent>(player));
+
+  // 契约：冲刺起手提交的视觉事件必须携带真实位移半径与持续时长。
+  bool foundDashVfx = false;
+  for (const auto &vfx :
+       systems::GPUSkillEffectSystem::Get().GetStagedSkillEventsForTesting()) {
+    if (vfx.castId != kMobilityContractCastId) {
+      continue;
+    }
+    foundDashVfx = true;
+    CHECK(vfx.skillId == 1u);
+    CHECK(vfx.radius == doctest::Approx(mob.speed * mob.duration));
+    CHECK(vfx.duration == doctest::Approx(mob.duration));
+    CHECK(vfx.duration > 0.0f);
+  }
+  CHECK(foundDashVfx);
+
+  // 后续步骤覆盖的是无技能残影流程：恢复原始 skill_id，避免残影按技能 1 释放。
+  mob.skill_id = 0u;
 
   // Step 2: Complete dash, verify clone spawned and MobilityComponent removed
   MobilityDeliverySystem::Update(registry, 0.15f);
@@ -136,12 +158,29 @@ TEST_CASE("[Integration] DeliveryArchetypes - BeamChannel Barrage Emitter") {
   beam.tick_interval = 0.1f;
   beam.tick_timer = 0.0f;
   beam.max_channel_time = 1.0f;
+  beam.skill_id = 5u;
+  constexpr uint64_t kBeamContractCastId = 0xC4A1'0003ull;
+  beam.cast_id = kBeamContractCastId;
 
   BeamChannelDeliverySystem::Update(registry, grid, 0.05f);
 
   // Should have spawned barrage projectiles
   auto proj_view = registry.view<Projectile>();
   CHECK(proj_view.begin() != proj_view.end());
+
+  // 契约：齐射视觉事件半径取本波弹体碰撞半径，持续时间取弹体真实存活时长。
+  bool foundBarrageVfx = false;
+  for (const auto &vfx :
+       systems::GPUSkillEffectSystem::Get().GetStagedSkillEventsForTesting()) {
+    if (vfx.castId != kBeamContractCastId) {
+      continue;
+    }
+    foundBarrageVfx = true;
+    CHECK(vfx.skillId == 5u);
+    CHECK(vfx.radius > 0.0f);
+    CHECK(vfx.duration > 0.0f);
+  }
+  CHECK(foundBarrageVfx);
 }
 
 TEST_CASE("[Integration] DeliveryArchetypes - DirectStrike Hitbox and CompactEntitySet") {

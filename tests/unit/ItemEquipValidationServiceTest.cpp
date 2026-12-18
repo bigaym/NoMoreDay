@@ -53,6 +53,37 @@ TEST_CASE("[Unit] ItemEquipValidationService - Slot validation and ring routing"
     CHECK(result.resolvedSlot == EquipmentSlot::OffHand);
   }
 
+  SUBCASE("Two-handed weapon requires Titan Grip for the offhand slot") {
+    EquipmentComponent equipment;
+    ItemComponent two_handed;
+    two_handed.type = ItemType::Weapon;
+    two_handed.slot = EquipmentSlot::MainHand;
+    two_handed.isTwoHanded = true;
+
+    const auto without_grip = ItemEquipValidationService::ValidateAndResolveSlot(
+        equipment, two_handed, EquipmentSlot::OffHand, false);
+    CHECK(without_grip.canEquip == false);
+    CHECK(without_grip.resolvedSlot == EquipmentSlot::OffHand);
+
+    const auto with_grip = ItemEquipValidationService::ValidateAndResolveSlot(
+        equipment, two_handed, EquipmentSlot::OffHand, true);
+    CHECK(with_grip.canEquip == true);
+    CHECK(with_grip.resolvedSlot == EquipmentSlot::OffHand);
+  }
+
+  SUBCASE("Two-handed weapon is allowed in main hand") {
+    EquipmentComponent equipment;
+    ItemComponent two_handed;
+    two_handed.type = ItemType::Weapon;
+    two_handed.slot = EquipmentSlot::MainHand;
+    two_handed.isTwoHanded = true;
+
+    auto result = ItemEquipValidationService::ValidateAndResolveSlot(
+        equipment, two_handed, EquipmentSlot::MainHand, false);
+    CHECK(result.canEquip == true);
+    CHECK(result.resolvedSlot == EquipmentSlot::MainHand);
+  }
+
   SUBCASE("Missing slot remains invalid") {
     EquipmentComponent equipment;
     ItemComponent item;

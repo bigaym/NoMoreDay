@@ -6,11 +6,13 @@
 #include "engine/render/resources/GPUTexturePool.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <thread>
 
 namespace {
 
@@ -105,14 +107,17 @@ TEST_CASE("[Integration] ReleaseGate - Framebuffer tracked bytes stable under re
     render::resources::FramebufferManager::Destroy(handle);
   }
 
-  // B3 (P2 AD-8): retire is now gated on the fence ACTUALLY signaling (a
-  // timeout keeps the entry pending instead of releasing it), so the drain
-  // loop must allow the real GL fences time to complete. 64 frames is a
-  // generous polling budget (~1s @ 60fps) with zero GPU work in between;
-  // the previous 4 frames only sufficed under the old timeout-as-ready bug.
-  render::resources::GPUTexturePool::Get().AdvanceFrameForTesting(64);
-
-  const uint64_t endBytes = render::resources::FramebufferManager::GetTrackedBytes();
+  // B3 (P2 AD-8): retire 只认 fence 真正 signal，timeout 不会释放条目。
+  // AdvanceFrameForTesting 本身不等待帧间隔，连续轮询只消耗微秒级 CPU 时间，
+  // 必须在轮询之间让出 GPU 处理 2GiB 纹理队列的时间；最多等待 3 秒，真实泄漏仍会失败。
+  uint64_t endBytes = render::resources::FramebufferManager::GetTrackedBytes();
+  constexpr int kMaxDrainAttempts = 300;
+  for (int attempt = 0;
+       attempt < kMaxDrainAttempts && endBytes != startBytes; ++attempt) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    render::resources::GPUTexturePool::Get().AdvanceFrameForTesting(1);
+    endBytes = render::resources::FramebufferManager::GetTrackedBytes();
+  }
   const double delta =
       static_cast<double>(endBytes) - static_cast<double>(startBytes);
 

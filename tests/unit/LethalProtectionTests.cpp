@@ -1,5 +1,6 @@
 #include "TestCommon.hpp"
 
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/PersistentCooldownComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
@@ -212,6 +213,95 @@ TEST_CASE("[Unit] LethalProtection - BladeFormation immortality behavior") {
     const auto &formation = registry.get<BladeFormationComponent>(target);
     CHECK(formation.immortality_ready);
     CHECK(formation.immortality_cooldown == doctest::Approx(5.0f));
+  }
+}
+
+TEST_CASE("[Unit] LethalProtection - protection path re-reads HealthComponent") {
+  TestSetupScope scope;
+
+  SUBCASE("BladeFormation heal survives HealthComponent pool reallocation") {
+    entt::registry registry;
+    const auto target = CreateTarget(registry, 100.0f, 20.0f);
+    AddImmortality(registry, target, true, 0.0f);
+    for (int i = 0; i < 3; ++i) {
+      (void)CreateSword(registry, target);
+    }
+
+    int fullHealthEvents = 0;
+    bool handlerSawTarget = false;
+    // 在致死保护内部的低血事件里制造 HealthComponent 池扩容：扩容会移动元素，
+    // 使 ApplyDamage 调用前取得的 hp 引用悬垂，复现 B-06 的悬垂读取前提。
+    const uint32_t lowHealthHandler = CombatEventDispatcher::Register(
+        CombatEventType::OnLowHealth,
+        [&](entt::registry &reg, const CombatEvent &evt) {
+          if (evt.source != target) {
+            return;
+          }
+          handlerSawTarget = true;
+          const auto extra = reg.create();
+          (void)reg.emplace<HealthComponent>(extra, 1.0f, 1.0f);
+          if (auto *hp = reg.try_get<HealthComponent>(target)) {
+            // 扩容后重新取回并回满，调用方必须按最新值结算边沿。
+            hp->current = hp->max;
+          }
+        });
+    const uint32_t fullHealthHandler = CombatEventDispatcher::Register(
+        CombatEventType::OnFullHealth,
+        [&](entt::registry &, const CombatEvent &evt) {
+          if (evt.source == target) {
+            ++fullHealthEvents;
+          }
+        });
+
+    CombatSystem::DamageApplyResult result;
+    const bool died = CombatSystem::ApplyDamage(
+        registry, target, 60.0f, entt::null, false, false, &result);
+
+    CombatEventDispatcher::Unregister(CombatEventType::OnLowHealth,
+                                     lowHealthHandler);
+    CombatEventDispatcher::Unregister(CombatEventType::OnFullHealth,
+                                     fullHealthHandler);
+
+    CHECK_FALSE(died);
+    CHECK(result.was_prevented);
+    CHECK(handlerSawTarget);
+    CHECK_FALSE(registry.all_of<KilledTag>(target));
+    CHECK(registry.get<HealthComponent>(target).current ==
+          doctest::Approx(100.0f));
+    // 三把剑 * 4% = 12 点触发低血事件，随后处理器回满；
+    // 只有重新取回组件才会按 100/100 结算满血边沿。
+    CHECK(fullHealthEvents == 1);
+  }
+
+  SUBCASE("target losing HealthComponent during protection is handled safely") {
+    entt::registry registry;
+    const auto target = CreateTarget(registry, 100.0f, 20.0f);
+    AddImmortality(registry, target, true, 0.0f);
+    for (int i = 0; i < 3; ++i) {
+      (void)CreateSword(registry, target);
+    }
+
+    const uint32_t lowHealthHandler = CombatEventDispatcher::Register(
+        CombatEventType::OnLowHealth,
+        [&](entt::registry &reg, const CombatEvent &evt) {
+          if (evt.source == target) {
+            reg.remove<HealthComponent>(target);
+          }
+        });
+
+    CombatSystem::DamageApplyResult result;
+    const bool died = CombatSystem::ApplyDamage(
+        registry, target, 60.0f, entt::null, false, false, &result);
+
+    CombatEventDispatcher::Unregister(CombatEventType::OnLowHealth,
+                                     lowHealthHandler);
+
+    // 保护返回后实体仍有效但已无 HealthComponent：只提交结果，不触碰旧引用。
+    CHECK_FALSE(died);
+    CHECK(result.was_prevented);
+    CHECK(registry.valid(target));
+    CHECK_FALSE(registry.all_of<HealthComponent>(target));
+    CHECK_FALSE(registry.all_of<KilledTag>(target));
   }
 }
 
