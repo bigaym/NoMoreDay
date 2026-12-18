@@ -5,6 +5,8 @@
 
 #include <entt/entt.hpp>
 
+#include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <unordered_map>
@@ -45,10 +47,20 @@ public:
 private:
   VFXSequenceManager() = default;
 
+  // 文件指纹：时间戳用于低成本跳变检测，size+contentHash 消除文件系统时间
+  // 粒度抖动导致的同秒改写漏检。
+  struct FileStamp {
+    std::filesystem::file_time_type timestamp{};
+    std::uint64_t size = 0;
+    std::uint64_t contentHash = 0;
+  };
+
   std::vector<VFXSequenceAsset> m_sequences;
   std::unordered_map<std::string, int> m_nameToId;
   std::string m_assetDir;
-  std::unordered_map<std::string, std::filesystem::file_time_type> m_fileTimestamps;
+  std::unordered_map<std::string, FileStamp> m_fileStamps;
+  // 内容哈希采样节流：元数据每轮都查，内容哈希最多每 2 秒重算一次。
+  std::uint64_t m_lastContentHashScanMs = 0;
   bool m_initialized = false;
 };
 

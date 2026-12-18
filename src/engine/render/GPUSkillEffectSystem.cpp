@@ -59,6 +59,11 @@ constexpr std::array<SkillCapEntry, 10> kTriggerCaps = {{
     {6, 4, 3},   // 9: Phantom Trance
 }};
 
+// 数据驱动技能（1000..2999）没有逐技能预算表，使用分档默认预算而不是返回 0；
+// 返回 0 会被上层当作“不可渲染”并静默吞掉事件。
+constexpr SkillCapEntry kDefaultSkillCaps = {32, 24, 16};
+constexpr SkillCapEntry kDefaultTriggerCaps = {12, 9, 6};
+
 Color ResolveSkillColor(const uint32_t skillId) {
   switch (skillId) {
   case 1:
@@ -386,6 +391,7 @@ void GPUSkillEffectSystem::Init(ResourceManager &rm, int maxEffects) {
   m_triggerFrameCounts.fill(0);
   m_triggerCarryBlend.fill(0.0f);
   m_triggerDedupKeys.clear();
+  m_budgetPool.Reset();
   m_recipes.clear();
 
   m_gpuBuffer.Create(m_maxEffects * sizeof(components::GPUSkillEffect), nullptr,
@@ -399,6 +405,8 @@ void GPUSkillEffectSystem::Init(ResourceManager &rm, int maxEffects) {
   m_shader.locs[SHADER_LOC_MATRIX_MVP] = GetShaderLocation(m_shader, "mvp");
   m_timeLoc = GetShaderLocation(m_shader, "uTime");
   LoadSkillVfxRecipes("assets/data/vfx/blade_ascendant_v3.json");
+  // 辅助技能配方追加在同一配方表内；缺失时不回退到内置配方，避免清空 blade 配方。
+  LoadSkillVfxRecipes("assets/data/vfx/aux_skills_v3.json", true);
 
   InitRender();
 }
@@ -473,29 +481,39 @@ void GPUSkillEffectSystem::DrainResistOverlayRequests(
   m_pendingResistOverlay.clear();
 }
 
+uint32_t GPUSkillEffectSystem::ResolveBudgetSlot(const uint32_t skillId) {
+  const uint32_t slot = m_budgetPool.ResolveSlot(skillId);
+  if (m_budgetPool.TakeOverflowNotice()) {
+    LOG_WARN("GPUSkillEffectSystem: skill VFX budget pool exhausted ({} mapped "
+             "slots), skillId={} shares overflow slot {}",
+             render::skillfx::kMappedBudgetSlots, skillId, slot);
+  }
+  return slot;
+}
+
 bool GPUSkillEffectSystem::TrySubmitCapped(
     const uint32_t skillId, const int cap,
     const components::GPUSkillEffect &effect) {
   if (cap <= 0 || m_currentCount >= m_maxEffects) {
     return false;
   }
-  if (skillId >= m_skillFrameCounts.size()) {
+  const uint32_t slot = ResolveBudgetSlot(skillId);
+  if (slot >= m_skillFrameCounts.size()) {
     return false;
   }
-  if (m_skillFrameCounts[skillId] >= cap) {
+  if (m_skillFrameCounts[slot] >= cap) {
     return false;
   }
   Submit(effect);
-  ++m_skillFrameCounts[skillId];
+  ++m_skillFrameCounts[slot];
   return true;
 }
 
 int GPUSkillEffectSystem::ResolveSkillCap(const uint32_t skillId,
                                           const uint8_t tier) const {
-  if (skillId >= kSkillCaps.size()) {
-    return 0;
-  }
-  const SkillCapEntry &entry = kSkillCaps[skillId];
+  const SkillCapEntry &entry = (skillId < kSkillCaps.size())
+                                   ? kSkillCaps[skillId]
+                                   : kDefaultSkillCaps;
   if (tier <= static_cast<uint8_t>(render::core::QualityTier::Low)) {
     return entry.low;
   }
@@ -507,10 +525,9 @@ int GPUSkillEffectSystem::ResolveSkillCap(const uint32_t skillId,
 
 int GPUSkillEffectSystem::ResolveTriggerCap(const uint32_t skillId,
                                             const uint8_t tier) const {
-  if (skillId >= kTriggerCaps.size()) {
-    return 0;
-  }
-  const SkillCapEntry &entry = kTriggerCaps[skillId];
+  const SkillCapEntry &entry = (skillId < kTriggerCaps.size())
+                                   ? kTriggerCaps[skillId]
+                                   : kDefaultTriggerCaps;
   if (tier <= static_cast<uint8_t>(render::core::QualityTier::Low)) {
     return entry.low;
   }
@@ -529,8 +546,9 @@ bool GPUSkillEffectSystem::ConsumeTriggerBudget(const SkillVfxEvent &event,
   if (event.type != SkillVfxEventType::TriggerProc) {
     return true;
   }
-  if (event.skillId >= m_triggerFrameCounts.size() ||
-      event.skillId >= m_triggerCarryBlend.size()) {
+  const uint32_t slot = ResolveBudgetSlot(event.skillId);
+  if (slot >= m_triggerFrameCounts.size() ||
+      slot >= m_triggerCarryBlend.size()) {
     return false;
   }
 
@@ -539,12 +557,12 @@ bool GPUSkillEffectSystem::ConsumeTriggerBudget(const SkillVfxEvent &event,
     return false;
   }
 
-  int &counter = m_triggerFrameCounts[event.skillId];
+  int &counter = m_triggerFrameCounts[slot];
   ++counter;
 
   if (counter <= triggerCap) {
-    const float carry = m_triggerCarryBlend[event.skillId];
-    m_triggerCarryBlend[event.skillId] = 0.0f;
+    const float carry = m_triggerCarryBlend[slot];
+    m_triggerCarryBlend[slot] = 0.0f;
     intensityScale += carry * 0.35f;
     return true;
   }
@@ -552,15 +570,15 @@ bool GPUSkillEffectSystem::ConsumeTriggerBudget(const SkillVfxEvent &event,
   const int overflow = counter - triggerCap;
   const int stride = std::clamp(2 + overflow / std::max(1, triggerCap), 2, 6);
   if ((overflow % stride) != 0) {
-    m_triggerCarryBlend[event.skillId] =
-        std::min(m_triggerCarryBlend[event.skillId] + 0.08f, 0.6f);
+    m_triggerCarryBlend[slot] =
+        std::min(m_triggerCarryBlend[slot] + 0.08f, 0.6f);
     return false;
   }
 
   actionScale = std::max(0.25f, 1.0f / static_cast<float>(stride));
   intensityScale = std::max(0.65f, actionScale);
-  const float carry = m_triggerCarryBlend[event.skillId];
-  m_triggerCarryBlend[event.skillId] = 0.0f;
+  const float carry = m_triggerCarryBlend[slot];
+  m_triggerCarryBlend[slot] = 0.0f;
   intensityScale += carry * 0.35f;
   return true;
 }
@@ -689,14 +707,19 @@ void GPUSkillEffectSystem::LoadBuiltinRecipes() {
   m_recipes.push_back(empowered);
 }
 
-void GPUSkillEffectSystem::LoadSkillVfxRecipes(const std::string &path) {
-  m_recipes.clear();
+void GPUSkillEffectSystem::LoadSkillVfxRecipes(const std::string &path,
+                                               const bool append) {
+  if (!append) {
+    m_recipes.clear();
+  }
 
   std::ifstream input(path);
   if (!input.good()) {
-    LOG_WARN("SkillVFX recipe config missing at '{}', using builtin defaults",
-             path);
-    LoadBuiltinRecipes();
+    LOG_WARN("SkillVFX recipe config missing at '{}'{}", path,
+             append ? " (keeping loaded recipes)" : ", using builtin defaults");
+    if (!append) {
+      LoadBuiltinRecipes();
+    }
     return;
   }
 
@@ -704,7 +727,9 @@ void GPUSkillEffectSystem::LoadSkillVfxRecipes(const std::string &path) {
     const nlohmann::json root = nlohmann::json::parse(input);
     if (!root.contains("recipes") || !root["recipes"].is_array()) {
       LOG_WARN("SkillVFX recipe config '{}' missing 'recipes' array", path);
-      LoadBuiltinRecipes();
+      if (!append) {
+        LoadBuiltinRecipes();
+      }
       return;
     }
 
@@ -757,6 +782,18 @@ void GPUSkillEffectSystem::LoadSkillVfxRecipes(const std::string &path) {
         }
       }
 
+      // 取消不可达的 (vfxIdHash == 0 && skillId == 0) 规则：skillId == 0 已在
+      // SubmitSkillEvent 边界拦截。此处只区分 Tier2 哈希与 Tier3 通用回退。
+      recipe.selector.vfxIdHash = 0u;
+      recipe.selector.matchAnySkill = selector.value("matchAnySkill", false);
+      if (selector.contains("vfxIdHash") &&
+          selector["vfxIdHash"].is_number_unsigned()) {
+        recipe.selector.vfxIdHash = selector["vfxIdHash"].get<uint32_t>();
+      } else if (selector.contains("vfxId") && selector["vfxId"].is_string()) {
+        recipe.selector.vfxIdHash =
+            ComputeSkillVfxIdHash(selector["vfxId"].get<std::string>());
+      }
+
       if (!entry.contains("actions") || !entry["actions"].is_array()) {
         continue;
       }
@@ -790,19 +827,34 @@ void GPUSkillEffectSystem::LoadSkillVfxRecipes(const std::string &path) {
     }
   } catch (const std::exception &ex) {
     LOG_WARN("SkillVFX recipe parse failed for '{}': {}", path, ex.what());
-    LoadBuiltinRecipes();
+    if (!append) {
+      LoadBuiltinRecipes();
+    }
     return;
   }
 
   if (m_recipes.empty()) {
     LOG_WARN("SkillVFX recipe config '{}' has no valid entries; using builtin",
              path);
-    LoadBuiltinRecipes();
+    if (!append) {
+      LoadBuiltinRecipes();
+    }
     return;
   }
 
   LOG_INFO("SkillVFX recipe system loaded {} recipes from '{}'", m_recipes.size(),
            path);
+}
+
+int GPUSkillEffectSystem::ResolveSelectorTier(
+    const SkillVfxRecipeSelector &selector) {
+  if (selector.matchAnySkill) {
+    return 3;
+  }
+  if (selector.skillId >= 0) {
+    return 1;
+  }
+  return (selector.vfxIdHash != 0u) ? 2 : 3;
 }
 
 bool GPUSkillEffectSystem::EmitRecipeDrivenVisual(const SkillVfxEvent &event) {
@@ -818,54 +870,68 @@ bool GPUSkillEffectSystem::EmitRecipeDrivenVisual(const SkillVfxEvent &event) {
   }
 
   const SkillVfxRecipe *matched = nullptr;
-  int bestPriority = std::numeric_limits<int>::min();
-  int bestRolePriority = std::numeric_limits<int>::min();
-  int bestSpecificity = std::numeric_limits<int>::min();
+  // 三级路由按优先级分轮：Tier1 skillId 精确 -> Tier2 vfxIdHash 精确 ->
+  // Tier3 matchAnySkill/elementType/eventType 通用回退。高一级命中后不再看低级，
+  // 避免通用规则抢占专精或数据驱动配方。
+  for (int tier = 1; tier <= 3 && matched == nullptr; ++tier) {
+    int bestPriority = std::numeric_limits<int>::min();
+    int bestRolePriority = std::numeric_limits<int>::min();
+    int bestSpecificity = std::numeric_limits<int>::min();
 
-  for (const SkillVfxRecipe &recipe : m_recipes) {
-    const SkillVfxRecipeSelector &selector = recipe.selector;
-    if (selector.skillId != -1 && static_cast<uint32_t>(selector.skillId) !=
-                                      normalized.skillId) {
-      continue;
-    }
-    if (selector.eventType != -1 &&
-        selector.eventType != static_cast<int>(normalized.type)) {
-      continue;
-    }
-    if (selector.elementType != -1 &&
-        selector.elementType != static_cast<int>(normalized.elementType)) {
-      continue;
-    }
-    if (selector.resistDebuffType != -1 &&
-        selector.resistDebuffType !=
-            static_cast<int>(normalized.resistDebuffType)) {
-      continue;
-    }
-    if (selector.requiredNodeRoleMask != SkillVfxNodeRoleMask::None &&
-        (normalized.nodeRoleMask & selector.requiredNodeRoleMask) !=
-            selector.requiredNodeRoleMask) {
-      continue;
-    }
+    for (const SkillVfxRecipe &recipe : m_recipes) {
+      const SkillVfxRecipeSelector &selector = recipe.selector;
+      if (ResolveSelectorTier(selector) != tier) {
+        continue;
+      }
+      if (tier == 1 &&
+          selector.skillId != static_cast<int>(normalized.skillId)) {
+        continue;
+      }
+      if (tier == 2 &&
+          (normalized.vfxIdHash == 0u ||
+           selector.vfxIdHash != normalized.vfxIdHash)) {
+        continue;
+      }
+      if (selector.eventType != -1 &&
+          selector.eventType != static_cast<int>(normalized.type)) {
+        continue;
+      }
+      if (selector.elementType != -1 &&
+          selector.elementType != static_cast<int>(normalized.elementType)) {
+        continue;
+      }
+      if (selector.resistDebuffType != -1 &&
+          selector.resistDebuffType !=
+              static_cast<int>(normalized.resistDebuffType)) {
+        continue;
+      }
+      if (selector.requiredNodeRoleMask != SkillVfxNodeRoleMask::None &&
+          (normalized.nodeRoleMask & selector.requiredNodeRoleMask) !=
+              selector.requiredNodeRoleMask) {
+        continue;
+      }
 
-    int specificity = 0;
-    specificity += (selector.skillId == -1) ? 0 : 5;
-    specificity += (selector.eventType == -1) ? 0 : 4;
-    specificity += (selector.elementType == -1) ? 0 : 3;
-    specificity += (selector.resistDebuffType == -1) ? 0 : 2;
-    specificity +=
-        (selector.requiredNodeRoleMask == SkillVfxNodeRoleMask::None) ? 0 : 1;
-    const int rolePriority =
-        ResolveRoleMaskPriority(selector.requiredNodeRoleMask);
+      int specificity = 0;
+      specificity += (selector.skillId == -1) ? 0 : 5;
+      specificity += (selector.vfxIdHash == 0u) ? 0 : 2;
+      specificity += (selector.eventType == -1) ? 0 : 4;
+      specificity += (selector.elementType == -1) ? 0 : 3;
+      specificity += (selector.resistDebuffType == -1) ? 0 : 2;
+      specificity +=
+          (selector.requiredNodeRoleMask == SkillVfxNodeRoleMask::None) ? 0 : 1;
+      const int rolePriority =
+          ResolveRoleMaskPriority(selector.requiredNodeRoleMask);
 
-    if (!matched || recipe.priority > bestPriority ||
-        (recipe.priority == bestPriority && rolePriority > bestRolePriority) ||
-        (recipe.priority == bestPriority &&
-         rolePriority == bestRolePriority &&
-         specificity > bestSpecificity)) {
-      matched = &recipe;
-      bestPriority = recipe.priority;
-      bestRolePriority = rolePriority;
-      bestSpecificity = specificity;
+      if (!matched || recipe.priority > bestPriority ||
+          (recipe.priority == bestPriority && rolePriority > bestRolePriority) ||
+          (recipe.priority == bestPriority &&
+           rolePriority == bestRolePriority &&
+           specificity > bestSpecificity)) {
+        matched = &recipe;
+        bestPriority = recipe.priority;
+        bestRolePriority = rolePriority;
+        bestSpecificity = specificity;
+      }
     }
   }
 
@@ -1443,6 +1509,7 @@ void GPUSkillEffectSystem::Shutdown() {
   m_triggerFrameCounts.fill(0);
   m_triggerCarryBlend.fill(0.0f);
   m_triggerDedupKeys.clear();
+  m_budgetPool.Reset();
   m_recipes.clear();
 }
 

@@ -250,10 +250,15 @@ void GPUTexturePool::ProcessRetireQueue() {
     if (frameAge >= m_minRetireFrames) {
       if (entry.fence != nullptr) {
         // Non-blocking poll (timeout = 0). Never call glFinish or block CPU execution!
+        // GL_SYNC_FLUSH_COMMANDS_BIT：先把待提交命令刷入 GL 命令流再等待，
+        // 避免 fence 因命令未 flush 而在非阻塞轮询中迟迟不置位。
+        // 只增加标志位，仍然只认 DEFINITIVE signal；不引入任何超时强删（B3/AD-8）。
+        constexpr uint32_t kSyncFlushCommandsBit = 0x00000001u;
         const uint32_t waitStatus =
             (m_syncPollOverride != nullptr)
-                ? m_syncPollOverride(entry.fence, 0, 0)
-                : utils::GPUUtils::ClientWaitSync(entry.fence, 0, 0);
+                ? m_syncPollOverride(entry.fence, kSyncFlushCommandsBit, 0)
+                : utils::GPUUtils::ClientWaitSync(entry.fence,
+                                                  kSyncFlushCommandsBit, 0);
         constexpr uint32_t kGLAlreadySignaled = 0x911A;
         constexpr uint32_t kGLTimeoutExpired = 0x911B;
         constexpr uint32_t kGLConditionSatisfied = 0x911C;

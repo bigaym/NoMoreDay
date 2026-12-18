@@ -3,6 +3,7 @@
 #include "raylib.h"
 
 #include <cstdint>
+#include <string_view>
 
 namespace NoMoreDay {
 
@@ -75,6 +76,21 @@ struct SkillVfxEvent {
       static_cast<uint8_t>(SkillVfxResistDebuffType::None);
   // 数据驱动技能在加载期预计算的 VFX 标识哈希；0 表示沿用旧版按 skillId 解析。
   uint32_t vfxIdHash = 0;
+  // 命中/领域脉冲的几何半径与持续时间；0 表示由配方动作自带默认值决定。
+  // 保持聚合初始化可用，不引入堆分配或非平凡成员。
+  float radius = 0.0f;
+  float duration = 0.0f;
 };
+
+// 引擎侧 FNV-1a 32 位 VFX 标识哈希。位级语义与 SkillRegistry::ComputeVfxIdHash
+// 一致，但引擎层不直接依赖 game/ 头文件；契约测试会断言两侧对同一 vfx_id 结果相同。
+inline uint32_t ComputeSkillVfxIdHash(const std::string_view vfxId) {
+  uint32_t hash = 2166136261u;
+  for (const unsigned char byte : vfxId) {
+    hash ^= byte;
+    hash *= 16777619u;
+  }
+  return hash;
+}
 
 } // namespace NoMoreDay

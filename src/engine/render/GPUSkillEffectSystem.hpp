@@ -4,6 +4,7 @@
 #include "engine/render/ComputeBuffer.hpp"
 #include "engine/render/GPUData.hpp"
 #include "engine/resource/ResourceManager.hpp"
+#include "engine/render/SkillVfxBudgetPool.hpp"
 #include "engine/render/SkillVfxEvent.hpp"
 
 #include <array>
@@ -71,6 +72,10 @@ public:
         int elementType = -1;        // -1 wildcard
         int resistDebuffType = -1;   // -1 wildcard
         uint32_t requiredNodeRoleMask = SkillVfxNodeRoleMask::None;
+        // 数据驱动 VFX 标识哈希；0 表示不参与 Tier2 路由。
+        uint32_t vfxIdHash = 0;
+        // 显式标记为通用回退规则（Tier3）；仍可叠加 elementType/eventType 过滤。
+        bool matchAnySkill = false;
     };
 
     struct SkillVfxRecipeAction {
@@ -96,6 +101,10 @@ public:
         std::vector<SkillVfxRecipeAction> actions;
     };
 
+    // 三级路由分类：1 = skillId 精确，2 = vfxIdHash 精确，3 = 通用回退。
+    // 纯函数，供 EmitRecipeDrivenVisual 分轮匹配与契约测试复用。
+    [[nodiscard]] static int ResolveSelectorTier(const SkillVfxRecipeSelector& selector);
+
 private:
     GPUSkillEffectSystem() = default;
 
@@ -105,9 +114,10 @@ private:
     std::vector<SkillVfxEvent> m_pendingEvents;
     std::vector<DistortionRequest> m_pendingDistortion;
     std::vector<ResistOverlayRequest> m_pendingResistOverlay;
-    std::array<int, 10> m_skillFrameCounts = {};
-    std::array<int, 10> m_triggerFrameCounts = {};
-    std::array<float, 10> m_triggerCarryBlend = {};
+    std::array<int, render::skillfx::kBudgetSlotCapacity> m_skillFrameCounts = {};
+    std::array<int, render::skillfx::kBudgetSlotCapacity> m_triggerFrameCounts = {};
+    std::array<float, render::skillfx::kBudgetSlotCapacity> m_triggerCarryBlend = {};
+    render::skillfx::SkillVfxBudgetPool m_budgetPool;
     std::unordered_set<size_t> m_triggerDedupKeys;
     std::vector<SkillVfxRecipe> m_recipes;
 
@@ -123,9 +133,12 @@ private:
     void EmitSkillEventVisual(const SkillVfxEvent& event);
     void EmitLegacySkillEventVisual(const SkillVfxEvent& event);
     bool EmitRecipeDrivenVisual(const SkillVfxEvent& event);
-    void LoadSkillVfxRecipes(const std::string& path);
+    // append=true 时在既有配方后追加，避免第二次加载清空 blade 配方。
+    void LoadSkillVfxRecipes(const std::string& path, bool append = false);
     void LoadBuiltinRecipes();
     bool TrySubmitCapped(uint32_t skillId, int cap, const components::GPUSkillEffect& effect);
+    // 把 skillId 解析为固定预算槽；首次触发溢出槽时记录一次告警。
+    uint32_t ResolveBudgetSlot(uint32_t skillId);
     int ResolveSkillCap(uint32_t skillId, uint8_t tier) const;
     int ResolveTriggerCap(uint32_t skillId, uint8_t tier) const;
     bool QueueDistortion(float worldX, float worldY, float radius, float strength);

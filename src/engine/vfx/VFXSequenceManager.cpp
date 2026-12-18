@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
+#include <cstdint>
 #include <fstream>
 
 #include <nlohmann/json.hpp>
@@ -20,6 +22,33 @@ std::string ToLower(std::string value) {
   std::transform(value.begin(), value.end(), value.begin(),
                  [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
   return value;
+}
+
+// FNV-1a 64 位内容指纹。只在加载期与节流后的热重载采样中调用，
+// 不进入逐帧路径。
+std::uint64_t ComputeContentHash(const fs::path &path) {
+  std::ifstream file(path, std::ios::binary);
+  if (!file.is_open()) {
+    return 0;
+  }
+  std::uint64_t hash = 1469598103934665603ull;
+  char buffer[4096];
+  while (file) {
+    file.read(buffer, sizeof(buffer));
+    const std::streamsize count = file.gcount();
+    for (std::streamsize i = 0; i < count; ++i) {
+      hash ^= static_cast<unsigned char>(buffer[i]);
+      hash *= 1099511628211ull;
+    }
+  }
+  return hash;
+}
+
+std::uint64_t CurrentSteadyMs() {
+  return static_cast<std::uint64_t>(
+      std::chrono::duration_cast<std::chrono::milliseconds>(
+          std::chrono::steady_clock::now().time_since_epoch())
+          .count());
 }
 
 render::core::QualityTier
@@ -444,7 +473,8 @@ void VFXSequenceManager::Initialize() {
   m_sequences.clear();
   m_nameToId.clear();
   m_assetDir.clear();
-  m_fileTimestamps.clear();
+  m_fileStamps.clear();
+  m_lastContentHashScanMs = 0;
   m_initialized = true;
 }
 
@@ -452,7 +482,8 @@ void VFXSequenceManager::Shutdown() {
   m_sequences.clear();
   m_nameToId.clear();
   m_assetDir.clear();
-  m_fileTimestamps.clear();
+  m_fileStamps.clear();
+  m_lastContentHashScanMs = 0;
   m_initialized = false;
 }
 
@@ -499,7 +530,7 @@ int VFXSequenceManager::LoadFromJson(const std::string &path) {
   std::vector<VFXSequenceAsset> stagedSequences;
   stagedSequences.reserve(std::min(static_cast<int>(files.size()), MAX_SEQUENCES));
   std::unordered_map<std::string, int> stagedNameToId;
-  std::unordered_map<std::string, fs::file_time_type> stagedTimestamps;
+  std::unordered_map<std::string, FileStamp> stagedStamps;
 
   int loaded = 0;
   for (const fs::path &filePath : files) {
@@ -528,13 +559,20 @@ int VFXSequenceManager::LoadFromJson(const std::string &path) {
     std::error_code tsError;
     const auto ts = fs::last_write_time(filePath, tsError);
     if (!tsError) {
-      stagedTimestamps[filePath.generic_string()] = ts;
+      FileStamp stamp;
+      stamp.timestamp = ts;
+      std::error_code sizeError;
+      const auto fileSize = fs::file_size(filePath, sizeError);
+      stamp.size = sizeError ? 0u : static_cast<std::uint64_t>(fileSize);
+      stamp.contentHash = ComputeContentHash(filePath);
+      stagedStamps[filePath.generic_string()] = stamp;
     }
   }
 
   m_sequences = std::move(stagedSequences);
   m_nameToId = std::move(stagedNameToId);
-  m_fileTimestamps = std::move(stagedTimestamps);
+  m_fileStamps = std::move(stagedStamps);
+  m_lastContentHashScanMs = CurrentSteadyMs();
   m_assetDir = fs::is_directory(input) ? input.string() : input.parent_path().string();
 
   LOG_INFO("VFXSequenceManager: loaded {} sequence assets from {}", loaded, path);
@@ -557,8 +595,18 @@ void VFXSequenceManager::TryHotReload() {
     return;
   }
 
+  const std::uint64_t nowMs = CurrentSteadyMs();
+  constexpr std::uint64_t kContentHashScanIntervalMs = 2000u;
+  // 采样开销：元数据（时间戳+大小）每 0.5s 轮询一次；内容哈希最多每 2s
+  // 重算一次，且只读取 .json 资产，不进入逐帧渲染路径。
+  const bool scanContentHash =
+      (nowMs - m_lastContentHashScanMs) >= kContentHashScanIntervalMs;
+  if (scanContentHash) {
+    m_lastContentHashScanMs = nowMs;
+  }
+
   bool changed = false;
-  std::unordered_map<std::string, fs::file_time_type> currentTimestamps;
+  std::unordered_map<std::string, FileStamp> currentStamps;
 
   for (const auto &entry : fs::directory_iterator(dirPath, ec)) {
     if (ec || !entry.is_regular_file()) {
@@ -575,18 +623,39 @@ void VFXSequenceManager::TryHotReload() {
       continue;
     }
 
-    const std::string key = filePath.generic_string();
-    currentTimestamps[key] = ts;
+    std::error_code sizeError;
+    const auto fileSize = fs::file_size(filePath, sizeError);
 
-    const auto it = m_fileTimestamps.find(key);
-    if (it == m_fileTimestamps.end() || ts > it->second) {
+    FileStamp current;
+    current.timestamp = ts;
+    current.size = sizeError ? 0u : static_cast<std::uint64_t>(fileSize);
+
+    const std::string key = filePath.generic_string();
+    const auto it = m_fileStamps.find(key);
+    if (it == m_fileStamps.end()) {
+      current.contentHash = ComputeContentHash(filePath);
       changed = true;
+    } else {
+      current.contentHash = it->second.contentHash;
+      // 时间戳不等（含回退）或大小变化都视为候选变更；不再使用 ts > old。
+      const bool metadataChanged =
+          (ts != it->second.timestamp) || (current.size != it->second.size);
+      if (metadataChanged) {
+        current.contentHash = ComputeContentHash(filePath);
+        changed = true;
+      } else if (scanContentHash) {
+        current.contentHash = ComputeContentHash(filePath);
+        if (current.contentHash != it->second.contentHash) {
+          changed = true;
+        }
+      }
     }
+    currentStamps[key] = current;
   }
 
   if (!changed) {
-    for (const auto &[file, _] : m_fileTimestamps) {
-      if (!currentTimestamps.contains(file)) {
+    for (const auto &[file, _] : m_fileStamps) {
+      if (!currentStamps.contains(file)) {
         changed = true;
         break;
       }
@@ -594,6 +663,8 @@ void VFXSequenceManager::TryHotReload() {
   }
 
   if (!changed) {
+    // 无变更时也回写本轮指纹，使下一次哈希比对基线保持最新。
+    m_fileStamps = std::move(currentStamps);
     return;
   }
 
