@@ -33,7 +33,13 @@ enum class TriggerActionKind : uint8_t {
     ApplyAilment,
     RestoreResourceOrShield,
     RefundCooldown,
-    InterceptLethal
+    InterceptLethal,
+    // 获得剑意资源：供 3026 幻影锋刃等“非剑意技能施放换剑意”的规则使用
+    GainBladeIntent,
+    // 3050 影分身：以监听者当前属性为快照，在原地召唤模仿分身体
+    SpawnShadowClone,
+    // 3052 回响：免费回放触发本次派发的技能（不耗资源、不进入冷却）
+    ReplaySkill
 };
 
 /**
@@ -43,6 +49,8 @@ struct TriggerRule {
     uint32_t rule_id = 0;
     NoMoreDay::CombatEventType listen_event = NoMoreDay::CombatEventType::OnSkillHit;
     Tag event_tag_filter = Tag::None;
+    // 事件标签排除掩码：命中任一标签即拒绝触发（3026 幻影锋刃需排除剑意技能自激）。
+    Tag event_tag_forbidden = Tag::None;
     float base_chance = 1.0f;
     bool use_proc_scaling = true;
     float internal_cooldown = 0.0f;
@@ -84,7 +92,21 @@ struct TriggerRule {
     uint8_t ailment_stacks = 0;
     float restore_hp_pct = 0.0f;
     float restore_mana_flat = 0.0f;
+    float restore_mana_pct = 0.0f;
     float restore_barrier_flat = 0.0f;
+    // 按触发事件数值的百分比转化护盾（3020 金肤：拾取金币量的 1%）
+    float restore_barrier_pct_of_event = 0.0f;
+    // 按最大剑意百分比回复（3032 生命之石：30% 最大剑意）
+    float restore_blade_pct = 0.0f;
+    // 护盾存在时限（秒），0 表示沿用既有永久护盾行为（3020 金肤：5s）
+    float barrier_duration = 0.0f;
+    // 直接获得剑意层数（3026 幻影锋刃）
+    int16_t gain_blade_stacks = 0;
+
+    // 剑意满层门控: 监听者当前剑意必须 >= 上限才允许触发。
+    // 用于 1106 天外飞仙 / 1109 剑域等"满层才生效"的规则；读组件而非事件字段，
+    // 以便 OnResourceGained 与 OnKill 共用同一判定。
+    bool requires_resource_full = false;
 };
 static_assert(std::is_standard_layout_v<TriggerRule>);
 static_assert(std::is_trivially_destructible_v<TriggerRule>);

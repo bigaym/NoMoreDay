@@ -215,6 +215,9 @@ struct ItemComponent {
   // 符文之语 ID (若激活)
   uint32_t activeRunewordId = 0;
 
+  // 学习卷轴授予的拓展主动技能 id（仅卷轴物品使用，其余物品为 INVALID_SKILL_ID）
+  uint32_t granted_active_skill_id = INVALID_SKILL_ID;
+
   std::string description;
   int itemLevel = 1; // 物品等级
 
@@ -252,6 +255,7 @@ inline void to_json(nlohmann::json &j, const ItemComponent &i) {
                      {"sockets", i.sockets},
                      {"textureId", i.textureId},
                      {"activeRunewordId", i.activeRunewordId},
+                     {"granted_active_skill_id", i.granted_active_skill_id},
                      {"description", i.description},
                      {"isLocked", i.isLocked}};
 }
@@ -304,6 +308,8 @@ inline void from_json(const nlohmann::json &j, ItemComponent &i) {
   j.at("sockets").get_to(i.sockets);
   j.at("textureId").get_to(i.textureId);
   j.at("activeRunewordId").get_to(i.activeRunewordId);
+  i.granted_active_skill_id =
+      j.value("granted_active_skill_id", INVALID_SKILL_ID);
   j.at("description").get_to(i.description);
   if (j.contains("isLocked"))
     j.at("isLocked").get_to(i.isLocked);

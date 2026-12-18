@@ -30,6 +30,7 @@ struct MechanismInstance {
     uint32_t target_skill_id = 0;
     uint32_t target_status_skill_id = 0;
     bool require_stationary = false;
+    bool require_blade_ward = false;
     float interval = 0.0f;
     float decay_delay = 0.0f;
     int16_t max_stacks = 0;

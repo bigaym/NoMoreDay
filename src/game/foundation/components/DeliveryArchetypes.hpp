@@ -229,6 +229,8 @@ struct BeamChannelComponent {
   // 命中目标时派生的复合子技能（0 表示未配置）与父层触发深度。
   uint32_t on_hit_skill_id = 0;
   uint8_t trigger_depth = 0;
+  // 引导周期计数：每次固定 tick 结算自增，用作 OnChannelTick 的跳数。
+  uint32_t tick_index = 0;
 };
 static_assert(std::is_standard_layout_v<BeamChannelComponent>);
 static_assert(std::is_trivially_destructible_v<BeamChannelComponent>);

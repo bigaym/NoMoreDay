@@ -1211,6 +1211,34 @@ SkillTreeDefinition *SkillRegistry::GetMutableSkillTree(uint32_t skill_id) {
   return nullptr;
 }
 
+bool SkillRegistry::IsDerivedSubSkill(uint32_t skill_id) noexcept {
+  return skill_id >= 2000 && skill_id < 3000;
+}
+
+bool SkillRegistry::IsEquipableActiveSkill(const SkillData &skill) noexcept {
+  if (IsDerivedSubSkill(skill.id)) {
+    return false;
+  }
+  return skill.id < 100 || (skill.id >= 1000 && skill.id < 2000);
+}
+
+bool SkillRegistry::CanAssignToSpecializationSlot(
+    const SkillData &skill) noexcept {
+  return !IsDerivedSubSkill(skill.id) && IsEquipableActiveSkill(skill);
+}
+
+bool SkillRegistry::HasSpecializationTree(uint32_t skill_id) noexcept {
+  // 注册表为全局单例（本类无公开构造），谓词以该单例为权威来源；技能树只在
+  // 硬编码行为技能上存在，数据驱动通用主动技没有可渲染的天赋树。
+  const SkillRegistry &registry = Get();
+  const SkillData *skill = registry.GetSkill(skill_id);
+  if (skill == nullptr ||
+      skill->execution_mode != SkillExecutionMode::HardcodedBehavior) {
+    return false;
+  }
+  return registry.GetSkillTree(skill_id) != nullptr;
+}
+
 const SkillContractDefinition *
 SkillRegistry::GetSkillContractDefinition(uint32_t skill_id) const {
   auto it = skill_contracts_.find(skill_id);

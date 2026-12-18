@@ -21,6 +21,7 @@
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/combat/CombatConstants.hpp"
 #include "game/contracts/CombatFormula.hpp"
 #include "game/systems/modifier/EquipmentModifierAdapter.hpp"
@@ -33,6 +34,7 @@
 #include "game/systems/modifier/TalentModifierAdapter.hpp"
 #include "game/foundation/utils/MonsterScaling.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <functional>
 #include <spdlog/spdlog.h>
@@ -84,6 +86,8 @@ static void ResetCombatStats(CombatStats &combat) {
   combat.block_amount = 0.0f;
   combat.dodge_chance = 0.0f;
   combat.gold_bonus = 0.0f;
+  combat.damage_vs_elite = 0.0f;
+  combat.damage_reduction_vs_elite = 0.0f;
   combat.experience_gain_mult = 0.0f;
   combat.pickup_range = BASE_PICKUP_RANGE;
 
@@ -163,6 +167,7 @@ static void ApplyModifierDeltaToCalcs(
 }
 
 // 将栈上属性累加缓冲合入属性计算表，保持与 ModifierDelta 路径一致的取值语义。
+
 static void ApplyStatAccumBufferToCalcs(
     std::array<StatCalculation, static_cast<size_t>(StatType::Count)> &calcs,
     const StatAccumBuffer &buffer) {
@@ -174,6 +179,268 @@ static void ApplyStatAccumBufferToCalcs(
     calcs[i].percent_add += buffer.GetPercentAdd(i);
     calcs[i].percent_mult *= buffer.GetPercentMult(i);
   });
+}
+
+// ---------------------------------------------------------------------------
+// UMR 属性求值结果缓存
+// 状态类记录的求值结果只取决于三部分输入：注册表快照、请求列表与动态上下文
+// 快照。三者完全一致时求值结果必然一致，因此可以复用上次的累加缓冲，省去
+// 重复的记录查找与算子遍历。键比较逐字段精确进行，不使用哈希，命中判定
+// 宁可失败也不误命中；键超出缓存容量时直接退化为每次求值。
+// ---------------------------------------------------------------------------
+struct AttrEvalCtxKey {
+  float current_hp_pct = 0.0f;
+  float missing_hp_pct = 0.0f;
+  float current_mana = 0.0f;
+  float current_barrier = 0.0f;
+  uint32_t condition_flags = 0;
+  uint32_t profession_id = 0;
+  uint32_t skill_id = 0;
+  uint32_t skill_tags = 0;
+  uint32_t weapon_class_mask = 0;
+  uint32_t equip_slot_mask = 0;
+  int16_t blade_stacks = 0;
+  uint8_t active_status_count = 0;
+  uint8_t active_aura_count = 0;
+  uint8_t node_count = 0;
+  std::array<StatusStackView, 32> statuses{};
+  std::array<NodePointEntry, 16> nodes{};
+};
+
+// 槽位少而固定：属性重算在同一实体上高频重复，命中率由最近若干次输入决定。
+constexpr size_t kAttrEvalCacheSlotCount = 4;
+constexpr size_t kAttrEvalCacheMaxRequests = 16;
+
+struct AttrEvalCacheKey {
+  const void *snapshot = nullptr;
+  AttrEvalCtxKey ctx{};
+  std::array<ModifierRecordRequest, kAttrEvalCacheMaxRequests> requests{};
+  uint32_t request_count = 0;
+  // 补算记录 ID 直接来自状态注册表，独立于修饰符注册表快照，
+  // 因此单独进入键：状态注册表重载后 ID 变化必然导致缓存未命中。
+  std::array<uint32_t, 32> pending_ids{};
+  uint32_t pending_count = 0;
+};
+
+// 只保存被写入的属性增量：未写入项等价于 flat+=0 / percent_add+=0 /
+// percent_mult*=1，回放这些条目与整体回放累加缓冲完全等价。
+struct AttrEvalDelta {
+  uint32_t stat = 0;
+  float flat = 0.0f;
+  float percent_add = 0.0f;
+  float percent_mult = 1.0f;
+};
+
+constexpr size_t kAttrEvalCacheMaxDeltas = 16;
+
+struct AttrEvalCacheEntry {
+  AttrEvalCacheKey key{};
+  std::array<AttrEvalDelta, kAttrEvalCacheMaxDeltas> deltas{};
+  uint8_t delta_count = 0;
+  // Pass 2（DynamicStats）增量：以 Pass 1 终值为输入，Pass 1 结果一致时同样可复用。
+  std::array<AttrEvalDelta, kAttrEvalCacheMaxDeltas> dynamic_deltas{};
+  uint8_t dynamic_delta_count = 0;
+  bool dynamic_ready = false;
+  bool valid = false;
+};
+
+// 从累加缓冲提取增量条目；超过容量说明该次求值涉及属性过多，放弃缓存。
+static bool ExtractDeltas(const StatAccumBuffer &buffer,
+                          std::array<AttrEvalDelta, kAttrEvalCacheMaxDeltas> &out,
+                          uint8_t &outCount) {
+  outCount = 0;
+  bool overflow = false;
+  buffer.ForEachTouched([&](const uint32_t index) {
+    if (outCount >= kAttrEvalCacheMaxDeltas) {
+      overflow = true;
+      return;
+    }
+    AttrEvalDelta &delta = out[outCount++];
+    delta.stat = index;
+    delta.flat = buffer.GetFlat(index);
+    delta.percent_add = buffer.GetPercentAdd(index);
+    delta.percent_mult = buffer.GetPercentMult(index);
+  });
+  if (overflow) {
+    outCount = 0;
+    return false;
+  }
+  return true;
+}
+
+static bool ExtractAttrEvalDeltas(const StatAccumBuffer &buffer,
+                                  AttrEvalCacheEntry &entry) {
+  return ExtractDeltas(buffer, entry.deltas, entry.delta_count);
+}
+
+// 回放增量：未写入的属性等价于 flat+=0 / percent_add+=0 / percent_mult*=1。
+static void ReplayDeltas(
+    std::array<StatCalculation, static_cast<size_t>(StatType::Count)> &calcs,
+    const std::array<AttrEvalDelta, kAttrEvalCacheMaxDeltas> &deltas,
+    const uint8_t count) {
+  for (uint8_t i = 0; i < count; ++i) {
+    const AttrEvalDelta &delta = deltas[i];
+    calcs[delta.stat].flat += delta.flat;
+    calcs[delta.stat].percent_add += delta.percent_add;
+    calcs[delta.stat].percent_mult *= delta.percent_mult;
+  }
+}
+
+// 把热路径上下文压成可比较的键；星盘节点或请求数超出容量时返回 false。
+static bool BuildAttrEvalCacheKey(
+    const void *snapshot, const ModifierEvalContext &ctx,
+    const std::span<const ModifierRecordRequest> requests,
+    const std::span<const uint32_t> pendingIds, AttrEvalCacheKey &out) {
+  if (ctx.node_points.size() > out.ctx.nodes.size() ||
+      requests.size() > kAttrEvalCacheMaxRequests ||
+      pendingIds.size() > out.pending_ids.size()) {
+    return false;
+  }
+  out.pending_count = static_cast<uint32_t>(pendingIds.size());
+  for (size_t i = 0; i < pendingIds.size(); ++i) {
+    out.pending_ids[i] = pendingIds[i];
+  }
+  out.snapshot = snapshot;
+  out.ctx.current_hp_pct = ctx.current_hp_pct;
+  out.ctx.missing_hp_pct = ctx.missing_hp_pct;
+  out.ctx.current_mana = ctx.current_mana;
+  out.ctx.current_barrier = ctx.current_barrier;
+  out.ctx.condition_flags = ctx.condition_flags;
+  out.ctx.profession_id = ctx.profession_id;
+  out.ctx.skill_id = ctx.skill_id;
+  out.ctx.skill_tags = static_cast<uint32_t>(ctx.skill_tags);
+  out.ctx.weapon_class_mask = ctx.weapon_class_mask;
+  out.ctx.equip_slot_mask = ctx.equip_slot_mask;
+  out.ctx.blade_stacks = ctx.blade_stacks;
+  out.ctx.active_status_count = ctx.active_status_count;
+  out.ctx.active_aura_count = ctx.active_aura_count;
+  for (uint8_t i = 0; i < ctx.active_status_count; ++i) {
+    out.ctx.statuses[i] = ctx.active_statuses[i];
+  }
+  out.ctx.node_count = static_cast<uint8_t>(ctx.node_points.size());
+  for (size_t i = 0; i < ctx.node_points.size(); ++i) {
+    out.ctx.nodes[i] = ctx.node_points[i];
+  }
+  out.request_count = static_cast<uint32_t>(requests.size());
+  for (size_t i = 0; i < requests.size(); ++i) {
+    out.requests[i] = requests[i];
+  }
+  return true;
+}
+
+// 命中判定直接比对当前上下文，省去每次调用把上下文/请求/补算 ID 拷成键副本，
+// 只有未命中需要落槽时才构造键。比较规则与 BuildAttrEvalCacheKey 一一对应。
+static bool SameAttrEvalInputs(const AttrEvalCacheKey &key,
+                               const void *snapshot,
+                               const ModifierEvalContext &ctx,
+                               const std::span<const ModifierRecordRequest> requests,
+                               const std::span<const uint32_t> pendingIds) {
+  if (key.snapshot != snapshot ||
+      key.request_count != requests.size() ||
+      key.pending_count != pendingIds.size()) {
+    return false;
+  }
+  const AttrEvalCtxKey &k = key.ctx;
+  if (k.current_hp_pct != ctx.current_hp_pct ||
+      k.missing_hp_pct != ctx.missing_hp_pct ||
+      k.current_mana != ctx.current_mana ||
+      k.current_barrier != ctx.current_barrier ||
+      k.condition_flags != ctx.condition_flags ||
+      k.profession_id != ctx.profession_id || k.skill_id != ctx.skill_id ||
+      k.skill_tags != static_cast<uint32_t>(ctx.skill_tags) ||
+      k.weapon_class_mask != ctx.weapon_class_mask ||
+      k.equip_slot_mask != ctx.equip_slot_mask ||
+      k.blade_stacks != ctx.blade_stacks ||
+      k.active_status_count != ctx.active_status_count ||
+      k.active_aura_count != ctx.active_aura_count ||
+      k.node_count != static_cast<uint8_t>(ctx.node_points.size())) {
+    return false;
+  }
+  for (uint8_t i = 0; i < ctx.active_status_count; ++i) {
+    if (k.statuses[i].status_skill_id !=
+            ctx.active_statuses[i].status_skill_id ||
+        k.statuses[i].stacks != ctx.active_statuses[i].stacks) {
+      return false;
+    }
+  }
+  for (size_t i = 0; i < ctx.node_points.size(); ++i) {
+    if (k.nodes[i].node_id != ctx.node_points[i].node_id ||
+        k.nodes[i].points != ctx.node_points[i].points) {
+      return false;
+    }
+  }
+  for (size_t i = 0; i < pendingIds.size(); ++i) {
+    if (key.pending_ids[i] != pendingIds[i]) {
+      return false;
+    }
+  }
+  for (size_t i = 0; i < requests.size(); ++i) {
+    const ModifierRecordRequest &x = key.requests[i];
+    const ModifierRecordRequest &y = requests[i];
+    if (x.record_id != y.record_id ||
+        x.override_percent_mult != y.override_percent_mult ||
+        x.param_f32 != y.param_f32 || x.target_stat != y.target_stat) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool SameAttrEvalCtx(const AttrEvalCtxKey &a, const AttrEvalCtxKey &b) {
+  if (a.current_hp_pct != b.current_hp_pct ||
+      a.missing_hp_pct != b.missing_hp_pct ||
+      a.current_mana != b.current_mana ||
+      a.current_barrier != b.current_barrier ||
+      a.condition_flags != b.condition_flags ||
+      a.profession_id != b.profession_id || a.skill_id != b.skill_id ||
+      a.skill_tags != b.skill_tags ||
+      a.weapon_class_mask != b.weapon_class_mask ||
+      a.equip_slot_mask != b.equip_slot_mask ||
+      a.blade_stacks != b.blade_stacks ||
+      a.active_status_count != b.active_status_count ||
+      a.active_aura_count != b.active_aura_count ||
+      a.node_count != b.node_count) {
+    return false;
+  }
+  for (uint8_t i = 0; i < a.active_status_count; ++i) {
+    if (a.statuses[i].status_skill_id != b.statuses[i].status_skill_id ||
+        a.statuses[i].stacks != b.statuses[i].stacks) {
+      return false;
+    }
+  }
+  for (uint8_t i = 0; i < a.node_count; ++i) {
+    if (a.nodes[i].node_id != b.nodes[i].node_id ||
+        a.nodes[i].points != b.nodes[i].points) {
+      return false;
+    }
+  }
+  return true;
+}
+
+static bool SameAttrEvalKey(const AttrEvalCacheKey &a,
+                            const AttrEvalCacheKey &b) {
+  if (a.snapshot != b.snapshot || a.request_count != b.request_count ||
+      a.pending_count != b.pending_count) {
+    return false;
+  }
+  for (uint32_t i = 0; i < a.pending_count; ++i) {
+    if (a.pending_ids[i] != b.pending_ids[i]) {
+      return false;
+    }
+  }
+  if (!SameAttrEvalCtx(a.ctx, b.ctx)) {
+    return false;
+  }
+  for (uint32_t i = 0; i < a.request_count; ++i) {
+    const ModifierRecordRequest &x = a.requests[i];
+    const ModifierRecordRequest &y = b.requests[i];
+    if (x.record_id != y.record_id ||
+        x.override_percent_mult != y.override_percent_mult ||
+        x.param_f32 != y.param_f32 || x.target_stat != y.target_stat) {
+      return false;
+    }
+  }
+  return true;
 }
 
 struct AffixContext {
@@ -377,6 +644,15 @@ void AttributePipeline::Calculate(entt::registry &registry,
   calcs[static_cast<size_t>(StatType::MaxHealth)].base = isPlayer ? DEFAULT_MAX_HEALTH : 1.0f;
   calcs[static_cast<size_t>(StatType::MaxMana)].base = isPlayer ? DEFAULT_MAX_MANA : 1.0f;
   calcs[static_cast<size_t>(StatType::MoveSpeed)].base = DEFAULT_MOVE_SPEED;
+  // 最大剑意以基础值进入属性管线，星盘固定加成与 UMR 百分比修正统一在此结算；
+  // 无 PlayerTag 但挂有星盘/剑意组件的测试角色同样需要基准上限。
+  const bool hasBladeBaseline =
+      isPlayer || registry.all_of<AstrolabeComponent>(entity) ||
+      registry.all_of<BladeResourceComponent>(entity);
+  calcs[static_cast<size_t>(StatType::MaxBladeIntent)].base =
+      hasBladeBaseline
+          ? static_cast<float>(SkillConstants::DEFAULT_MAX_SWORD_INTENT)
+          : 0.0f;
   calcs[static_cast<size_t>(StatType::CritChance)].base = DEFAULT_CRIT_CHANCE * 100.0f;
   calcs[static_cast<size_t>(StatType::CritDamage)].base = DEFAULT_CRIT_DAMAGE * 100.0f;
   calcs[static_cast<size_t>(StatType::AttackSpeed)].base = DEFAULT_ATTACK_SPEED * 100.0f;
@@ -671,27 +947,122 @@ void AttributePipeline::Calculate(entt::registry &registry,
   // 动态来源快照只构建一次，Pass 2 复用同一上下文并填入 pass1 只读快照，
   // 避免热路径重复读取状态/生命/法力/护盾等组件。
   ModifierEvalContext umrEvalCtx;
-  const EntityModifierRuntimeComponent *umrRecords = nullptr;
   bool hasUmrEvalCtx = false;
-  if ((umrRecords =
-           registry.try_get<EntityModifierRuntimeComponent>(entity)) !=
-      nullptr) {
+  const EntityModifierRuntimeComponent *umrRecords =
+      registry.try_get<EntityModifierRuntimeComponent>(entity);
+  const SkillStatusComponent *statusComponent =
+      registry.try_get<SkillStatusComponent>(entity);
+  // 状态属性记录 ID 走注册表预解析索引：热路径按状态 ID 直接寻址，
+  // 不再每次属性重算做哈希查找并访问定义对象内的 vector。
+  const StatusSkillRegistry &statusRegistry = StatusSkillRegistry::Get();
+  // 状态聚合遍历：一次扫描活跃状态即得到
+  //   1) UMR 之外需要补算的状态属性记录 ID（去重并剔除 UMR 已收录者）；
+  //   2) 移速 120% 上限与必中之刃暴击锁定旗标。
+  // 补算预扫描、补算去重扫描与尾段旗标扫描合并为同一次遍历。
+  bool hasStatusModifierRecords = false;
+  bool moveSpeedCap120 = false;
+  bool sureStrikeLocked = false;
+  std::array<uint32_t, 64> pendingStatusRecordIds;
+  size_t pendingStatusRecordCount = 0;
+  ModifierRuntimeState::EvalContextPrefetch prefetch;
+  prefetch.combat = statsPtr;
+  prefetch.equipment = std::get<3>(components);
+  prefetch.stance = std::get<5>(components);
+  prefetch.statuses = statusComponent;
+  // 状态视图与补算信息一次遍历完成：阶段一填充 active_statuses，同时收集
+  // 状态引用的记录 ID 与移速/必中旗标；随后剔除 UMR 已收录的记录。
+  ModifierRuntimeState::EvalContextScanOut statusScan;
+  if (statusComponent != nullptr) {
+    ModifierRuntimeState::FillEvalContextStatuses(registry, entity, umrEvalCtx,
+                                                  &prefetch, &statusScan);
+    hasStatusModifierRecords = statusScan.record_count > 0;
+    moveSpeedCap120 = statusScan.move_speed_cap_120;
+    sureStrikeLocked = statusScan.sure_strike_locked;
+    // 状态词缀可能由非 CapabilityAssembler 路径直接施加，尚未同步进 UMR；
+    // 这里收集需要补算的记录，并跳过 UMR 中已有记录避免重复计数。
+    for (uint32_t i = 0; i < statusScan.record_count; ++i) {
+      const uint32_t recordId = statusScan.record_ids[i];
+      bool covered = false;
+      if (umrRecords != nullptr) {
+        for (const auto &request : umrRecords->Requests()) {
+          if (request.record_id == recordId) {
+            covered = true;
+            break;
+          }
+        }
+      }
+      if (!covered) {
+        pendingStatusRecordIds[pendingStatusRecordCount++] = recordId;
+      }
+    }
+  }
+  // 属性求值缓存（每线程）：命中时直接回放增量，Pass 2 增量同样复用。
+  static thread_local std::array<AttrEvalCacheEntry, kAttrEvalCacheSlotCount>
+      evalCache{};
+  static thread_local size_t evalCacheNext = 0;
+  int evalCacheSlot = -1;
+  if (umrRecords != nullptr || hasStatusModifierRecords) {
     auto &modifierRegistry = ModifierRuntimeRegistry::Get();
     // UMR 数据由加载期或显式 Reload/LoadFromBytes 一次性发布；热路径只读
     // 无锁快照探针，不再每实体做路径比较或触发文件加载。
     if (modifierRegistry.IsLoaded()) {
-      ModifierRuntimeState::EvalContextPrefetch prefetch;
-      prefetch.combat = statsPtr;
-      prefetch.equipment = std::get<3>(components);
-      prefetch.stance = std::get<5>(components);
-      ModifierRuntimeState::FillEvalContext(registry, entity, umrEvalCtx,
-                                            nullptr, &prefetch);
+      // 阶段二：状态之外的动态来源；状态视图已在上方阶段一完成。
+      ModifierRuntimeState::FillEvalContextRest(registry, entity, umrEvalCtx,
+                                                &prefetch);
       hasUmrEvalCtx = true;
-      StatAccumBuffer statsBuffer;
-      ModifierEvaluator::EvaluateStatsInto(
-          modifierRegistry, umrRecords->Requests(), umrEvalCtx,
-          ModifierOpCategory::Stats, statsBuffer);
-      ApplyStatAccumBufferToCalcs(calcs, statsBuffer);
+      const std::span<const ModifierRecordRequest> umrRequests =
+          umrRecords != nullptr
+              ? umrRecords->Requests()
+              : std::span<const ModifierRecordRequest>{};
+      const std::span<const uint32_t> pendingIds(
+          pendingStatusRecordIds.data(), pendingStatusRecordCount);
+      // 输入完全一致时直接复用上次求值结果；覆盖范围见 SameAttrEvalInputs。
+      const void *snapshotIdentity = modifierRegistry.SnapshotIdentity();
+      const bool cacheable = umrEvalCtx.pass1_stats == nullptr &&
+          umrRequests.size() <= kAttrEvalCacheMaxRequests &&
+          pendingIds.size() <= 32u;
+      const AttrEvalCacheEntry *cacheHit = nullptr;
+      if (cacheable) {
+        for (const auto &entry : evalCache) {
+          if (entry.valid && SameAttrEvalInputs(entry.key, snapshotIdentity,
+                                                umrEvalCtx, umrRequests,
+                                                pendingIds)) {
+            cacheHit = &entry;
+            break;
+          }
+        }
+      }
+      if (cacheHit != nullptr) {
+        ReplayDeltas(calcs, cacheHit->deltas, cacheHit->delta_count);
+        evalCacheSlot = static_cast<int>(cacheHit - evalCache.data());
+      } else {
+        StatAccumBuffer statsBuffer;
+        if (umrRecords != nullptr) {
+          ModifierEvaluator::EvaluateStatsInto(
+              modifierRegistry, umrRequests, umrEvalCtx,
+              ModifierOpCategory::Stats, statsBuffer);
+        }
+        // 聚合遍历已剔除 UMR 覆盖与重复记录，补算记录按原顺序一次性求值，
+        // 复用同一个累加缓冲，避免逐条调用产生的固定开销。
+        if (pendingStatusRecordCount > 0) {
+          ModifierEvaluator::EvaluateStatsInto(
+              modifierRegistry, pendingIds, umrEvalCtx,
+              ModifierOpCategory::Stats, statsBuffer);
+        }
+        ApplyStatAccumBufferToCalcs(calcs, statsBuffer);
+        if (cacheable) {
+          // 未命中才把本次输入写入槽位：命中路径不构造键副本。
+          AttrEvalCacheEntry &slot = evalCache[evalCacheNext];
+          if (BuildAttrEvalCacheKey(snapshotIdentity, umrEvalCtx, umrRequests,
+                                    pendingIds, slot.key)) {
+            evalCacheSlot = static_cast<int>(evalCacheNext);
+            evalCacheNext = (evalCacheNext + 1) % kAttrEvalCacheSlotCount;
+            slot.dynamic_delta_count = 0;
+            slot.dynamic_ready = false;
+            slot.valid = ExtractAttrEvalDeltas(statsBuffer, slot);
+          }
+        }
+      }
     }
   }
 
@@ -704,7 +1075,6 @@ void AttributePipeline::Calculate(entt::registry &registry,
   if (auto *as = registry.try_get<AstrolabeComponent>(entity)) {
     if (const auto* nreg = &AstrolabeRegistry::Get()) {
       std::set<TraitID> active_traits;
-      float bonus_max_sword_intent = 0.0f;
 
       for (const auto& [nid, points] : as->nodePoints) {
         if (points <= 0) continue;
@@ -721,7 +1091,10 @@ void AttributePipeline::Calculate(entt::registry &registry,
                if (eff.trait_id != TraitID::None) active_traits.insert(eff.trait_id);
             } else if (eff.type == AstrolabeEffectType::ModifyIntent) {
                if (eff.trait_id == TraitID::MaxSwordIntent) {
-                   bonus_max_sword_intent += eff.numeric_value * static_cast<float>(points);
+                   // 星盘的固定剑意上限与其他固定修正同走 calcs，避免绕过 UMR 百分比
+                   ApplyStatModifier(calcs, StatType::MaxBladeIntent,
+                                     ModifierMode::Flat,
+                                     eff.numeric_value * static_cast<float>(points));
                }
             } else if (eff.type == AstrolabeEffectType::SpecialBehavior) {
                if (eff.behavior_id == AstrolabeBehaviorId::IntToCritMult && eff.ratio > 0.0f) {
@@ -735,10 +1108,6 @@ void AttributePipeline::Calculate(entt::registry &registry,
 
       systems::BladeMasteryService::RefreshPlayerState(registry, entity);
       if (registry.all_of<BladeResourceComponent>(entity)) {
-          const int new_max = SkillConstants::DEFAULT_MAX_SWORD_INTENT +
-                              static_cast<int>(bonus_max_sword_intent);
-          systems::BladeResourceService::SetMaxResource(registry, entity, new_max);
-
           if (const auto* bladeResource = registry.try_get<BladeResourceComponent>(entity);
               bladeResource != nullptr &&
               bladeResource->kind == BladeResourceKind::SwordFlow) {
@@ -798,11 +1167,26 @@ void AttributePipeline::Calculate(entt::registry &registry,
   if (hasUmrEvalCtx && umrRecords != nullptr) {
     auto &modifierRegistry = ModifierRuntimeRegistry::Get();
     umrEvalCtx.pass1_stats = pass1_stats.data();
-    StatAccumBuffer dynamicBuffer;
-    ModifierEvaluator::EvaluateStatsInto(
-        modifierRegistry, umrRecords->Requests(), umrEvalCtx,
-        ModifierOpCategory::DynamicStats, dynamicBuffer);
-    ApplyStatAccumBufferToCalcs(calcs, dynamicBuffer);
+    const bool replayDynamic = evalCacheSlot >= 0 &&
+        evalCache[evalCacheSlot].valid && evalCache[evalCacheSlot].dynamic_ready;
+    if (replayDynamic) {
+      // Pass 1 终值一致时 Pass 2 输入同样一致，直接回放已记录的动态增量。
+      const AttrEvalCacheEntry &dynamicSlot = evalCache[evalCacheSlot];
+      ReplayDeltas(calcs, dynamicSlot.dynamic_deltas,
+                   dynamicSlot.dynamic_delta_count);
+    } else {
+      StatAccumBuffer dynamicBuffer;
+      ModifierEvaluator::EvaluateStatsInto(
+          modifierRegistry, umrRecords->Requests(), umrEvalCtx,
+          ModifierOpCategory::DynamicStats, dynamicBuffer);
+      ApplyStatAccumBufferToCalcs(calcs, dynamicBuffer);
+      if (evalCacheSlot >= 0 && evalCache[evalCacheSlot].valid) {
+        AttrEvalCacheEntry &dynamicSlot = evalCache[evalCacheSlot];
+        dynamicSlot.dynamic_ready = ExtractDeltas(
+            dynamicBuffer, dynamicSlot.dynamic_deltas,
+            dynamicSlot.dynamic_delta_count);
+      }
+    }
     // effective_* 的契约：导出 Pass 2 单跳后的主属性终值，供 UI/外部读取；
     // 派生属性（护甲、生命上限、暴击等）仍按 Pass 1 快照计算且不回写级联，
     // 因此不能把 effective_strength 当作派生属性的反推依据。
@@ -814,6 +1198,19 @@ void AttributePipeline::Calculate(entt::registry &registry,
         calcs[static_cast<size_t>(StatType::Intelligence)].Result();
     stats.effective_vitality =
         calcs[static_cast<size_t>(StatType::Vitality)].Result();
+  } else if (evalCacheSlot >= 0 && evalCache[evalCacheSlot].valid) {
+    // Pass 2 未执行：动态增量为空，标记就绪以免后续重复判定。
+    evalCache[evalCacheSlot].dynamic_ready = true;
+    evalCache[evalCacheSlot].dynamic_delta_count = 0;
+  }
+
+  // 剑意上限统一在 UMR 终值之后同步：星盘固定值、百分比削减与动态缩放都参与
+  if (registry.all_of<BladeResourceComponent>(entity)) {
+    const int new_max = std::clamp(
+        static_cast<int>(std::lround(
+            calcs[static_cast<size_t>(StatType::MaxBladeIntent)].Result())),
+        1, 32767);
+    systems::BladeResourceService::SetMaxResource(registry, entity, new_max);
   }
 
   int al = (registry.all_of<EnemyStateComponent>(entity))
@@ -857,6 +1254,17 @@ void AttributePipeline::Calculate(entt::registry &registry,
   stats.damage_reduction =
       calcs[static_cast<size_t>(StatType::GlobalDamageReduction)].Result() /
       100.0f;
+  // 条件增伤/减伤以百分点保存，供伤害管线按目标稀有度结算
+  stats.damage_vs_elite =
+      calcs[static_cast<size_t>(StatType::DamageVsElite)].Result();
+  stats.damage_reduction_vs_elite =
+      calcs[static_cast<size_t>(StatType::DamageReductionVsElite)].Result();
+  // 掉落侧 gold_bonus 使用比例（0.0 = 无加成），与 UMR 的百分比单位换算
+  stats.gold_bonus =
+      calcs[static_cast<size_t>(StatType::GoldBonus)].Result() / 100.0f;
+  // 吸血以百分点存储，CombatSystem 结算时直接乘最终伤害。
+  stats.life_steal =
+      calcs[static_cast<size_t>(StatType::LifeSteal)].Result() / 100.0f;
   if (hasTitanGrip)
     registry.emplace<TitanGripTrait>(entity);
   if (auto *hp = registry.try_get<HealthComponent>(entity)) {
@@ -873,17 +1281,31 @@ void AttributePipeline::Calculate(entt::registry &registry,
   }
   if (stats.max_barrier > 0 || stats.barrier > 0)
     (void)registry.get_or_emplace<BarrierComponent>(entity);
-  stats.move_speed = std::min(
-      calcs[static_cast<size_t>(StatType::MoveSpeed)].Result(), MOVE_SPEED_CAP);
-  stats.raw_move_speed =
+  // 移速钳制（3019 势不可挡等）与必中之刃（3041）锁定复用状态聚合遍历
+  // 得到的旗标，尾段不再重复扫描状态槽。
+  const float move_speed_result =
       calcs[static_cast<size_t>(StatType::MoveSpeed)].Result();
+  float move_speed_cap = MOVE_SPEED_CAP;
+  if (moveSpeedCap120) {
+    move_speed_cap = std::min(move_speed_cap, DEFAULT_MOVE_SPEED * 1.2f);
+  }
+  stats.move_speed = std::min(move_speed_result, move_speed_cap);
+  stats.raw_move_speed = move_speed_result;
   stats.crit_chance = std::min(
       calcs[static_cast<size_t>(StatType::CritChance)].Result() / 100.0f,
       Cap::CRIT_CHANCE);
+  // 必中之刃（3041）强制锁定暴击率为 0，避免后续链路读取到非零值。
+  if (sureStrikeLocked) {
+    stats.crit_chance = 0.0f;
+  }
   stats.crit_damage =
       calcs[static_cast<size_t>(StatType::CritDamage)].Result() / 100.0f;
   stats.attack_speed = std::min(
       calcs[static_cast<size_t>(StatType::AttackSpeed)].Result() / 100.0f,
+      Cap::ATTACK_SPEED);
+  // 施法速度与攻速同源，均从属性计算表回写最终值（3028 真气灌注按剑意层数缩放）。
+  stats.cast_speed = std::min(
+      calcs[static_cast<size_t>(StatType::CastSpeed)].Result() / 100.0f,
       Cap::ATTACK_SPEED);
   for (int i = 0; i < 6; ++i) {
     auto &c = calcs[static_cast<size_t>(StatType::PhysicalDamage) + i];

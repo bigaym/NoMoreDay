@@ -1,9 +1,12 @@
 #pragma once
+#include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "raylib.h"
 #include <cstdint>
+#include <cstdio>
+#include <cstring>
 #include <nlohmann/json.hpp>
 #include <string>
 #include <vector>
@@ -105,6 +108,56 @@ inline AffixNameLookupFunc &GetAffixNameLookup() {
   return lookup;
 }
 
+// Callback for looking up dynamic tooltip templates (legendary affixes only).
+using AffixDescriptionLookupFunc = const char *(*)(AffixType);
+inline AffixDescriptionLookupFunc &GetAffixDescriptionLookup() {
+  static AffixDescriptionLookupFunc lookup = nullptr;
+  return lookup;
+}
+
+// 词缀 Tooltip 模板占位符：${value} 与 ${tier}；%% 输出字面量 %。
+// 输出写入定容缓冲区，避免 UI 热路径上的堆分配。
+inline void FormatAffixDescriptionTemplate(const char *tpl, float value,
+                                           int tier, char *out,
+                                           size_t out_size) {
+  if (out == nullptr || out_size == 0) {
+    return;
+  }
+  size_t written = 0;
+  auto append = [&](const char *text) {
+    while (*text != '\0' && written + 1 < out_size) {
+      out[written++] = *text++;
+    }
+  };
+  char number[32];
+  for (size_t i = 0; tpl[i] != '\0'; ++i) {
+    if (tpl[i] == '$' && tpl[i + 1] == '{') {
+      const char *rest = tpl + i + 2;
+      if (std::strncmp(rest, "value}", 6) == 0) {
+        // %g 同时覆盖整数与浮点词缀值（如 1、2.5、0.05），不引入多余尾零。
+        std::snprintf(number, sizeof(number), "%g", static_cast<double>(value));
+        append(number);
+        i += 7; // 跳过 "${value}"
+        continue;
+      }
+      if (std::strncmp(rest, "tier}", 5) == 0) {
+        std::snprintf(number, sizeof(number), "%d", tier);
+        append(number);
+        i += 6; // 跳过 "${tier}"
+        continue;
+      }
+    }
+    if (tpl[i] == '%' && tpl[i + 1] == '%') {
+      append("%");
+      ++i;
+      continue;
+    }
+    const char single[2] = {tpl[i], '\0'};
+    append(single);
+  }
+  out[written] = '\0';
+}
+
 // 辅助判断函数
 inline bool IsLegendaryAffix(AffixType type) {
   return type >= AffixType::Legendary_Start && type <= AffixType::Legendary_End;
@@ -195,6 +248,12 @@ struct Affix {
   // 能力数据所有权：追加在末尾以保持既有聚合初始化顺序兼容。
   std::vector<uint32_t>
       status_skill_ids;      // Optional status skill ids granted by capability
+  // 装备授予的主动技能 ID（INVALID_SKILL_ID 表示未授予），供 tooltip/UI 与解锁服务读取。
+  uint32_t granted_active_skill_id = INVALID_SKILL_ID;
+
+  [[nodiscard]] bool HasGrantedActiveSkill() const noexcept {
+    return granted_active_skill_id != INVALID_SKILL_ID;
+  }
 };
 
 // Custom JSON serialization for Affix (backward compatible)
@@ -211,6 +270,9 @@ inline void to_json(nlohmann::json &j, const Affix &a) {
     j["modifier_record_ids"] = a.modifier_record_ids;
   }
   WriteStatusSkillIdsField(j, a.status_skill_ids);
+  if (a.granted_active_skill_id != INVALID_SKILL_ID) {
+    j["granted_active_skill_id"] = a.granted_active_skill_id;
+  }
 }
 
 inline void from_json(const nlohmann::json &j, Affix &a) {
@@ -235,6 +297,11 @@ inline void from_json(const nlohmann::json &j, Affix &a) {
     a.modifier_record_ids.clear();
   }
   a.status_skill_ids = ParseStatusSkillIdsField(j, "Affix");
+  a.granted_active_skill_id = INVALID_SKILL_ID;
+  if (j.contains("granted_active_skill_id") &&
+      j.at("granted_active_skill_id").is_number_unsigned()) {
+    a.granted_active_skill_id = j.at("granted_active_skill_id").get<uint32_t>();
+  }
 }
 
 // --- NEW DEFINITIONS FOR DATA LOADING ---
@@ -301,6 +368,7 @@ struct AffixDefinition {
   std::string id;
   AffixType type;
   std::string nameTemplate; // e.g. "of the Bear" or "Strong"
+  std::string descriptionTemplate; // 可选：Tooltip 模板，占位符 ${value}/${tier}
   bool isPrefix;
   std::vector<AffixTier> tiers;
   uint8_t
@@ -311,6 +379,8 @@ struct AffixDefinition {
       modifierRecordIds; // Optional runtime modifier record ids
   std::vector<uint32_t>
       status_skill_ids; // Optional status skill ids granted by capability
+  // 装备授予的主动技能 ID（INVALID_SKILL_ID 表示未授予）。
+  uint32_t granted_active_skill_id = INVALID_SKILL_ID;
 
   // Helper to get parsed required tags
   Tag GetRequiredTags() const { return ParseTagList(requiredSkillTags); }
@@ -327,10 +397,16 @@ inline void to_json(nlohmann::json &j, const AffixDefinition &d) {
   if (!d.requiredSkillTags.empty()) {
     j["requiredSkillTags"] = d.requiredSkillTags;
   }
+  if (!d.descriptionTemplate.empty()) {
+    j["descriptionTemplate"] = d.descriptionTemplate;
+  }
   if (!d.modifierRecordIds.empty()) {
     j["modifierRecordIds"] = d.modifierRecordIds;
   }
   WriteStatusSkillIdsField(j, d.status_skill_ids);
+  if (d.granted_active_skill_id != INVALID_SKILL_ID) {
+    j["granted_active_skill_id"] = d.granted_active_skill_id;
+  }
 }
 
 inline void from_json(const nlohmann::json &j, AffixDefinition &d) {
@@ -352,10 +428,19 @@ inline void from_json(const nlohmann::json &j, AffixDefinition &d) {
   if (j.contains("requiredSkillTags")) {
     j.at("requiredSkillTags").get_to(d.requiredSkillTags);
   }
+  if (j.contains("descriptionTemplate") &&
+      j.at("descriptionTemplate").is_string()) {
+    j.at("descriptionTemplate").get_to(d.descriptionTemplate);
+  }
   if (j.contains("modifierRecordIds")) {
     j.at("modifierRecordIds").get_to(d.modifierRecordIds);
   }
   d.status_skill_ids = ParseStatusSkillIdsField(j, "AffixDefinition");
+  d.granted_active_skill_id = INVALID_SKILL_ID;
+  if (j.contains("granted_active_skill_id") &&
+      j.at("granted_active_skill_id").is_number_unsigned()) {
+    d.granted_active_skill_id = j.at("granted_active_skill_id").get<uint32_t>();
+  }
 }
 
 // Helper to determine if an affix is a primary stat
@@ -694,6 +779,17 @@ inline const char *GetAffixDescriptionRef(const Affix &affix, bool showTier) {
 
   default: {
     if (IsLegendaryAffix(affix.type)) {
+      // 传奇词缀优先使用 descriptionTemplate 生成机制化描述。
+      auto desc_lookup = GetAffixDescriptionLookup();
+      if (desc_lookup) {
+        const char *desc_tpl = desc_lookup(affix.type);
+        if (desc_tpl != nullptr && desc_tpl[0] != '\0') {
+          static thread_local char desc_buffer[256];
+          FormatAffixDescriptionTemplate(desc_tpl, val, tier, desc_buffer,
+                                         sizeof(desc_buffer));
+          return TextFormat("%s%s", prefix, desc_buffer);
+        }
+      }
       auto lookup = GetAffixNameLookup();
       if (lookup) {
         const char *name = lookup(affix.type);

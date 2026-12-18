@@ -139,6 +139,86 @@ bool TryParseStatusFlagName(const std::string &raw, StatusFlags &out_flag) {
         out_flag = StatusFlags::CannotCrit;
         return true;
     }
+    if (token == "movespeedcap120" || token == "speed_cap_120") {
+        out_flag = StatusFlags::MoveSpeedCap120;
+        return true;
+    }
+    if (token == "nobladedecay" || token == "no_blade_decay") {
+        out_flag = StatusFlags::NoBladeDecay;
+        return true;
+    }
+    if (token == "elementalharmony" || token == "elemental_harmony") {
+        out_flag = StatusFlags::ElementalHarmony;
+        return true;
+    }
+    if (token == "surestrike" || token == "sure_strike") {
+        out_flag = StatusFlags::SureStrike;
+        return true;
+    }
+    if (token == "executioner") {
+        out_flag = StatusFlags::Executioner;
+        return true;
+    }
+    if (token == "scavenger") {
+        out_flag = StatusFlags::Scavenger;
+        return true;
+    }
+    if (token == "greed") {
+        out_flag = StatusFlags::Greed;
+        return true;
+    }
+    if (token == "spiritsword" || token == "spirit_sword") {
+        out_flag = StatusFlags::SpiritSword;
+        return true;
+    }
+    if (token == "formlessblade" || token == "formless_blade") {
+        out_flag = StatusFlags::FormlessBlade;
+        return true;
+    }
+    if (token == "mindpierce" || token == "mind_pierce") {
+        out_flag = StatusFlags::MindPierce;
+        return true;
+    }
+    if (token == "titangrip" || token == "titan_grip") {
+        out_flag = StatusFlags::TitanGrip;
+        return true;
+    }
+    if (token == "bloodmagic" || token == "blood_magic") {
+        out_flag = StatusFlags::BloodMagic;
+        return true;
+    }
+    if (token == "manashield" || token == "mana_shield") {
+        out_flag = StatusFlags::ManaShield;
+        return true;
+    }
+    if (token == "grandmaster") {
+        out_flag = StatusFlags::Grandmaster;
+        return true;
+    }
+    if (token == "rendingstorm" || token == "rending_storm") {
+        out_flag = StatusFlags::RendingStorm;
+        return true;
+    }
+    if (token == "flowingriver" || token == "flowing_river") {
+        out_flag = StatusFlags::FlowingRiver;
+        return true;
+    }
+    if (token == "infiniteformation" || token == "infinite_formation") {
+        out_flag = StatusFlags::InfiniteFormation;
+        return true;
+    }
+    if (token == "boomeranggalaxy" || token == "boomerang_galaxy") {
+        out_flag = StatusFlags::BoomerangGalaxy;
+        return true;
+    }
+    if (token == "shadowdash" || token == "shadow_dash") {
+        out_flag = StatusFlags::ShadowDash;
+        return true;
+    }
+    if (token == "whirlwind") {
+        out_flag = StatusFlags::Whirlwind;
+        return true;
+    }
     return false;
 }
 
@@ -228,6 +308,45 @@ void ParseFlagsValue(const json &value, const uint32_t id, uint32_t &mask) {
     throw std::runtime_error("status_flags must be string, array, object or integer");
 }
 
+// 解析 ailment_immunity：字符串或字符串数组，支持 Stun/Freeze/Slow 名称。
+uint32_t ParseAilmentImmunity(const json &item, const uint32_t id) {
+    const auto it = item.find("ailment_immunity");
+    if (it == item.end() || it->is_null()) {
+        return 0;
+    }
+    uint32_t mask = 0;
+    const auto addToken = [&](const std::string &raw) {
+        const std::string token = NormalizeToken(raw);
+        if (token == "stun") {
+            mask |= static_cast<uint32_t>(AilmentImmunityBit::Stun);
+        } else if (token == "freeze") {
+            mask |= static_cast<uint32_t>(AilmentImmunityBit::Freeze);
+        } else if (token == "slow") {
+            mask |= static_cast<uint32_t>(AilmentImmunityBit::Slow);
+        } else {
+            throw std::runtime_error("status " + std::to_string(id) +
+                                     " has unknown ailment_immunity '" + raw +
+                                     "'");
+        }
+    };
+    if (it->is_string()) {
+        addToken(it->get<std::string>());
+        return mask;
+    }
+    if (!it->is_array()) {
+        throw std::runtime_error(
+            "ailment_immunity must be string or string array");
+    }
+    for (const auto &entry : *it) {
+        if (!entry.is_string()) {
+            throw std::runtime_error(
+                "ailment_immunity entries must be strings");
+        }
+        addToken(entry.get<std::string>());
+    }
+    return mask;
+}
+
 StatusStackPolicy ParseStackPolicy(const json &item, const uint32_t id) {
     const auto it = item.find("stack_policy");
     if (it == item.end() || it->is_null()) {
@@ -307,6 +426,7 @@ CombatEventType ParseListenEvent(const json &item, const uint32_t rule_id) {
         {"onmanaspent", CombatEventType::OnManaSpent},
         {"onusepotion", CombatEventType::OnUsePotion},
         {"onresourceconsumed", CombatEventType::OnResourceConsumed},
+        {"onresourcegained", CombatEventType::OnResourceGained},
         {"onchanneltick", CombatEventType::OnChannelTick},
         {"onchannelend", CombatEventType::OnChannelEnd},
         {"ondash", CombatEventType::OnDash},
@@ -338,7 +458,7 @@ TriggerActionKind ParseTriggerAction(const json &item, const uint32_t rule_id) {
     }
     if (IsIntegerValue(*value)) {
         const int64_t raw = value->get<int64_t>();
-        if (raw >= 0 && raw <= 7) {
+        if (raw >= 0 && raw <= 10) {
             return static_cast<TriggerActionKind>(raw);
         }
         throw std::runtime_error("trigger " + std::to_string(rule_id) +
@@ -373,6 +493,15 @@ TriggerActionKind ParseTriggerAction(const json &item, const uint32_t rule_id) {
     }
     if (token == "interceptlethal") {
         return TriggerActionKind::InterceptLethal;
+    }
+    if (token == "gainbladeintent" || token == "gainblade") {
+        return TriggerActionKind::GainBladeIntent;
+    }
+    if (token == "spawnshadowclone" || token == "spawn_shadow_clone") {
+        return TriggerActionKind::SpawnShadowClone;
+    }
+    if (token == "replayskill" || token == "replay_skill") {
+        return TriggerActionKind::ReplaySkill;
     }
     throw std::runtime_error("trigger " + std::to_string(rule_id) +
                              " has unknown action '" + raw + "'");
@@ -498,6 +627,21 @@ StatusTriggerDef ParseTrigger(const json &item, const uint32_t status_id) {
                                      tag_it->get<std::string>() + "'");
         }
     }
+    if (const auto forbid_it = item.find("event_tag_forbidden");
+        forbid_it != item.end() && !forbid_it->is_null()) {
+        if (!forbid_it->is_string()) {
+            throw std::runtime_error(
+                "trigger event_tag_forbidden must be string or null");
+        }
+        if (const auto parsed = TagFromString(forbid_it->get<std::string>())) {
+            rule.event_tag_forbidden = *parsed;
+        } else {
+            throw std::runtime_error("trigger " +
+                                     std::to_string(rule.rule_id) +
+                                     " has unknown event_tag_forbidden '" +
+                                     forbid_it->get<std::string>() + "'");
+        }
+    }
     rule.base_chance = GetFloatField(item, "base_chance", rule.base_chance);
     if (rule.base_chance < 0.0f || rule.base_chance > 1.0f) {
         throw std::runtime_error("trigger base_chance must be in [0, 1]");
@@ -599,6 +743,36 @@ StatusTriggerDef ParseTrigger(const json &item, const uint32_t status_id) {
     if (rule.restore_barrier_flat < 0.0f) {
         throw std::runtime_error("trigger restore_barrier_flat must be >= 0");
     }
+    rule.restore_mana_pct =
+        GetFloatField(item, "restore_mana_pct", rule.restore_mana_pct);
+    if (rule.restore_mana_pct < 0.0f) {
+        throw std::runtime_error("trigger restore_mana_pct must be >= 0");
+    }
+    rule.restore_barrier_pct_of_event = GetFloatField(
+        item, "restore_barrier_pct_of_event", rule.restore_barrier_pct_of_event);
+    if (rule.restore_barrier_pct_of_event < 0.0f) {
+        throw std::runtime_error(
+            "trigger restore_barrier_pct_of_event must be >= 0");
+    }
+    rule.restore_blade_pct =
+        GetFloatField(item, "restore_blade_pct", rule.restore_blade_pct);
+    if (rule.restore_blade_pct < 0.0f) {
+        throw std::runtime_error("trigger restore_blade_pct must be >= 0");
+    }
+    rule.barrier_duration =
+        GetFloatField(item, "barrier_duration", rule.barrier_duration);
+    if (rule.barrier_duration < 0.0f) {
+        throw std::runtime_error("trigger barrier_duration must be >= 0");
+    }
+    const int64_t gain_blade = GetIntField(
+        item, "gain_blade_stacks", rule.gain_blade_stacks);
+    if (gain_blade < 0 || gain_blade > 32767) {
+        throw std::runtime_error("trigger gain_blade_stacks out of range");
+    }
+    rule.gain_blade_stacks = static_cast<int16_t>(gain_blade);
+    // 剑意满层门控，仅对资源类事件有意义，但允许任意事件配置（读组件判定）。
+    rule.requires_resource_full = GetBoolField(
+        item, "requires_resource_full", rule.requires_resource_full);
     // InterceptLethal 仅允许显式 None/缺省事件；显式OnTakeDamage属非法配置，拒绝而非静默归一化。
     if (rule.action_kind == TriggerActionKind::InterceptLethal &&
         rule.listen_event == CombatEventType::OnTakeDamage) {
@@ -695,6 +869,8 @@ StatusMechanismDef ParseMechanism(const json &item) {
     def.kind = ParseMechanismKind(def.kind_raw, def.mechanism_id);
     def.require_stationary =
         GetBoolField(item, "require_stationary", def.require_stationary);
+    def.require_blade_ward =
+        GetBoolField(item, "require_blade_ward", def.require_blade_ward);
     def.interval = GetFloatField(item, "interval", def.interval);
     if (def.interval < 0.0f) {
         throw std::runtime_error("mechanism interval must be >= 0");
@@ -785,6 +961,7 @@ StatusSkillDef ParseStatusSkill(const json &item) {
         {"invulnerable", StatusFlags::Invulnerable},
         {"cannot_crit", StatusFlags::CannotCrit},
         {"is_aura_child", StatusFlags::IsAuraChild},
+        {"move_speed_cap_120", StatusFlags::MoveSpeedCap120},
     };
     for (const auto &alias : kBoolAliases) {
         if (GetBoolField(item, alias.key, false)) {
@@ -792,6 +969,7 @@ StatusSkillDef ParseStatusSkill(const json &item) {
         }
     }
     def.status_flags = mask;
+    def.ailment_immunity_mask = ParseAilmentImmunity(item, def.id);
 
     // 光环子状态必须是单层且具有非零有限时长（正数为限时，-1 为永久），
     // 拒绝 0/NaN/Inf 等非法时长，避免配置歧义。
@@ -830,6 +1008,20 @@ StatusSkillDef ParseStatusSkill(const json &item) {
         def.on_expire_skill_id = GetUint32Field(item, "on_expire_skill_id", 0);
     } else {
         def.on_expire_skill_id = GetUint32Field(item, "expire_skill_id", 0);
+    }
+
+    // 数据化数值参数：可选对象，值必须为数字，供词缀变形逻辑读取。
+    if (const auto params_it = item.find("params");
+        params_it != item.end() && !params_it->is_null()) {
+        if (!params_it->is_object()) {
+            throw std::runtime_error("params must be object");
+        }
+        for (const auto &[key, value] : params_it->items()) {
+            if (!value.is_number()) {
+                throw std::runtime_error("params values must be numbers");
+            }
+            def.params.emplace(key, value.get<float>());
+        }
     }
 
     if (const auto triggers_it = item.find("triggers");
@@ -948,6 +1140,7 @@ bool StatusSkillRegistry::LoadFromJson(const std::string &path) {
         }
         // 事务提交：全部校验通过后一次性替换。
         defs_ = std::move(parsed);
+        RebuildHotPathIndex();
         LOG_INFO("StatusSkillRegistry: loaded {} status skills from {}",
                  defs_.size(), path);
         return true;
@@ -959,7 +1152,55 @@ bool StatusSkillRegistry::LoadFromJson(const std::string &path) {
     }
 }
 
-void StatusSkillRegistry::Clear() { defs_.clear(); }
+void StatusSkillRegistry::Clear() {
+    defs_.clear();
+    RebuildHotPathIndex();
+}
+
+// 预解析窗口与旗标表按状态 ID 升序重建：扁平表顺序稳定，热路径只做数组索引。
+void StatusSkillRegistry::RebuildHotPathIndex() {
+    modifier_record_windows_.fill({});
+    status_flags_.fill(0u);
+    modifier_record_ids_flat_.clear();
+    for (uint32_t id = kDenseStatusIdMin; id <= kDenseStatusIdMax; ++id) {
+        const auto it = defs_.find(id);
+        if (it == defs_.end()) {
+            continue;
+        }
+        status_flags_[id - kDenseStatusIdMin] = it->second.status_flags;
+        const auto &recordIds = it->second.modifier_record_ids;
+        if (recordIds.empty()) {
+            continue;
+        }
+        ModifierRecordWindow window;
+        window.offset = static_cast<uint32_t>(modifier_record_ids_flat_.size());
+        window.count = static_cast<uint32_t>(recordIds.size());
+        modifier_record_ids_flat_.insert(modifier_record_ids_flat_.end(),
+                                         recordIds.begin(), recordIds.end());
+        modifier_record_windows_[id - kDenseStatusIdMin] = window;
+    }
+}
+
+uint32_t StatusSkillRegistry::GetStatusFlags(const uint32_t status_id) const {
+    if (status_id < kDenseStatusIdMin || status_id > kDenseStatusIdMax) {
+        return 0u;
+    }
+    return status_flags_[status_id - kDenseStatusIdMin];
+}
+
+std::span<const uint32_t>
+StatusSkillRegistry::GetModifierRecordIds(const uint32_t status_id) const {
+    if (status_id < kDenseStatusIdMin || status_id > kDenseStatusIdMax) {
+        return {};
+    }
+    const ModifierRecordWindow window =
+        modifier_record_windows_[status_id - kDenseStatusIdMin];
+    if (window.count == 0u) {
+        return {};
+    }
+    return {modifier_record_ids_flat_.data() + window.offset,
+            static_cast<size_t>(window.count)};
+}
 
 const StatusSkillDef *StatusSkillRegistry::Get(const uint32_t id) const {
     const auto it = defs_.find(id);
@@ -968,6 +1209,24 @@ const StatusSkillDef *StatusSkillRegistry::Get(const uint32_t id) const {
 
 bool StatusSkillRegistry::Contains(const uint32_t id) const {
     return defs_.find(id) != defs_.end();
+}
+
+float GetActiveStatusParam(const SkillStatusComponent &component,
+                           const StatusFlags flag, const std::string &key,
+                           const float defaultValue) {
+    const uint8_t count = component.ClampedCount();
+    for (uint8_t i = 0; i < count; ++i) {
+        const auto &inst = component.instances[i];
+        if (inst.stacks <= 0 || !inst.HasFlag(flag)) {
+            continue;
+        }
+        const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+        if (def == nullptr) {
+            continue;
+        }
+        return def->GetParam(key, defaultValue);
+    }
+    return defaultValue;
 }
 
 } // namespace NoMoreDay

@@ -193,8 +193,9 @@ struct alignas(32) CombatStats {
   float raw_dodge_chance = 0.0f;
   float raw_block_chance = 0.0f;
 
-  // Padding to maintain struct size consistency
-  float _padding[2] = {0.0f, 0.0f};
+  // 精英/首领条件增减伤：在最终伤害计算时按目标稀有度生效，占位原 padding 保持布局
+  float damage_vs_elite = 0.0f;           // 对精英/首领伤害 %
+  float damage_reduction_vs_elite = 0.0f; // 受精英/首领伤害减免 %
 };
 static_assert(alignof(CombatStats) == 32,
               "CombatStats must be 32-byte aligned for SIMD");
@@ -280,6 +281,10 @@ enum class StatType : uint8_t {
   DodgeRating,           // 闪避评级
   BlockRating,           // 格挡评级
   GlobalDamageReduction, // 全局伤害减免 %
+  MaxBladeIntent,        // 最大剑意（基础 10，供 UMR 百分比/固定修正）
+  GoldBonus,             // 金币获取 %
+  DamageVsElite,         // 对精英/首领伤害 %
+  DamageReductionVsElite,// 受精英/首领伤害减免 %
   Count
 };
 

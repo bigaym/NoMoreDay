@@ -14,6 +14,7 @@ add_library(NoMoreDayGameData STATIC
     ResonanceCalculator.cpp
     SkillRegistry.cpp
     SkillMechanicsRegistry.cpp
+    SkillScrollRegistry.cpp
     StatusSkillRegistry.cpp
     TalentLayoutService.cpp
     TalentLoader.cpp

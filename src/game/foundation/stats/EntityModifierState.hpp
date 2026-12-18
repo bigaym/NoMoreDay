@@ -6,7 +6,9 @@
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
+#include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
 #include "core/logging/Logger.hpp"
@@ -16,6 +18,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <span>
 #include <cstdint>
 
 #include <entt/entity/registry.hpp>
@@ -165,14 +168,30 @@ struct EvalContextPrefetch {
   const CombatStats *combat = nullptr;
   const EquipmentComponent *equipment = nullptr;
   const MovementStanceComponent *stance = nullptr;
+  const SkillStatusComponent *statuses = nullptr;
 };
 
-// 将实体动态来源快照直接写入已有上下文，避免整表拷贝（仅前 active_status_count 项有效）。
-inline void FillEvalContext(const entt::registry &registry,
-                            const entt::entity entity,
-                            ModifierEvalContext &ctx,
-                            const float *pass1_stats = nullptr,
-                            const EvalContextPrefetch *prefetch = nullptr) {
+// 状态遍历产物：构建状态视图的同一次遍历顺带收集补算记录 ID 与尾段旗标，
+// 属性管线据此判断是否需要 UMR 补算，无需再单独完整遍历一遍状态列表。
+struct EvalContextScanOut {
+  std::array<uint32_t, 64> record_ids{};
+  uint32_t record_count = 0;
+  bool move_speed_cap_120 = false;
+  bool sure_strike_locked = false;
+};
+
+// 阶段一：仅扫描活跃状态，填充 active_statuses 与计数，并按需收集补算记录 ID。
+inline void FillEvalContextStatuses(const entt::registry &registry,
+                                    const entt::entity entity,
+                                    ModifierEvalContext &ctx,
+                                    const EvalContextPrefetch *prefetch = nullptr,
+                                    EvalContextScanOut *scanOut = nullptr);
+
+// 阶段二：填充状态之外的全部动态来源（职业/装备/节点/生命法力护盾/条件旗标）。
+inline void FillEvalContextRest(const entt::registry &registry,
+                                const entt::entity entity,
+                                ModifierEvalContext &ctx,
+                                const EvalContextPrefetch *prefetch = nullptr) {
   ctx.profession_id = 0;
   ctx.skill_id = 0;
   ctx.skill_tags = Tag::None;
@@ -180,6 +199,13 @@ inline void FillEvalContext(const entt::registry &registry,
   ctx.equip_slot_mask = 0xFFFFFFFFu;
   ctx.active_node_ids.clear();
   ctx.node_points.clear();
+  // 剑意层数直接取当前资源值（非状态层），供 ScaleByBladeStacks 实时缩放。
+  if (const auto *blade = registry.try_get<BladeResourceComponent>(entity)) {
+    ctx.blade_stacks = static_cast<int16_t>(
+        std::clamp(blade->current, 0, 32767));
+  } else {
+    ctx.blade_stacks = 0;
+  }
 
   // 每类组件只解析一次存储指针，避免装备槽位与多组件读取在热路径上
   // 反复按类型查找 pool。
@@ -318,13 +344,30 @@ inline void FillEvalContext(const entt::registry &registry,
   }
   ctx.condition_flags = flags;
 
+}
+// 阶段一：状态视图构建。补算记录 ID 与尾段旗标在同一次遍历内顺带收集，
+// 属性管线据此判断是否需要 UMR 补算，无需再单独遍历一遍状态列表。
+inline void FillEvalContextStatuses(const entt::registry &registry,
+                                    const entt::entity entity,
+                                    ModifierEvalContext &ctx,
+                                    const EvalContextPrefetch *prefetch,
+                                    EvalContextScanOut *scanOut) {
   ctx.active_status_count = 0;
   ctx.active_aura_count = 0;
   ctx.overflow_status_count = 0;
   uint32_t dropped_statuses = 0;
-  const auto *statusStorage = registry.storage<SkillStatusComponent>();
-  if (statusStorage != nullptr && statusStorage->contains(entity)) {
-    const auto &statuses = statusStorage->get(entity);
+  const SkillStatusComponent *statusSource = nullptr;
+  if (prefetch != nullptr) {
+    statusSource = prefetch->statuses;
+  } else {
+    const auto *statusStorage = registry.storage<SkillStatusComponent>();
+    if (statusStorage != nullptr && statusStorage->contains(entity)) {
+      statusSource = &statusStorage->get(entity);
+    }
+  }
+  if (statusSource != nullptr) {
+    const auto &statuses = *statusSource;
+    const StatusSkillRegistry &statusRegistry = StatusSkillRegistry::Get();
     // 状态 ID 在合法区间内时使用 1000 位位图做首次出现 O(1) 判重，
     // 仅同 ID 重复或越界合成 ID 才回退线性扫描层数槽位。
     std::array<uint64_t, 16> seenStatusBits{};
@@ -333,6 +376,32 @@ inline void FillEvalContext(const entt::registry &registry,
       if (inst.stacks <= 0) {
         continue;
       }
+      const uint32_t statusId = inst.status_skill_id;
+      if (scanOut != nullptr) {
+        const uint32_t defFlags = statusRegistry.GetStatusFlags(statusId);
+        if (HasStatusFlag(defFlags, StatusFlags::MoveSpeedCap120)) {
+          scanOut->move_speed_cap_120 = true;
+        }
+        if (inst.HasFlag(StatusFlags::SureStrike) ||
+            HasStatusFlag(defFlags, StatusFlags::SureStrike)) {
+          scanOut->sure_strike_locked = true;
+        }
+        const std::span<const uint32_t> recordIds =
+            statusRegistry.GetModifierRecordIds(statusId);
+        for (const uint32_t recordId : recordIds) {
+          bool duplicateRecord = false;
+          for (uint32_t k = 0; k < scanOut->record_count; ++k) {
+            if (scanOut->record_ids[k] == recordId) {
+              duplicateRecord = true;
+              break;
+            }
+          }
+          if (!duplicateRecord &&
+              scanOut->record_count < scanOut->record_ids.size()) {
+            scanOut->record_ids[scanOut->record_count++] = recordId;
+          }
+        }
+      }
       if (inst.HasFlag(StatusFlags::IsAuraChild)) {
         const uint32_t next =
             static_cast<uint32_t>(ctx.active_aura_count) + 1u;
@@ -340,7 +409,6 @@ inline void FillEvalContext(const entt::registry &registry,
             static_cast<uint8_t>(std::min<uint32_t>(next, 255u));
       }
       bool duplicateCandidate = true;
-      const uint32_t statusId = inst.status_skill_id;
       if (statusId >= SkillStatusComponent::kMinStatusSkillId &&
           statusId <= SkillStatusComponent::kMaxStatusSkillId) {
         const uint32_t offset =
@@ -380,6 +448,16 @@ inline void FillEvalContext(const entt::registry &registry,
   }
   ctx.overflow_status_count = dropped_statuses;
   ReportStatusSnapshotOverflow(dropped_statuses);
+}
+
+// 完整快照：阶段二 + 阶段一，语义等同于拆分前的单函数实现。
+inline void FillEvalContext(const entt::registry &registry,
+                            const entt::entity entity,
+                            ModifierEvalContext &ctx,
+                            const float *pass1_stats = nullptr,
+                            const EvalContextPrefetch *prefetch = nullptr) {
+  FillEvalContextRest(registry, entity, ctx, prefetch);
+  FillEvalContextStatuses(registry, entity, ctx, prefetch, nullptr);
   ctx.pass1_stats = pass1_stats;
 }
 

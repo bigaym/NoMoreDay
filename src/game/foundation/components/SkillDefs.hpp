@@ -18,6 +18,15 @@ namespace NoMoreDay {
 
 inline constexpr uint32_t INVALID_SKILL_ID = 0xFFFFFFFFu;
 
+// 通用辅助主动技能（可由装备授予）的合法 ID 区间。
+inline constexpr uint32_t AUX_ACTIVE_SKILL_MIN_ID = 1000;
+inline constexpr uint32_t AUX_ACTIVE_SKILL_MAX_ID = 1999;
+
+[[nodiscard]] constexpr bool IsAuxActiveSkillId(uint32_t skill_id) {
+  return skill_id >= AUX_ACTIVE_SKILL_MIN_ID &&
+         skill_id <= AUX_ACTIVE_SKILL_MAX_ID;
+}
+
 /**
  * @brief Global skill system constants
  */
@@ -963,6 +972,22 @@ struct ShadowComponent {
 };
 
 /**
+ * @brief 3050 影分身标记：分身体在存活期内绑定并复刻本体的技能。
+ */
+struct ShadowCloneMimic {
+  entt::entity owner = entt::null; // 分身体归属的本体
+  bool awaiting_skill = true;      // 尚未绑定复刻技能
+};
+
+/**
+ * @brief 记录本体最近一次有效施放的技能，供影分身复刻“上一个技能”。
+ */
+struct LastCastSkillComponent {
+  uint32_t skill_id = 0;
+  Vector2 target_pos = {0.0f, 0.0f};
+};
+
+/**
  * @brief Component to mark an entity for specific "Ink/Shadow" visual
  * rendering.
  */
@@ -1295,6 +1320,11 @@ struct BladeFormationComponent {
   float attack_timer = 0.0f;
   float search_radius = 200.0f;
   bool is_empowered = false;
+  // 1114 万剑归宗：持续开启形态（无持续时间，改由每秒法力消耗维持）
+  bool continuous = false;
+  float mana_upkeep_accum = 0.0f; // 持续形态的法力累计，满 1 秒结算一次
+  // 1114 万剑归宗：持续形态每秒法力消耗（DoCast 按施放时状态烘焙，tick 只读缓存）
+  float mana_upkeep_per_second = 10.0f;
 
   SpiritSwordMode mode = SpiritSwordMode::Guardian;
 

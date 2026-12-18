@@ -73,6 +73,16 @@ struct HealthComponent
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HealthComponent, current, max)
 
+// 生命值阈值事件的迟滞状态：记录当前是否已处于低血/满血区间，
+// 组件级持久化可避免每帧重建导致的边沿重复发射。
+struct HealthEdgeStateComponent
+{
+  bool low_health_active = false;  // 已触发低血且尚未回到复位线
+  bool full_health_active = false; // 已触发满血且尚未跌回复位线
+};
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HealthEdgeStateComponent, low_health_active,
+                                   full_health_active)
+
 struct MovementAccumulator
 {
   float distance = 0.0f;
@@ -190,6 +200,8 @@ struct DirtyTransform
 struct BarrierComponent
 {
   float last_damage_time = 0.0f; // 上次受击时间戳（用于判断回复延迟）
+  float timed_remaining = 0.0f;  // 限时护盾剩余时间（秒，0 表示无时限）
+  float timed_amount = 0.0f;     // 限时护盾剩余可到期扣除的总量
 };
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BarrierComponent, last_damage_time)
 

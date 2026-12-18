@@ -26,6 +26,26 @@ enum class StatusFlags : uint32_t {
     Silence = 1u << 3,
     Invulnerable = 1u << 4,
     CannotCrit = 1u << 5,
+    MoveSpeedCap120 = 1u << 6, // 移速最终值钳制到基础值的 120%
+    NoBladeDecay = 1u << 7,    // 剑意不随时间衰减（3024 无尽剑流）
+    ElementalHarmony = 1u << 8, // 3040 元素谐振：异元素伤害提高 50%
+    SureStrike = 1u << 9,       // 3041 必中之刃：攻击必中且暴击率锁定为 0
+    Executioner = 1u << 10,     // 3042 处决者：目标生命低于 20% 时必定暴击
+    Scavenger = 1u << 11,       // 3043 拾荒者：自动吸附 10m 内材料与金币
+    Greed = 1u << 12,           // 3044 贪婪：按库存金币对数提高伤害
+    SpiritSword = 1u << 13,     // 3045 元神御剑：剑意技能以智力替代力量缩放
+    FormlessBlade = 1u << 14,   // 3046 无形之刃：施放剑意技能有概率免除消耗
+    MindPierce = 1u << 15,      // 3047 心剑穿刺：心剑技能无视 50% 护甲与抗性
+    TitanGrip = 1u << 16,       // 3051 泰坦之握：主手可装备双手武器，攻击速度降低 20%
+    BloodMagic = 1u << 17,      // 3053 鲜血魔法：50% 法力消耗转由生命支付
+    ManaShield = 1u << 18,      // 3054 法力护盾：30% 受到伤害转由法力承担
+    Grandmaster = 1u << 19,     // 3055 一代宗师：传奇唯一装备位 +1
+    RendingStorm = 1u << 20,    // 3056 裂空风暴：裂空斩改为 360° 全向剑气，单发伤害 75%
+    FlowingRiver = 1u << 21,    // 3057 川流不息：流云刺冷却归零，改为消耗 1 层剑意
+    InfiniteFormation = 1u << 22, // 3058 万剑归宗：灵剑决持续开启，每秒消耗法力
+    BoomerangGalaxy = 1u << 23,  // 3059 星河回旋：飞刃回旋折返时分裂为 3 枚小飞刃
+    ShadowDash = 1u << 24,       // 3060 幽影闪：幻影闪移除冷却，改为消耗 20% 最大法力
+    Whirlwind = 1u << 25,         // 3061 旋风斩：持剑移动时按攻速周期自动斩击
 };
 
 [[nodiscard]] constexpr StatusFlags operator|(const StatusFlags lhs,
