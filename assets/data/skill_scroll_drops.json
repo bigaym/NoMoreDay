@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "elite_chance": 0.1,
+  "boss_chance": 0.3,
+  "pity_elite": 5,
+  "pity_boss": 3,
+  "tier_weights": [
+    { "tier": "basic_projectile", "weight": 50 },
+    { "tier": "chain_area", "weight": 35 },
+    { "tier": "channel_skyfall", "weight": 15 }
+  ]
+}

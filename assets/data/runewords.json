@@ -18,7 +18,8 @@
                 "cast_speed": 25,
                 "fhr": 25,
                 "dexterity": 6
-            }
+            },
+            "status_skill_ids": [3006]
         },
         {
             "id": 2,
@@ -42,7 +43,8 @@
                 "open_wounds": 50,
                 "mana_per_kill": 2,
                 "light_radius": 1
-            }
+            },
+            "status_skill_ids": []
         },
         {
             "id": 3,
@@ -61,7 +63,8 @@
                 "defense": 2,
                 "cold_res": 33,
                 "mana_per_kill": 2
-            }
+            },
+            "status_skill_ids": []
         },
         {
             "id": 4,
@@ -86,7 +89,8 @@
                 "lightning_res": 35,
                 "poison_res": 35,
                 "magic_absorb": 3
-            }
+            },
+            "status_skill_ids": []
         }
     ]
 }

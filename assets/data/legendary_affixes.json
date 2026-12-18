@@ -1,937 +1,1126 @@
 [
-    {
-        "id": "leg_infernal_touch",
-        "type": 1001,
-        "nameTemplate": "炼狱之触",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "gloves",
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_absolute_zero",
-        "type": 1002,
-        "nameTemplate": "绝对零度",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "gloves",
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_thunderlord",
-        "type": 1003,
-        "nameTemplate": "雷霆领主",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "shoulder",
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_void_gaze",
-        "type": 1004,
-        "nameTemplate": "虚空凝视",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "head"
-        ]
-    },
-    {
-        "id": "leg_burning_steps",
-        "type": 1005,
-        "nameTemplate": "烈焰步",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "boots"
-        ]
-    },
-    {
-        "id": "leg_frozen_heart",
-        "type": 1006,
-        "nameTemplate": "冰封之心",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "chest"
-        ]
-    },
-    {
-        "id": "leg_static_charge",
-        "type": 1007,
-        "nameTemplate": "静电积蓄",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "boots",
-            "offhand"
-        ]
-    },
-    {
-        "id": "leg_shadow_clone",
-        "type": 1008,
-        "nameTemplate": "影分身",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "legs",
-            "boots"
-        ]
-    },
-    {
-        "id": "leg_phoenix_rebirth",
-        "type": 1009,
-        "nameTemplate": "凤凰涅槃",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "chest",
-            "amulet"
-        ]
-    },
-    {
-        "id": "leg_elemental_harmony",
-        "type": 1010,
-        "nameTemplate": "元素谐振",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "jewelry"
-        ]
-    },
-    {
-        "id": "leg_vampiric_thirst",
-        "type": 1011,
-        "nameTemplate": "鲜血渴求",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "ring",
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_berserker_rage",
-        "type": 1012,
-        "nameTemplate": "狂战士之怒",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "shoulder",
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_glass_cannon",
-        "type": 1013,
-        "nameTemplate": "玻璃大炮",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_titans_grip",
-        "type": 1014,
-        "nameTemplate": "泰坦之握",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "gloves"
-        ]
-    },
-    {
-        "id": "leg_sure_strikes",
-        "type": 1015,
-        "nameTemplate": "必中之刃",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "head",
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_momentum",
-        "type": 1016,
-        "nameTemplate": "动能积累",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "boots"
-        ]
-    },
-    {
-        "id": "leg_echo",
-        "type": 1017,
-        "nameTemplate": "回响",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "ring",
-            "armor"
-        ]
-    },
-    {
-        "id": "leg_executioner",
-        "type": 1018,
-        "nameTemplate": "处决者",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ]
-    },
-    {
-        "id": "leg_blood_magic",
-        "type": 1019,
-        "nameTemplate": "鲜血魔法",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "chest",
-            "offhand"
-        ]
-    },
-    {
-        "id": "leg_mana_shield",
-        "type": 1020,
-        "nameTemplate": "法力护盾",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "ring",
-            "offhand"
-        ]
-    },
-    {
-        "id": "leg_thornmail",
-        "type": 1021,
-        "nameTemplate": "荆棘板甲",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "chest"
-        ]
-    },
-    {
-        "id": "leg_unstoppable",
-        "type": 1022,
-        "nameTemplate": "势不可挡",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "boots",
-            "head"
-        ]
-    },
-    {
-        "id": "leg_goldskin",
-        "type": 1023,
-        "nameTemplate": "黄金之肤",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "chest"
-        ]
-    },
-    {
-        "id": "leg_scavenger",
-        "type": 1024,
-        "nameTemplate": "拾荒者",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "ring",
-            "amulet"
-        ]
-    },
-    {
-        "id": "leg_phase_walk",
-        "type": 1025,
-        "nameTemplate": "相位行者",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "boots"
-        ]
-    },
-    {
-        "id": "leg_giant_slayer",
-        "type": 1026,
-        "nameTemplate": "巨人杀手",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon",
-            "offhand"
-        ]
-    },
-    {
-        "id": "leg_greed",
-        "type": 1027,
-        "nameTemplate": "贪婪",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "ring"
-        ]
-    },
-    {
-        "id": "leg_second_wind",
-        "type": 1028,
-        "nameTemplate": "重整旗鼓",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "head",
-            "belt"
-        ]
-    },
-    {
-        "id": "leg_fortress",
-        "type": 1029,
-        "nameTemplate": "移动堡垒",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "legs"
-        ]
-    },
-    {
-        "id": "leg_grandmaster",
-        "type": 1030,
-        "nameTemplate": "一代宗师",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "ring"
-        ]
-    },
-    {
-        "id": "leg_endless_flow",
-        "type": 1101,
-        "nameTemplate": "无尽剑流",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon",
-            "jewelry"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ],
-        "modifierRecordIds": [
-            1001001
-        ]
-    },
-    {
-        "id": "leg_blade_resonance",
-        "type": 1102,
-        "nameTemplate": "剑气共鸣",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "chest"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_phantom_edge",
-        "type": 1103,
-        "nameTemplate": "幻影锋刃",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "gloves"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_sword_heart",
-        "type": 1104,
-        "nameTemplate": "剑心通明",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "head"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_qi_infusion",
-        "type": 1105,
-        "nameTemplate": "真气灌注",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_heavenly_strike",
-        "type": 1106,
-        "nameTemplate": "天雷剑引",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_blade_barrier",
-        "type": 1107,
-        "nameTemplate": "护体剑罡",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "shoulder"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_spirit_sword",
-        "type": 1108,
-        "nameTemplate": "元神御剑",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_sword_domain",
-        "type": 1109,
-        "nameTemplate": "绝剑领域",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "boots",
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_formless_blade",
-        "type": 1110,
-        "nameTemplate": "无形之刃",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "jewelry"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_lifestone",
-        "type": 1111,
-        "nameTemplate": "生命之石",
-        "isPrefix": false,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "belt",
-            "jewelry"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_rending_storm",
-        "type": 1112,
-        "nameTemplate": "裂空风暴",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_flowing_river",
-        "type": 1113,
-        "nameTemplate": "川流不息",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_infinite_formation",
-        "type": 1114,
-        "nameTemplate": "万剑归宗",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "head",
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_boomerang_galaxy",
-        "type": 1115,
-        "nameTemplate": "星河回旋",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "gloves",
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_shadow_dash",
-        "type": 1116,
-        "nameTemplate": "幽影闪",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "boots"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_sword_god",
-        "type": 1117,
-        "nameTemplate": "剑神降世",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "head",
-            "amulet"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_mind_pierce",
-        "type": 1118,
-        "nameTemplate": "心剑穿刺",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_blade_storm_ward",
-        "type": 1119,
-        "nameTemplate": "剑刃风暴",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "chest"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    },
-    {
-        "id": "leg_whirlwind",
-        "type": 1120,
-        "nameTemplate": "旋风斩",
-        "isPrefix": true,
-        "tiers": [
-            {
-                "tier": 7,
-                "minLevel": 1,
-                "minValue": 1.0,
-                "maxValue": 1.0
-            }
-        ],
-        "allowedTags": [
-            "weapon"
-        ],
-        "requiredSkillTags": [
-            "blade_ascendant"
-        ]
-    }
+  {
+    "id": "leg_infernal_touch",
+    "type": 1001,
+    "nameTemplate": "炼狱之触",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "gloves",
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3001
+    ],
+    "descriptionTemplate": "暴击时引发火焰爆炸，造成 150% 火焰伤害并施加【点燃】（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_absolute_zero",
+    "type": 1002,
+    "nameTemplate": "绝对零度",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "gloves",
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3010
+    ],
+    "descriptionTemplate": "冰霜伤害命中时有 15% 几率冻结目标 1.5 秒，Boss 目标效果减半（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_thunderlord",
+    "type": 1003,
+    "nameTemplate": "雷霆领主",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "shoulder",
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3011
+    ],
+    "descriptionTemplate": "闪电伤害命中时有 25% 几率在敌人之间弹跳 3 次，每次弹跳伤害递减 20%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_void_gaze",
+    "type": 1004,
+    "nameTemplate": "虚空凝视",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "head"
+    ],
+    "status_skill_ids": [
+      3012
+    ],
+    "descriptionTemplate": "暗影或虚空伤害命中的敌人额外承受 10% 伤害，持续 4 秒，可叠加 3 次（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_burning_steps",
+    "type": 1005,
+    "nameTemplate": "烈焰步",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "boots"
+    ],
+    "status_skill_ids": [
+      3013
+    ],
+    "descriptionTemplate": "移动时点燃脚下路径，留下持续 3 秒的火墙，每秒造成 100% 火焰伤害（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_frozen_heart",
+    "type": 1006,
+    "nameTemplate": "冰封之心",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "chest"
+    ],
+    "status_skill_ids": [
+      3014
+    ],
+    "descriptionTemplate": "受到伤害时有 20% 几率释放冰霜新星，冻结周围敌人 1 秒（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_static_charge",
+    "type": 1007,
+    "nameTemplate": "静电积蓄",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "boots",
+      "offhand"
+    ],
+    "status_skill_ids": [
+      3002
+    ],
+    "descriptionTemplate": "移动时积蓄静电，满 100 层后下次攻击释放闪电链，造成 800% 闪电伤害（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_shadow_clone",
+    "type": 1008,
+    "nameTemplate": "影分身",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "legs",
+      "boots"
+    ],
+    "status_skill_ids": [3050],
+    "descriptionTemplate": "冲刺后原地留下持续 3 秒的影分身，复刻下一次施放技能，复刻伤害为本体的 30%。每次冲刺独立冷却 3 秒。"
+  },
+  {
+    "id": "leg_phoenix_rebirth",
+    "type": 1009,
+    "nameTemplate": "凤凰涅槃",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "chest",
+      "amulet"
+    ],
+    "status_skill_ids": [
+      3004
+    ],
+    "descriptionTemplate": "受到致命伤害时免死并回复 50% 生命值，同时对周围造成火焰伤害（120 秒冷却）（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_elemental_harmony",
+    "type": 1010,
+    "nameTemplate": "元素谐振",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "jewelry"
+    ],
+    "status_skill_ids": [
+      3040
+    ],
+    "descriptionTemplate": "使用一种元素技能后，其他元素伤害提高 50%，持续 5 秒（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_vampiric_thirst",
+    "type": 1011,
+    "nameTemplate": "鲜血渴求",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "ring",
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3015
+    ],
+    "descriptionTemplate": "生命回复归零，但生命偷取效果提高 100%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_berserker_rage",
+    "type": 1012,
+    "nameTemplate": "狂战士之怒",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "shoulder",
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3005
+    ],
+    "descriptionTemplate": "每损失 1% 生命值，造成的伤害提高 1%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_glass_cannon",
+    "type": 1013,
+    "nameTemplate": "玻璃大炮",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3016
+    ],
+    "descriptionTemplate": "造成的伤害提高 50%，受到的伤害提高 25%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_titans_grip",
+    "type": 1014,
+    "nameTemplate": "泰坦之握",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "gloves"
+    ],
+    "status_skill_ids": [3051],
+    "descriptionTemplate": "主手可装备双手武器；装备期间攻击速度降低 20%，卸下后立即恢复。"
+  },
+  {
+    "id": "leg_sure_strikes",
+    "type": 1015,
+    "nameTemplate": "必中之刃",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "head",
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3041
+    ],
+    "descriptionTemplate": "攻击必定命中且无法被闪避，但无法造成暴击（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_momentum",
+    "type": 1016,
+    "nameTemplate": "动能积累",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "boots"
+    ],
+    "status_skill_ids": [
+      3017
+    ],
+    "descriptionTemplate": "每移动 1 米使下次攻击伤害提高 5%，最高 200%，停止移动 2 秒后清空（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_echo",
+    "type": 1017,
+    "nameTemplate": "回响",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "ring",
+      "armor"
+    ],
+    "status_skill_ids": [3052],
+    "descriptionTemplate": "施放技能时有 15% 几率免费回响一次，回响不消耗资源、不进入冷却。"
+  },
+  {
+    "id": "leg_executioner",
+    "type": 1018,
+    "nameTemplate": "处决者",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "status_skill_ids": [
+      3042
+    ],
+    "descriptionTemplate": "对生命值低于 20% 的敌人造成额外的处决伤害（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_blood_magic",
+    "type": 1019,
+    "nameTemplate": "鲜血魔法",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "chest",
+      "offhand"
+    ],
+    "status_skill_ids": [3053],
+    "descriptionTemplate": "技能法力消耗的 50% 转由生命承担；生命不足时无法施放，扣血不会致死。"
+  },
+  {
+    "id": "leg_mana_shield",
+    "type": 1020,
+    "nameTemplate": "法力护盾",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "ring",
+      "offhand"
+    ],
+    "status_skill_ids": [3054],
+    "descriptionTemplate": "受到伤害的 30% 转由法力承担（每 1 点法力抵消 2 点伤害），法力不足部分仍由生命承担。"
+  },
+  {
+    "id": "leg_thornmail",
+    "type": 1021,
+    "nameTemplate": "荆棘板甲",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "chest"
+    ],
+    "status_skill_ids": [
+      3018
+    ],
+    "descriptionTemplate": "反弹相当于护甲值 200% 的荆棘伤害（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_unstoppable",
+    "type": 1022,
+    "nameTemplate": "势不可挡",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "boots",
+      "head"
+    ],
+    "status_skill_ids": [
+      3019
+    ],
+    "descriptionTemplate": "免疫眩晕与减速，移动速度上限提升至 120%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_goldskin",
+    "type": 1023,
+    "nameTemplate": "黄金之肤",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "chest"
+    ],
+    "status_skill_ids": [
+      3020
+    ],
+    "descriptionTemplate": "拾取金币时获得等同于金币价值 1% 的护盾，持续 5 秒（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_scavenger",
+    "type": 1024,
+    "nameTemplate": "拾荒者",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "ring",
+      "amulet"
+    ],
+    "status_skill_ids": [
+      3043
+    ],
+    "descriptionTemplate": "自动拾取 10 米内的材料与金币（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_phase_walk",
+    "type": 1025,
+    "nameTemplate": "相位行者",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "boots"
+    ],
+    "status_skill_ids": [
+      3021
+    ],
+    "descriptionTemplate": "闪避后获得 0.5 秒无敌时间（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_giant_slayer",
+    "type": 1026,
+    "nameTemplate": "巨人杀手",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon",
+      "offhand"
+    ],
+    "status_skill_ids": [
+      3022
+    ],
+    "descriptionTemplate": "对精英与首领造成的伤害提高 25%，受到它们的伤害降低 15%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_greed",
+    "type": 1027,
+    "nameTemplate": "贪婪",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "ring"
+    ],
+    "status_skill_ids": [
+      3044
+    ],
+    "descriptionTemplate": "每枚未使用的金币提供 0.01% 伤害加成，最高 50%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_second_wind",
+    "type": 1028,
+    "nameTemplate": "重整旗鼓",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "head",
+      "belt"
+    ],
+    "status_skill_ids": [
+      3023
+    ],
+    "descriptionTemplate": "使用药水时所有技能冷却缩短 5 秒（30 秒冷却）（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_fortress",
+    "type": 1029,
+    "nameTemplate": "移动堡垒",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "legs"
+    ],
+    "status_skill_ids": [
+      3003
+    ],
+    "descriptionTemplate": "静止不动时每 10% 护甲提供全属性加成，最高 50%，移动后 2 秒内衰减（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_grandmaster",
+    "type": 1030,
+    "nameTemplate": "一代宗师",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "ring"
+    ],
+    "status_skill_ids": [3055],
+    "descriptionTemplate": "传奇唯一装备位 +1（同一传奇基底可额外装备 1 件）；力量、敏捷、智力、体能提高 15%。"
+  },
+  {
+    "id": "leg_endless_flow",
+    "type": 1101,
+    "nameTemplate": "无尽剑流",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon",
+      "jewelry"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "modifierRecordIds": [
+      1001001
+    ],
+    "status_skill_ids": [
+      3024
+    ],
+    "descriptionTemplate": "剑气不再随时间衰减，剑气伤害提高 30%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_blade_resonance",
+    "type": 1102,
+    "nameTemplate": "剑气共鸣",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "chest"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3025
+    ],
+    "descriptionTemplate": "消耗剑气时释放剑气波，对周围造成等于消耗层数 100% 的武器伤害（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_phantom_edge",
+    "type": 1103,
+    "nameTemplate": "幻影锋刃",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "gloves"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3026
+    ],
+    "descriptionTemplate": "非剑意技能有 20% 几率生成一层剑意（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_sword_heart",
+    "type": 1104,
+    "nameTemplate": "剑心通明",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "head"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3027
+    ],
+    "descriptionTemplate": "每拥有 100 点剑意，所有剑系技能等级 +1（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_qi_infusion",
+    "type": 1105,
+    "nameTemplate": "真气灌注",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3028
+    ],
+    "descriptionTemplate": "每层剑意提供 +3% 攻击速度与施法速度（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_heavenly_strike",
+    "type": 1106,
+    "nameTemplate": "天雷剑引",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3029
+    ],
+    "granted_active_skill_id": 1006,
+    "descriptionTemplate": "剑意达到上限时召唤天雷轰击附近敌人，造成攻击力 500% 的伤害（3 秒冷却），并解锁主动技【天雷轰顶】（卸下装备时收回）（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_blade_barrier",
+    "type": 1107,
+    "nameTemplate": "护体剑罡",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "shoulder"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3030
+    ],
+    "descriptionTemplate": "每层剑意提供 1.5% 伤害减免（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_spirit_sword",
+    "type": 1108,
+    "nameTemplate": "元神御剑",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3045
+    ],
+    "descriptionTemplate": "剑技伤害加成改为由精神与智慧属性提供（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_sword_domain",
+    "type": 1109,
+    "nameTemplate": "绝剑领域",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "boots",
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3031
+    ],
+    "descriptionTemplate": "剑意状态下击杀敌人时在其位置生成持续 5 秒的剑域，每秒造成 200% 武器伤害（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_formless_blade",
+    "type": 1110,
+    "nameTemplate": "无形之刃",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "jewelry"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3046
+    ],
+    "descriptionTemplate": "剑意技能的暴击率提高 35%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_lifestone",
+    "type": 1111,
+    "nameTemplate": "生命之石",
+    "isPrefix": false,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "belt",
+      "jewelry"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3032
+    ],
+    "descriptionTemplate": "使用药水时同时回复 30% 法力值与剑意（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_rending_storm",
+    "type": 1112,
+    "nameTemplate": "裂空风暴",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3056
+    ],
+    "descriptionTemplate": "【裂空斩】改为 360° 全向释放剑气，单发伤害降至 75%（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_flowing_river",
+    "type": 1113,
+    "nameTemplate": "川流不息",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3057
+    ],
+    "descriptionTemplate": "【流云刺】冷却归零，每次施放消耗 1 层剑意，无剑意时无法施放（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_infinite_formation",
+    "type": 1114,
+    "nameTemplate": "万剑归宗",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "head",
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3058
+    ],
+    "descriptionTemplate": "【灵剑决】改为持续开启，每秒消耗 10 点法力，法力耗尽自动关闭（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_boomerang_galaxy",
+    "type": 1115,
+    "nameTemplate": "星河回旋",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "gloves",
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3059
+    ],
+    "descriptionTemplate": "【飞刃回旋】折返阶段分裂为 3 枚小型飞刃（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_shadow_dash",
+    "type": 1116,
+    "nameTemplate": "幽影闪",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "boots"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3060
+    ],
+    "descriptionTemplate": "【幻影闪】移除冷却，改为消耗 20% 最大法力，法力不足时无法施放（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_sword_god",
+    "type": 1117,
+    "nameTemplate": "剑神降世",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "head",
+      "amulet"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3033
+    ],
+    "descriptionTemplate": "所有剑系技能等级 +2（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_mind_pierce",
+    "type": 1118,
+    "nameTemplate": "心剑穿刺",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3047
+    ],
+    "descriptionTemplate": "心剑攻击忽略敌人 50% 的护甲与抗性（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_blade_storm_ward",
+    "type": 1119,
+    "nameTemplate": "剑刃风暴",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "chest"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3034
+    ],
+    "descriptionTemplate": "剑刃护体激活时，周围敌人每秒受到 100% 武器伤害（${tier} 阶 · 强度 ${value}）"
+  },
+  {
+    "id": "leg_whirlwind",
+    "type": 1120,
+    "nameTemplate": "旋风斩",
+    "isPrefix": true,
+    "tiers": [
+      {
+        "tier": 7,
+        "minLevel": 1,
+        "minValue": 1.0,
+        "maxValue": 1.0
+      }
+    ],
+    "allowedTags": [
+      "weapon"
+    ],
+    "requiredSkillTags": [
+      "blade_ascendant"
+    ],
+    "status_skill_ids": [
+      3061
+    ],
+    "descriptionTemplate": "持剑移动时按攻速周期自动斩击周围敌人，移动速度 -30%（${tier} 阶 · 强度 ${value}）"
+  }
 ]

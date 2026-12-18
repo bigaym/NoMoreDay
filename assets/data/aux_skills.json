@@ -13,7 +13,7 @@
         "Hit"
       ],
       "mana_cost": 8.0,
-      "cooldown": 1.5,
+      "cooldown": 1.76,
       "base_damage": 6.0,
       "weapon_damage_mult": 0.7,
       "added_damage_effectiveness": 0.8,
@@ -43,8 +43,8 @@
         "Hit"
       ],
       "mana_cost": 10.0,
-      "cooldown": 2.0,
-      "base_damage": 8.0,
+      "cooldown": 1.6,
+      "base_damage": 9.6,
       "weapon_damage_mult": 0.9,
       "added_damage_effectiveness": 1.0,
       "charge_count": 1,
@@ -58,7 +58,7 @@
         "enemy_chain_bounce_count": 2,
         "speed": 1000.0,
         "range": 700.0,
-        "damage_mult": 1.1,
+        "damage_mult": 1.32,
         "per_level_damage_mult": 0.1,
         "vfx_id": "vfx_ricochet_arrow"
       }
@@ -76,7 +76,7 @@
         "Hit"
       ],
       "mana_cost": 12.0,
-      "cooldown": 2.5,
+      "cooldown": 2.0,
       "base_damage": 9.0,
       "weapon_damage_mult": 0.8,
       "added_damage_effectiveness": 0.9,
@@ -90,7 +90,7 @@
         "speed": 800.0,
         "range": 600.0,
         "pierce_count": 99,
-        "damage_mult": 0.9,
+        "damage_mult": 1.08,
         "return_damage_mult": 0.7,
         "per_level_damage_mult": 0.08,
         "vfx_id": "vfx_fan_chakram"
@@ -108,8 +108,8 @@
         "Hit"
       ],
       "mana_cost": 14.0,
-      "cooldown": 2.0,
-      "base_damage": 10.0,
+      "cooldown": 1.6,
+      "base_damage": 12.0,
       "weapon_damage_mult": 0.6,
       "added_damage_effectiveness": 1.0,
       "charge_count": 1,
@@ -119,7 +119,7 @@
         "chain_jumps": 5,
         "chain_range": 220.0,
         "chain_falloff": 0.15,
-        "damage_mult": 1.2,
+        "damage_mult": 1.44,
         "per_level_damage_mult": 0.12,
         "ailment": "Shock",
         "ailment_stacks": 1,
@@ -139,7 +139,7 @@
         "Hit"
       ],
       "mana_cost": 18.0,
-      "cooldown": 2.5,
+      "cooldown": 3.0,
       "base_damage": 12.0,
       "weapon_damage_mult": 0.8,
       "added_damage_effectiveness": 1.0,
@@ -168,7 +168,7 @@
         "Hit"
       ],
       "mana_cost": 22.0,
-      "cooldown": 4.0,
+      "cooldown": 4.8,
       "base_damage": 14.0,
       "weapon_damage_mult": 0.7,
       "added_damage_effectiveness": 1.0,
@@ -200,7 +200,7 @@
         "DamageOverTime"
       ],
       "mana_cost": 16.0,
-      "cooldown": 3.5,
+      "cooldown": 2.9,
       "base_damage": 7.0,
       "weapon_damage_mult": 0.3,
       "added_damage_effectiveness": 0.5,
@@ -231,7 +231,7 @@
         "Hit"
       ],
       "mana_cost": 15.0,
-      "cooldown": 3.0,
+      "cooldown": 2.6,
       "base_damage": 8.0,
       "weapon_damage_mult": 0.5,
       "added_damage_effectiveness": 0.8,
@@ -266,7 +266,7 @@
       ],
       "mana_cost": 14.0,
       "cooldown": 2.0,
-      "base_damage": 9.0,
+      "base_damage": 7.2,
       "weapon_damage_mult": 0.4,
       "added_damage_effectiveness": 0.7,
       "charge_count": 1,
@@ -278,7 +278,7 @@
         "duration": 3.0,
         "tick_interval": 0.2,
         "turn_rate": 240.0,
-        "damage_mult": 0.75,
+        "damage_mult": 0.6,
         "per_level_damage_mult": 0.08,
         "ailment": "Ignite",
         "ailment_stacks": 1,
@@ -298,7 +298,7 @@
       ],
       "mana_cost": 20.0,
       "cooldown": 3.5,
-      "base_damage": 12.0,
+      "base_damage": 9.6,
       "weapon_damage_mult": 0.7,
       "added_damage_effectiveness": 1.0,
       "charge_count": 1,
@@ -307,11 +307,11 @@
         "kind": "Nova",
         "radius": 160.0,
         "delay": 0.35,
-        "damage_mult": 1.8,
+        "damage_mult": 1.44,
         "per_level_damage_mult": 0.18,
         "ailment": "Ignite",
         "ailment_stacks": 1,
-        "ailment_duration": 2.0,
+        "ailment_duration": 1.6,
         "on_arrive_skill_id": 2002,
         "vfx_id": "vfx_lava_pillar"
       }
@@ -370,11 +370,11 @@
         "radius": 120.0,
         "duration": 3.0,
         "tick_interval": 0.5,
-        "damage_mult": 0.5,
+        "damage_mult": 0.4,
         "per_level_damage_mult": 0.05,
         "ailment": "Ignite",
         "ailment_stacks": 1,
-        "ailment_duration": 2.0,
+        "ailment_duration": 1.6,
         "vfx_id": "vfx_burning_ground"
       }
     },
@@ -406,6 +406,206 @@
         "ailment_stacks": 1,
         "ailment_duration": 2.0,
         "vfx_id": "vfx_phoenix_burst"
+      }
+    },
+    {
+      "id": 2004,
+      "name_key": "雷霆链",
+      "desc_key": "雷霆链击，弹射3次并附带感电。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Lightning",
+        "Spell",
+        "Hit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 0,
+      "delivery": {
+        "kind": "Chain",
+        "chain_jumps": 3,
+        "chain_range": 220.0,
+        "chain_falloff": 0.0,
+        "damage_mult": 1.0,
+        "per_level_damage_mult": 0.0,
+        "ailment": "Shock",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "vfx_id": "vfx_chain_lightning"
+      }
+    },
+    {
+      "id": 2005,
+      "name_key": "烈焰之地",
+      "desc_key": "在脚下留下持续燃烧的火焰之地。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Fire",
+        "Area",
+        "Spell",
+        "DamageOverTime"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 0,
+      "delivery": {
+        "kind": "GroundField",
+        "radius": 120.0,
+        "duration": 3.0,
+        "tick_interval": 0.5,
+        "damage_mult": 0.5,
+        "per_level_damage_mult": 0.0,
+        "ailment": "Ignite",
+        "ailment_stacks": 1,
+        "ailment_duration": 2.0,
+        "vfx_id": "vfx_burning_ground"
+      }
+    },
+    {
+      "id": 2006,
+      "name_key": "冰霜新星",
+      "desc_key": "以自身为中心爆发冰霜，冻结周围敌人。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Cold",
+        "Area",
+        "Spell",
+        "Hit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 0,
+      "delivery": {
+        "kind": "Nova",
+        "radius": 200.0,
+        "damage_mult": 1.0,
+        "per_level_damage_mult": 0.0,
+        "ailment": "Freeze",
+        "ailment_stacks": 1,
+        "ailment_duration": 1.0,
+        "vfx_id": "vfx_fire_nova_small"
+      }
+    },
+    {
+      "id": 2007,
+      "name_key": "剑气冲击",
+      "desc_key": "释放环形剑气，造成范围物理伤害。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Physical",
+        "Area",
+        "Attack",
+        "Hit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 0,
+      "delivery": {
+        "kind": "Nova",
+        "radius": 180.0,
+        "damage_mult": 1.0,
+        "per_level_damage_mult": 0.0,
+        "vfx_id": "vfx_phoenix_burst"
+      }
+    },
+    {
+      "id": 2008,
+      "name_key": "天雷剑",
+      "desc_key": "引导天雷落下，造成雷属性重击。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Lightning",
+        "Area",
+        "Spell",
+        "Hit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 0,
+      "delivery": {
+        "kind": "Skyfall",
+        "radius": 120.0,
+        "damage_mult": 5.0,
+        "per_level_damage_mult": 0.0,
+        "delay": 0.4,
+        "wave_count": 1,
+        "ailment": "Shock",
+        "ailment_stacks": 1,
+        "vfx_id": "vfx_thunder_strike"
+      }
+    },
+    {
+      "id": 2009,
+      "name_key": "绝剑领域",
+      "desc_key": "在击杀处展开剑气领域，持续斩击。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Physical",
+        "Area",
+        "Attack",
+        "Hit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 0,
+      "delivery": {
+        "kind": "GroundField",
+        "radius": 160.0,
+        "duration": 5.0,
+        "tick_interval": 1.0,
+        "damage_mult": 2.0,
+        "per_level_damage_mult": 0.0,
+        "vfx_id": "vfx_meteor_fall"
+      }
+    },
+    {
+      "id": 2010,
+      "name_key": "剑刃脉冲",
+      "desc_key": "周期性释放环形剑刃脉冲。",
+      "execution_mode": "DataDriven",
+      "tags": [
+        "Physical",
+        "Area",
+        "Attack",
+        "Hit"
+      ],
+      "mana_cost": 0.0,
+      "cooldown": 0.0,
+      "base_damage": 0.0,
+      "weapon_damage_mult": 0.0,
+      "added_damage_effectiveness": 1.0,
+      "charge_count": 1,
+      "icon_id": 0,
+      "delivery": {
+        "kind": "Nova",
+        "radius": 150.0,
+        "damage_mult": 1.0,
+        "per_level_damage_mult": 0.0,
+        "vfx_id": "vfx_multi_arrow"
       }
     }
   ]

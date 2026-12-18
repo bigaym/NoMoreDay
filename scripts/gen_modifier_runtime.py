@@ -146,6 +146,10 @@ STAT_TYPE_NAMES = (
     "DodgeRating",
     "BlockRating",
     "GlobalDamageReduction",
+    "MaxBladeIntent",
+    "GoldBonus",
+    "DamageVsElite",
+    "DamageReductionVsElite",
 )
 STAT_TYPE_VALUES: dict[str, int] = {
     name: index for index, name in enumerate(STAT_TYPE_NAMES)
@@ -160,6 +164,7 @@ OP_FLAG_VALUES: dict[str, int] = {
     "ScaleByNodePoints": 1 << 0,
     "ScaleByStatusStacks": 1 << 1,
     "ScaleByDynamicSource": 1 << 2,
+    "ScaleByBladeStacks": 1 << 3,
 }
 
 DYNAMIC_SOURCE_VALUES: dict[str, int] = {
@@ -169,6 +174,7 @@ DYNAMIC_SOURCE_VALUES: dict[str, int] = {
     "CurrentBarrier": 4,
     "ActiveStatusStacks": 5,
     "ActiveAuraCount": 6,
+    "Intelligence": 7,
 }
 
 CONDITION_FLAG_VALUES: dict[str, int] = {

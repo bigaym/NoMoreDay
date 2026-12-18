@@ -15,6 +15,7 @@ _SKILL_TABLE_SPECS: dict[str, tuple[str, int, int, int | None]] = {
     "skills.json": ("skills", 1, 99, None),
     "aux_skills.json": ("skills", 1000, 2999, 1),
     "status_skills.json": ("status_skills", 3000, 3999, 1),
+    "skill_scrolls.json": ("scrolls", 1001, 1010, 1),
 }
 _FORBIDDEN_TOKEN = "todo_manual_map"
 _U32_MAX = 0xFFFFFFFF
@@ -654,6 +655,93 @@ def _validate_skill_table(
     return errors, ids
 
 
+_SKILL_SCROLL_TIERS = {"basic_projectile", "chain_area", "channel_skyfall"}
+
+
+def _validate_skill_scrolls(path: Path, payload: Any) -> list[str]:
+    """校验学习卷轴表条目字段（价格由数据给出，这里只校验正数与文案非空）。"""
+    errors: list[str] = []
+    if not isinstance(payload, dict):
+        return errors
+    entries = payload.get("scrolls")
+    if not isinstance(entries, list):
+        return errors
+    seen_skill_ids: dict[int, str] = {}
+    for index, entry in enumerate(entries):
+        location = f"$.scrolls[{index}]"
+        if not isinstance(entry, dict):
+            continue
+        skill_id = entry.get("skill_id")
+        if not _is_int(skill_id) or not 1000 <= skill_id <= 1999:
+            errors.append(
+                f"{path}:{location}.skill_id must be an aux skill id (1000..1999)"
+            )
+        elif skill_id in seen_skill_ids:
+            errors.append(
+                f"{path}:{location}.skill_id={skill_id} duplicate "
+                f"(first declared at {seen_skill_ids[skill_id]})"
+            )
+        else:
+            seen_skill_ids[skill_id] = f"{location}.skill_id"
+        tier = entry.get("tier")
+        if tier not in _SKILL_SCROLL_TIERS:
+            errors.append(
+                f"{path}:{location}.tier must be one of "
+                f"{sorted(_SKILL_SCROLL_TIERS)}"
+            )
+        price = entry.get("price")
+        if not _is_int(price) or price <= 0:
+            errors.append(f"{path}:{location}.price must be a positive integer")
+        for field in ("name_key", "desc_key"):
+            text = entry.get(field)
+            if not isinstance(text, str) or not text.strip():
+                errors.append(f"{path}:{location}.{field} must be a non-empty string")
+        icon_id = entry.get("icon_id")
+        if icon_id is not None and (not _is_int(icon_id) or icon_id < 0):
+            errors.append(f"{path}:{location}.icon_id must be a non-negative integer")
+    return errors
+
+
+def _validate_skill_scroll_drops(path: Path, payload: Any) -> list[str]:
+    """校验精英/首领学习卷轴掉落表的概率、保底与档位权重。"""
+    errors: list[str] = []
+    if not isinstance(payload, dict):
+        return [f"{path}: root must be an object"]
+    if payload.get("schema_version") != 1:
+        errors.append(f"{path}:$.schema_version must be 1")
+    for field in ("elite_chance", "boss_chance"):
+        value = payload.get(field)
+        if not _is_number(value) or value < 0.0 or value > 1.0:
+            errors.append(f"{path}:$.{field} must be within [0, 1]")
+    for field in ("pity_elite", "pity_boss"):
+        value = payload.get(field)
+        if not _is_int(value) or value < 0:
+            errors.append(f"{path}:$.{field} must be a non-negative integer")
+    tier_weights = payload.get("tier_weights")
+    if not isinstance(tier_weights, list) or not tier_weights:
+        return errors + [f"{path}:$.tier_weights must be a non-empty array"]
+    seen_tiers: set[str] = set()
+    for index, entry in enumerate(tier_weights):
+        location = f"$.tier_weights[{index}]"
+        if not isinstance(entry, dict):
+            errors.append(f"{path}:{location} must be an object")
+            continue
+        tier = entry.get("tier")
+        if tier not in _SKILL_SCROLL_TIERS:
+            errors.append(
+                f"{path}:{location}.tier must be one of "
+                f"{sorted(_SKILL_SCROLL_TIERS)}"
+            )
+        elif tier in seen_tiers:
+            errors.append(f"{path}:{location}.tier={tier} duplicate")
+        else:
+            seen_tiers.add(tier)
+        weight = entry.get("weight")
+        if not _is_int(weight) or weight <= 0:
+            errors.append(f"{path}:{location}.weight must be a positive integer")
+    return errors
+
+
 def _is_modifier_record_path(path: Path) -> bool:
     if "modifier_v2" not in path.parts and "modifier_v3" not in path.parts:
         return False
@@ -929,6 +1017,10 @@ def validate_json_files(data_dir: str) -> bool:
             )
 
         errors.extend(_validate_modifier_v2(file_path, payload))
+        if file_path.name == "skill_scrolls.json":
+            errors.extend(_validate_skill_scrolls(file_path, payload))
+        if file_path.name == "skill_scroll_drops.json":
+            errors.extend(_validate_skill_scroll_drops(file_path, payload))
         if errors:
             file_errors[file_path] = errors
 
@@ -1042,6 +1134,30 @@ def validate_json_files(data_dir: str) -> bool:
             known_status_skill_ids,
             errors,
         )
+
+    try:
+        content_errors = validate_canonical_schema.validate_content_files(
+            data_dir, payloads
+        )
+    except Exception as exc:  # pylint: disable=broad-except
+        content_errors = {
+            Path(data_dir).resolve() / "content_validation": [
+                f"content validation failed: {exc}"
+            ]
+        }
+    resolved_to_path = {
+        file_path.resolve(): file_path for file_path in json_paths
+    }
+    for resolved_path, extra_errors in content_errors.items():
+        target_path = resolved_to_path.get(resolved_path)
+        if target_path is None:
+            target_path = resolved_path
+            resolved_to_path[resolved_path] = target_path
+            json_paths.append(target_path)
+        existing_errors = file_errors.setdefault(target_path, [])
+        for extra_error in extra_errors:
+            if extra_error not in existing_errors:
+                existing_errors.append(extra_error)
 
     aggregate_convert_records: list[dict[str, Any]] = []
     convert_sources: set[Path] = set()

@@ -102,6 +102,534 @@
         "name": "Status_DodgeAuraChild",
         "source": "status_skill"
       }
+    },
+    {
+      "id": 5003015,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3015
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_MULT",
+          "target": "HealthRegen",
+          "param_f32": -1.0
+        },
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "target": "LifeSteal",
+          "param_f32": 10.0
+        }
+      ],
+      "debug": {
+        "name": "Status_VampiricThirst",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003016,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3016
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "PhysicalDamage",
+          "param_f32": 0.5
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "FireDamage",
+          "param_f32": 0.5
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "ColdDamage",
+          "param_f32": 0.5
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "LightningDamage",
+          "param_f32": 0.5
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "ShadowDamage",
+          "param_f32": 0.5
+        },
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "target": "GlobalDamageReduction",
+          "param_f32": -25.0
+        }
+      ],
+      "debug": {
+        "name": "Status_GlassCannon",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003017,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3017
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "PhysicalDamage",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "source_u32": 3017,
+          "param_f32": 0.05
+        }
+      ],
+      "debug": {
+        "name": "Status_Momentum",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003018,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3018
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "STAT_CONVERT_TO_FLAT",
+          "target": "Thorns",
+          "source": "Armor",
+          "param_f32": 2.0
+        }
+      ],
+      "debug": {
+        "name": "Status_Thornmail",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003020,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3020
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "target": "GoldBonus",
+          "param_f32": 100.0
+        }
+      ],
+      "debug": {
+        "name": "Status_GoldSkin",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003022,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3022
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "target": "DamageVsElite",
+          "param_f32": 25.0
+        },
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "target": "DamageReductionVsElite",
+          "param_f32": 15.0
+        }
+      ],
+      "debug": {
+        "name": "Status_GiantSlayer",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003024,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3024
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "MaxBladeIntent",
+          "param_f32": -0.3
+        }
+      ],
+      "debug": {
+        "name": "Status_EndlessFlow",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003027,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3027
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "STAT_CONVERT_TO_FLAT",
+          "target": "MaxBladeIntent",
+          "source": "Intelligence",
+          "param_f32": 0.01
+        }
+      ],
+      "debug": {
+        "name": "Status_SwordHeart",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003028,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3028
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "AttackSpeed",
+          "flags": [
+            "ScaleByBladeStacks"
+          ],
+          "param_f32": 0.03
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "target": "CastSpeed",
+          "flags": [
+            "ScaleByBladeStacks"
+          ],
+          "param_f32": 0.03
+        }
+      ],
+      "debug": {
+        "name": "Status_QiInfusion",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003030,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3030
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_FLAT",
+          "target": "GlobalDamageReduction",
+          "flags": [
+            "ScaleByBladeStacks"
+          ],
+          "param_f32": 1.5
+        }
+      ],
+      "debug": {
+        "name": "Status_BladeBarrier",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003033,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [
+          1,
+          2,
+          3,
+          5,
+          7,
+          8,
+          9,
+          10,
+          11,
+          12
+        ],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3033
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 1,
+          "param_f32": 2.0,
+          "flags": []
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 2,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 3,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 5,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 7,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 8,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 9,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 10,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 11,
+          "param_f32": 2.0
+        },
+        {
+          "opcode": "ADD_SKILL_LEVEL",
+          "target": "skill",
+          "param_u32": 12,
+          "param_f32": 2.0
+        }
+      ],
+      "debug": {
+        "name": "Status_SwordGod",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003051,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3051
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "AttackSpeed",
+          "source_u32": 3051,
+          "param_f32": -0.2
+        }
+      ],
+      "debug": {
+        "name": "Status_TitansGrip",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003055,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3055
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "Strength",
+          "source_u32": 3055,
+          "param_f32": 0.15
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "Dexterity",
+          "source_u32": 3055,
+          "param_f32": 0.15
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "Intelligence",
+          "source_u32": 3055,
+          "param_f32": 0.15
+        },
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "Vitality",
+          "source_u32": 3055,
+          "param_f32": 0.15
+        }
+      ],
+      "debug": {
+        "name": "Status_Grandmaster",
+        "source": "status_skill"
+      }
+    },
+    {
+      "id": 5003061,
+      "domain": "status_skill",
+      "priority": 300,
+      "filters": {
+        "profession_mask": 0,
+        "skill_id_whitelist": [],
+        "node_id_whitelist": [],
+        "required_status_skill_id": 3061,
+        "condition_flags": [
+          "Moving"
+        ]
+      },
+      "constraints": {
+        "exclusive_group": 0,
+        "max_active": 0
+      },
+      "ops": [
+        {
+          "opcode": "ADD_STAT_PERCENT_ADD",
+          "flags": [
+            "ScaleByStatusStacks"
+          ],
+          "target": "MoveSpeed",
+          "source_u32": 3061,
+          "param_f32": -0.3
+        }
+      ],
+      "debug": {
+        "name": "Status_Whirlwind",
+        "source": "status_skill"
+      }
     }
   ]
 }

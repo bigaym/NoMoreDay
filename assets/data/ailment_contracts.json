@@ -84,6 +84,18 @@
       "base_duration": 2.5,
       "damage_tag": "None",
       "legacy_buff_type": "SpeedDown"
+    },
+    {
+      "type": "Stun",
+      "max_stacks": 1,
+      "refresh_policy": "Refresh",
+      "overwrite_policy": "Strongest",
+      "immunity_and_resistance": 1.0,
+      "tick_interval": 1.0,
+      "damage_pool_policy": "PerStack",
+      "base_duration": 1.0,
+      "damage_tag": "None",
+      "legacy_buff_type": "Stun"
     }
   ]
 }

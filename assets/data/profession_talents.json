@@ -294,6 +294,7 @@
           "trait_id": 101
         }
       ],
+      "status_skill_ids": [],
       "icon_id": "icon_intent"
     },
     {
@@ -313,6 +314,7 @@
           "trait_id": 100
         }
       ],
+      "status_skill_ids": [3027],
       "icon_id": "icon_sword_heart"
     },
     {
@@ -728,6 +730,7 @@
           "trait_id": 200
         }
       ],
+      "status_skill_ids": [],
       "icon_id": "icon_intent_cap"
     },
     {
@@ -747,6 +750,7 @@
           "trait_id": 0
         }
       ],
+      "status_skill_ids": [],
       "icon_id": "icon_mind_blade"
     },
     {
@@ -766,6 +770,7 @@
           "trait_id": 0
         }
       ],
+      "status_skill_ids": [3006],
       "icon_id": "icon_wind_rider"
     },
     {

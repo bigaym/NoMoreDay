@@ -166,6 +166,936 @@
       ],
       "triggers": [],
       "mechanisms": []
+    },
+    {
+      "id": 3010,
+      "key": "status_absolute_zero",
+      "name_key": "绝对零度",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9101,
+          "base_chance": 0.15,
+          "internal_cooldown": 0.0,
+          "action": "ApplyAilment",
+          "listen_event": "OnDealDamage",
+          "event_tag_filter": "Cold",
+          "ailment_type": 3,
+          "ailment_stacks": 1,
+          "status_duration_override": 1.5,
+          "target_mode": "victim"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3011,
+      "key": "status_thunderlord",
+      "name_key": "雷霆领主",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9102,
+          "base_chance": 0.25,
+          "internal_cooldown": 0.3,
+          "action": "CastSkill",
+          "listen_event": "OnDealDamage",
+          "event_tag_filter": "Lightning",
+          "cast_skill_id": 2004,
+          "target_mode": "victim"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3012,
+      "key": "status_void_gaze",
+      "name_key": "虚空凝视",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9103,
+          "base_chance": 0.35,
+          "internal_cooldown": 0.0,
+          "action": "ApplyStatusSkill",
+          "listen_event": "OnDealDamage",
+          "event_tag_filter": "Void",
+          "target_status_skill_id": 3036,
+          "status_duration_override": 4.0,
+          "target_mode": "victim"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3013,
+      "key": "status_burning_steps",
+      "name_key": "烈焰步",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9104,
+          "base_chance": 1.0,
+          "internal_cooldown": 0.25,
+          "action": "CastSkill",
+          "listen_event": "OnMoveDistance",
+          "cast_skill_id": 2005,
+          "target_mode": "groundtarget"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3014,
+      "key": "status_frozen_heart",
+      "name_key": "冰封之心",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9105,
+          "base_chance": 0.2,
+          "internal_cooldown": 1.0,
+          "action": "CastSkill",
+          "listen_event": "OnTakeDamage",
+          "cast_skill_id": 2006,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3015,
+      "key": "status_vampiric_thirst",
+      "name_key": "鲜血渴求",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003015
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3016,
+      "key": "status_glass_cannon",
+      "name_key": "玻璃大炮",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003016
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3017,
+      "key": "status_momentum",
+      "name_key": "动能积累",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": 2.0,
+      "max_stacks": 40,
+      "stack_policy": "AddStackAndRefresh",
+      "modifier_record_ids": [
+        5003017
+      ],
+      "triggers": [
+        {
+          "rule_id": 9106,
+          "base_chance": 1.0,
+          "internal_cooldown": 0.0,
+          "action": "ApplyStatusSkill",
+          "listen_event": "OnMoveDistance",
+          "target_status_skill_id": 3017,
+          "status_duration_override": 2.0,
+          "status_stack_delta": 1,
+          "target_mode": "self"
+        },
+        {
+          "rule_id": 9107,
+          "base_chance": 1.0,
+          "internal_cooldown": 0.0,
+          "action": "ModifyStatusStacks",
+          "listen_event": "OnSkillHit",
+          "target_status_skill_id": 3017,
+          "status_stack_delta": -40,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3018,
+      "key": "status_thornmail",
+      "name_key": "荆棘板甲",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003018
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3019,
+      "key": "status_unstoppable",
+      "name_key": "势不可挡",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [],
+      "ailment_immunity": [
+        "Stun",
+        "Freeze",
+        "Slow"
+      ],
+      "status_flags": [
+        "MoveSpeedCap120"
+      ]
+    },
+    {
+      "id": 3020,
+      "key": "status_goldskin",
+      "name_key": "黄金之肤",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003020
+      ],
+      "triggers": [
+        {
+          "rule_id": 9108,
+          "base_chance": 1.0,
+          "internal_cooldown": 0.0,
+          "action": "RestoreResourceOrShield",
+          "listen_event": "OnGoldPickup",
+          "restore_barrier_pct_of_event": 0.01,
+          "barrier_duration": 5.0,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3021,
+      "key": "status_phase_walk",
+      "name_key": "相位行者",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9109,
+          "base_chance": 1.0,
+          "internal_cooldown": 0.5,
+          "action": "ApplyStatusSkill",
+          "listen_event": "OnDash",
+          "target_status_skill_id": 3035,
+          "status_duration_override": 0.5,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3022,
+      "key": "status_giant_slayer",
+      "name_key": "巨人杀手",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003022
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3023,
+      "key": "status_second_wind",
+      "name_key": "重整旗鼓",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9110,
+          "base_chance": 1.0,
+          "internal_cooldown": 30.0,
+          "action": "RefundCooldown",
+          "listen_event": "OnUsePotion",
+          "cooldown_refund_amount": 5.0,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3024,
+      "key": "status_endless_flow",
+      "name_key": "无尽剑流",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003024
+      ],
+      "triggers": [],
+      "mechanisms": [],
+      "status_flags": [
+        "NoBladeDecay"
+      ]
+    },
+    {
+      "id": 3025,
+      "key": "status_blade_resonance",
+      "name_key": "剑气共鸣",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9111,
+          "base_chance": 1.0,
+          "internal_cooldown": 0.2,
+          "action": "CastSkill",
+          "listen_event": "OnResourceConsumed",
+          "event_tag_filter": "SwordSkill",
+          "cast_skill_id": 2007,
+          "target_mode": "victim"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3026,
+      "key": "status_phantom_edge",
+      "name_key": "幻影锋刃",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9115,
+          "base_chance": 0.2,
+          "use_proc_scaling": false,
+          "internal_cooldown": 0.1,
+          "action": "GainBladeIntent",
+          "listen_event": "OnSkillCast",
+          "event_tag_forbidden": "SwordSkill",
+          "gain_blade_stacks": 1,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3027,
+      "key": "status_sword_heart",
+      "name_key": "剑心通明",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003027
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3028,
+      "key": "status_qi_infusion",
+      "name_key": "真气灌注",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003028
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3029,
+      "key": "status_heavenly_strike",
+      "name_key": "天雷剑引",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9112,
+          "base_chance": 1.0,
+          "internal_cooldown": 3.0,
+          "action": "CastSkill",
+          "listen_event": "OnResourceGained",
+          "event_tag_filter": "SwordSkill",
+          "cast_skill_id": 2008,
+          "requires_resource_full": true,
+          "target_mode": "victim"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3030,
+      "key": "status_blade_barrier",
+      "name_key": "护体剑罡",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003030
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3031,
+      "key": "status_sword_domain",
+      "name_key": "绝剑领域",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9113,
+          "base_chance": 1.0,
+          "internal_cooldown": 1.0,
+          "action": "CastSkill",
+          "listen_event": "OnKill",
+          "cast_skill_id": 2009,
+          "requires_resource_full": true,
+          "target_mode": "groundtarget"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3032,
+      "key": "status_lifestone",
+      "name_key": "生命之石",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9114,
+          "base_chance": 1.0,
+          "internal_cooldown": 0.0,
+          "action": "RestoreResourceOrShield",
+          "listen_event": "OnUsePotion",
+          "restore_mana_pct": 0.3,
+          "restore_blade_pct": 0.3,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3033,
+      "key": "status_sword_god",
+      "name_key": "剑神降世",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [
+        5003033
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3034,
+      "key": "status_blade_storm",
+      "name_key": "剑刃风暴",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [
+        {
+          "mechanism_id": 303401,
+          "kind": "PeriodicPulse",
+          "interval": 1.0,
+          "max_stacks": 1,
+          "target_skill_id": 2010,
+          "target_mode": "self",
+          "require_blade_ward": true
+        }
+      ]
+    },
+    {
+      "id": 3035,
+      "key": "status_phase_veil",
+      "name_key": "相位庇护",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": 0.5,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "invulnerable": true,
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3036,
+      "key": "status_void_mark",
+      "name_key": "虚空印记",
+      "category": "EquipmentAffix",
+      "is_debuff": true,
+      "default_duration": 4.0,
+      "max_stacks": 3,
+      "stack_policy": "AddStackAndRefresh",
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3040,
+      "key": "status_elemental_harmony",
+      "name_key": "元素谐振",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "ElementalHarmony"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3041,
+      "key": "status_sure_strikes",
+      "name_key": "必中之刃",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "SureStrike"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3042,
+      "key": "status_executioner",
+      "name_key": "处决者",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "Executioner"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3043,
+      "key": "status_scavenger",
+      "name_key": "拾荒者",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "Scavenger"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3044,
+      "key": "status_greed",
+      "name_key": "贪婪",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "Greed"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3045,
+      "key": "status_spirit_sword",
+      "name_key": "元神御剑",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "SpiritSword"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3046,
+      "key": "status_formless_blade",
+      "name_key": "无形之刃",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "FormlessBlade"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3047,
+      "key": "status_mind_pierce",
+      "name_key": "心剑穿刺",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "MindPierce"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3050,
+      "key": "status_shadow_clone",
+      "name_key": "影分身",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [],
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9260,
+          "base_chance": 1.0,
+          "internal_cooldown": 3.0,
+          "action": "SpawnShadowClone",
+          "listen_event": "OnDash",
+          "effectiveness": 0.3,
+          "status_duration_override": 3.0,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3051,
+      "key": "status_titans_grip",
+      "name_key": "泰坦之握",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "TitanGrip"
+      ],
+      "modifier_record_ids": [
+        5003051
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3052,
+      "key": "status_echo",
+      "name_key": "回响",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [],
+      "modifier_record_ids": [],
+      "triggers": [
+        {
+          "rule_id": 9261,
+          "base_chance": 0.15,
+          "internal_cooldown": 0.2,
+          "action": "ReplaySkill",
+          "listen_event": "OnSkillCast",
+          "effectiveness": 1.0,
+          "target_mode": "self"
+        }
+      ],
+      "mechanisms": []
+    },
+    {
+      "id": 3053,
+      "key": "status_blood_magic",
+      "name_key": "鲜血魔法",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "BloodMagic"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3054,
+      "key": "status_mana_shield",
+      "name_key": "法力护盾",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "ManaShield"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3055,
+      "key": "status_grandmaster",
+      "name_key": "一代宗师",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "Grandmaster"
+      ],
+      "modifier_record_ids": [
+        5003055
+      ],
+      "triggers": [],
+      "mechanisms": []
+    },
+    {
+      "id": 3056,
+      "key": "status_rending_storm",
+      "name_key": "裂空风暴",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "RendingStorm"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [],
+      "params": {
+        "damage_scale": 0.75
+      }
+    },
+    {
+      "id": 3057,
+      "key": "status_flowing_river",
+      "name_key": "川流不息",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "FlowingRiver"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [],
+      "params": {
+        "intent_cost": 1
+      }
+    },
+    {
+      "id": 3058,
+      "key": "status_infinite_formation",
+      "name_key": "万剑归宗",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "InfiniteFormation"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [],
+      "params": {
+        "mana_per_second": 10.0
+      }
+    },
+    {
+      "id": 3059,
+      "key": "status_boomerang_galaxy",
+      "name_key": "星河回旋",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "BoomerangGalaxy"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [],
+      "params": {
+        "split_count": 3,
+        "split_damage_pct": 0.35,
+        "split_radius_pct": 0.6,
+        "split_speed_pct": 0.8,
+        "split_spread_deg": 60
+      }
+    },
+    {
+      "id": 3060,
+      "key": "status_shadow_dash",
+      "name_key": "幽影闪",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "ShadowDash"
+      ],
+      "modifier_record_ids": [],
+      "triggers": [],
+      "mechanisms": [],
+      "params": {
+        "mana_cost_pct": 20
+      }
+    },
+    {
+      "id": 3061,
+      "key": "status_whirlwind",
+      "name_key": "旋风斩",
+      "category": "EquipmentAffix",
+      "is_debuff": false,
+      "default_duration": -1.0,
+      "max_stacks": 1,
+      "stack_policy": "RefreshOnly",
+      "status_flags": [
+        "Whirlwind"
+      ],
+      "modifier_record_ids": [
+        5003061
+      ],
+      "triggers": [],
+      "mechanisms": [],
+      "params": {
+        "move_speed_pct": -30,
+        "radius": 110.0,
+        "damage_pct": 1.0,
+        "interval_mult": 1.0
+      }
     }
   ]
 }

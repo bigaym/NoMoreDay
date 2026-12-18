@@ -107,6 +107,17 @@
                     }
                   }
                 ]
+              },
+              "vfxId": {
+                "type": "string",
+                "minLength": 1
+              },
+              "vfxIdHash": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "matchAnySkill": {
+                "type": "boolean"
               }
             }
           },

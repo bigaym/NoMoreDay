@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "scrolls": [
+    {
+      "id": 1001,
+      "skill_id": 1001,
+      "tier": "basic_projectile",
+      "price": 500,
+      "name_key": "学习卷轴：多重散射",
+      "desc_key": "习得拓展主动技能「多重散射」：向前方扇形射出多支箭矢，覆盖大范围敌人。",
+      "icon_id": 1001
+    },
+    {
+      "id": 1002,
+      "skill_id": 1002,
+      "tier": "basic_projectile",
+      "price": 500,
+      "name_key": "学习卷轴：弹射穿透箭",
+      "desc_key": "习得拓展主动技能「弹射穿透箭」：射出可穿透敌人并在墙面与敌人之间弹射的箭矢。",
+      "icon_id": 1002
+    },
+    {
+      "id": 1003,
+      "skill_id": 1003,
+      "tier": "basic_projectile",
+      "price": 500,
+      "name_key": "学习卷轴：扇形环刃",
+      "desc_key": "习得拓展主动技能「扇形环刃」：掷出多枚回旋环刃，短暂悬停后折返并贯穿敌人。",
+      "icon_id": 1003
+    },
+    {
+      "id": 1004,
+      "skill_id": 1004,
+      "tier": "chain_area",
+      "price": 1200,
+      "name_key": "学习卷轴：连锁闪电",
+      "desc_key": "习得拓展主动技能「连锁闪电」：释放连锁闪电在敌人之间跳跃，并施加感电。",
+      "icon_id": 1004
+    },
+    {
+      "id": 1005,
+      "skill_id": 1005,
+      "tier": "channel_skyfall",
+      "price": 2500,
+      "name_key": "学习卷轴：陨石爆弹",
+      "desc_key": "习得拓展主动技能「陨石爆弹」：召唤陨石砸击目标点，落地引发炼狱爆裂并留下燃烧地表。",
+      "icon_id": 1005
+    },
+    {
+      "id": 1006,
+      "skill_id": 1006,
+      "tier": "channel_skyfall",
+      "price": 2500,
+      "name_key": "学习卷轴：天雷轰顶",
+      "desc_key": "习得拓展主动技能「天雷轰顶」：在目标区域召唤多道天雷，分波轰击范围内敌人。",
+      "icon_id": 1006
+    },
+    {
+      "id": 1007,
+      "skill_id": 1007,
+      "tier": "chain_area",
+      "price": 1200,
+      "name_key": "学习卷轴：极寒冰雨",
+      "desc_key": "习得拓展主动技能「极寒冰雨」：在目标区域降下寒冰之雨，持续伤害并减速敌人。",
+      "icon_id": 1007
+    },
+    {
+      "id": 1008,
+      "skill_id": 1008,
+      "tier": "chain_area",
+      "price": 1200,
+      "name_key": "学习卷轴：环绕雷球",
+      "desc_key": "习得拓展主动技能「环绕雷球」：召唤环绕自身的雷球，持续电击靠近的敌人。",
+      "icon_id": 1008
+    },
+    {
+      "id": 1009,
+      "skill_id": 1009,
+      "tier": "channel_skyfall",
+      "price": 2500,
+      "name_key": "学习卷轴：烈焰光束",
+      "desc_key": "习得拓展主动技能「烈焰光束」：持续引导烈焰光束扫射敌人，造成火焰伤害。",
+      "icon_id": 1009
+    },
+    {
+      "id": 1010,
+      "skill_id": 1010,
+      "tier": "chain_area",
+      "price": 1200,
+      "name_key": "学习卷轴：熔岩火柱",
+      "desc_key": "习得拓展主动技能「熔岩火柱」：在目标地点喷发熔岩火柱，造成范围爆炸并留下燃烧地表。",
+      "icon_id": 1010
+    }
+  ]
+}
