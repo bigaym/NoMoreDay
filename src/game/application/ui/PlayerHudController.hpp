@@ -63,6 +63,8 @@ private:
   std::array<char, 64> m_manaText{};
   std::array<char, 96> m_feedbackText{};
   std::array<char, 160> m_bladeDetailText{};
+  std::array<char, 96> m_trialText{};
+  bool m_skillTrialActive = false;
   // Cached summon rows (fixed capacity; the builder groups by key).
   struct SummonRow {
     std::uint32_t iconId = 0;

@@ -3,6 +3,7 @@
 
 #include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/SkillUnlockService.hpp"
 #include "game/foundation/data/BladeMasteryData.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
@@ -52,21 +53,50 @@ GameUiResult GameUiCommandHandler::ExecuteSkillAssign(
       payload.skillId == NoMoreDay::INVALID_SKILL_ID) {
     return {false, GameUiResultCode::InvalidTarget, "Invalid skill id", {}};
   }
+  const NoMoreDay::SkillData *skill =
+      NoMoreDay::SkillRegistry::Get().GetSkill(payload.skillId);
+  if (skill == nullptr) {
+    return {false, GameUiResultCode::InvalidTarget, "Unknown skill", {}};
+  }
   auto* active =
       registry.template try_get<NoMoreDay::ActiveSkillsComponent>(player);
   if (active == nullptr) {
     return {false, GameUiResultCode::MissingComponent,
             "Player has no active skills", {}};
   }
+  // 辅助主动技（1000..1999）必须先通过解锁门禁：SkillUnlockService 维护
+  // “持久解锁 ∪ 装备授予 ∪ 试用”的并集，未解锁的技能不得进入快捷栏或专精槽。
+  // 基础技能（1..99）不走这条路径，保持原有规则。
+  if (NoMoreDay::IsAuxActiveSkillId(payload.skillId) &&
+      !NoMoreDay::SkillUnlockService::HasAuxSkill(registry, player,
+                                                  payload.skillId)) {
+    return {false, GameUiResultCode::Locked, "Skill is not unlocked", {}};
+  }
   const std::size_t slot = static_cast<std::size_t>(payload.sourceSlot);
-  if (slot >= active->slots.size()) {
+  if (slot >= active->specialized_slots.size() || slot >= active->slots.size()) {
     return {false, GameUiResultCode::InvalidSlot, "Invalid skill slot", {}};
   }
   const auto target =
       static_cast<NoMoreDay::ui::GameUiSkillTarget>(payload.skillTarget);
   if (target == GameUiSkillTarget::Hotbar) {
+    // 热键栏只接受可装备主动技（1..99、1000..1999）；派生技能与敌方技能
+    // （2000..2999、3000..3999）一律拒绝。1000..1999 的解锁门禁已在上方统一
+    // 校验，此处只负责槽位可装备性。
+    if (!NoMoreDay::SkillRegistry::IsEquipableActiveSkill(*skill)) {
+      return {false, GameUiResultCode::InvalidTarget,
+              "Skill cannot be equipped to the hotbar", {}};
+    }
     active->slots[slot].id = payload.skillId;
     return {true, GameUiResultCode::Success, "", {}};
+  }
+  if (target != GameUiSkillTarget::Specialized) {
+    return {false, GameUiResultCode::InvalidTarget, "Invalid skill target", {}};
+  }
+  // 专精槽允许 1..99 与 1000..1999（保留 bonus_levels 加成），显式拦截派生
+  // 子技；空槽统一写 INVALID_SKILL_ID。
+  if (!NoMoreDay::SkillRegistry::CanAssignToSpecializationSlot(*skill)) {
+    return {false, GameUiResultCode::InvalidTarget,
+            "Skill cannot be assigned to a specialization slot", {}};
   }
   // Specialized slot: reject duplicates across the other specialized slots.
   for (std::size_t i = 0; i < active->specialized_slots.size(); ++i) {

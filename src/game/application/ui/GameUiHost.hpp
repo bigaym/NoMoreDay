@@ -14,6 +14,7 @@
 #include "game/application/ui/UICraftingController.hpp"
 #include "game/application/ui/UIInventoryController.hpp"
 #include "game/application/ui/UIPanelDragService.hpp"
+#include "game/application/ui/UISkillShopController.hpp"
 #include "game/application/ui/UIStashController.hpp"
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRaylibBackend.hpp"
@@ -251,6 +252,10 @@ public:
   // Toggle including asset/shader loading, which is not available headless).
   void OpenStash(NoMoreDay::StashType type) { m_stash.Open(type); }
   void ShowAstrolabe() { m_astrolabe.Show(); }
+  // Stage 5.2: skill-shop panel visibility seams (mirrors the stash/astrolabe
+  // seams above so tests can drive the E/ESC close policy without raylib).
+  void ShowSkillShop() { m_skillShop.Open(); }
+  void HideSkillShop() { m_skillShop.Close(); }
 
   // R3 read seams: surface visibility forwards used by the Escape truth-table
   // tests (and by the host itself for the close-policy chain).
@@ -271,6 +276,9 @@ public:
   }
   [[nodiscard]] bool IsCraftingVisible() const noexcept {
     return m_crafting.IsVisible();
+  }
+  [[nodiscard]] bool IsSkillShopVisible() const noexcept {
+    return m_skillShop.IsVisible();
   }
 
   // U8 message box channel: forwards to the hosted OverlayController. Wired
@@ -408,6 +416,9 @@ private:
   // UISystem::Update/Draw parameters (KEY_E/KEY_K frame coupling).
   UIStashController m_stash;
   UICraftingController m_crafting;
+  // Stage 5.2: town skill-trainer scroll shop panel (E interaction opens it;
+  // E/ESC/close button close it).
+  UISkillShopController m_skillShop;
   // U7 group 4: skill specialization UI (mastery hub + talent tree). KEY_S /
   // ESC / alpha animation route in-place through UISystem::Update; the draw
   // stage routes through UISystem::Draw.

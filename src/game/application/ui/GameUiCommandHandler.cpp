@@ -5,6 +5,7 @@
 #include "game/foundation/components/EnemyComponent.hpp" // TrainingDummyTag
 #include "game/foundation/components/UntargetableComponent.hpp"
 #include "game/foundation/utils/EntityUtils.hpp"
+#include "game/systems/skill/SkillTrialService.hpp"
 
 using namespace NoMoreDay::ui::detail;
 
@@ -91,6 +92,12 @@ GameUiResult GameUiCommandHandler::Execute(Registry& registry,
     return ExecuteAstrolabeTakeVow(registry, intent.payload);
   case GameUiIntentKind::ToggleTrainingDummy:
     return ExecuteToggleTrainingDummy(registry, intent.payload);
+  case GameUiIntentKind::OpenSkillShop:
+    return ExecuteOpenSkillShop(registry, intent.payload);
+  case GameUiIntentKind::CloseSkillShop:
+    return ExecuteCloseSkillShop(registry, intent.payload);
+  case GameUiIntentKind::PurchaseSkillScroll:
+    return ExecutePurchaseSkillScroll(registry, intent.payload);
   case GameUiIntentKind::Count:
     break;
   }
@@ -123,6 +130,8 @@ GameUiResult GameUiCommandHandler::ExecuteToggleTrainingDummy(
       health->current = health->max;
     }
     registry.template emplace_or_replace<StatsDirty>(dummy);
+    // 开启木桩即视为与训练区交互：为半径内玩家开启临时全技能试用。
+    NoMoreDay::SkillTrialService::StartTrialForDummy(registry, dummy);
   }
   return {true, GameUiResultCode::Success, "", {}};
 }

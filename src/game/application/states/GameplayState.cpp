@@ -1,11 +1,15 @@
 #include "game/application/states/GameplayStateInternal.hpp"
 
 #include "game/foundation/components/DeliveryArchetypes.hpp"
+#include "game/contracts/CombatEvents.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp" // 统一技能节点读点 helper
 #include "game/systems/skill/behaviors/BeamChannelShared.hpp" // 引导射程单源解析
 
 #include "game/systems/skill/ElementPathSystem.hpp" // 技能8 元素路径
-#include "game/systems/skill/CapabilityAssembler.hpp" // 装备/星盘能力装配
+#include "game/systems/skill/CapabilityAssembler.hpp"
+#include "game/systems/item/DropSystem.hpp"
+#include "game/systems/skill/SkillTrialService.hpp" // 装备/星盘能力装配
 
 namespace NoMoreDay {
 
@@ -54,6 +58,8 @@ void GameplayState::OnEnter() {
   CombatHistorySystem::Init();
   FragmentDropSystem::Init();
   FragmentDropSystem::SetLevelManager(m_context->levelManager);
+  DropSystem::Init();
+  SkillTrialService::ExitAll(*m_context->registry);
 
   // GPU Skill Effect System is initialized in Game.cpp (Global)
 
@@ -179,6 +185,10 @@ void GameplayState::OnExit() {
   EliteModifierSystem::Shutdown();
 
   CombatHistorySystem::Shutdown();
+  if (m_context->registry != nullptr) {
+    SkillTrialService::ExitAll(*m_context->registry);
+  }
+  DropSystem::Shutdown();
   FragmentDropSystem::Shutdown();
   vfx::VFXSequenceManager::Get().Shutdown();
 
@@ -375,6 +385,7 @@ bool GameplayState::OnUpdate(float dt) {
     FragmentDropSystem::Update(registry); // 处理碎片的延迟创建请求
     XPAwardingSystem::update(registry);
     InventorySystem::update(registry, dt);
+    SkillTrialService::Update(registry);
     // Update Skill System
     ShadowSystem::Update(registry, dt);
     SkillSystem::Update(registry, m_spatialGrid, dt, m_context->executor);
@@ -583,6 +594,12 @@ m_uiHost->InputCapture();
       trail.maxWidth = 15.0f;
       trail.lifetime = 0.3f;
       trail.color = {200, 200, 255, 150}; // Light blue for normal dash
+
+      // 冲刺起手：每次消耗充能起跳只发一次 OnDash，逐帧位移不重复。
+      // 基础冲刺无技能归属，skill_id 记 0；distance 取理论位移量。
+      CombatEventDispatcher::Dispatch(
+          registry, CombatEventFactory::CreateOnDash(
+                        entity, 0u, dash.dashSpeed * dash.dashDuration));
     }
 
     if (dash.isDashing) {

@@ -1,5 +1,6 @@
 #pragma once
 #include "game/application/ui/GameUiSnapshot.hpp"
+#include "game/application/ui/SkillHubViewModel.hpp"
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
 #include "game/application/ui/UiViewport.hpp"
@@ -68,7 +69,10 @@ public:
         return m_selectedSkillId;
     }
 
-    void ResetSelection() noexcept { m_selectedSkillId = NoMoreDay::INVALID_SKILL_ID; }
+    void ResetSelection() noexcept {
+        m_selectedSkillId = NoMoreDay::INVALID_SKILL_ID;
+        m_noTreeHintSkillId = NoMoreDay::INVALID_SKILL_ID;
+    }
     void SetSelectedSkillId(uint32_t id) noexcept { m_selectedSkillId = id; }
 
 private:
@@ -85,10 +89,15 @@ private:
         std::array<ui::GameUiSpecializedSlotView, 5> slots;
         std::vector<ui::GameUiMasteryCardView> cards;
         std::vector<std::uint32_t> lockedSignatureSkills;
+        // 可用技能网格的过滤后视图模型（网格坐标/悬停/点击统一索引）。
+        ui::SkillHubViewModel availableSkills;
     } m_paint{};
 
     ui::GameUiHost* m_uiHost = nullptr;
     uint32_t m_selectedSkillId = NoMoreDay::INVALID_SKILL_ID;
+    // 专精槽内无专属天赋树的通用主动技：点击后在专精面板展示说明卡，
+    // 而不是进入空白天赋树。
+    uint32_t m_noTreeHintSkillId = NoMoreDay::INVALID_SKILL_ID;
 };
 
 // R8: backend painter callback (registered by GameUiHost with

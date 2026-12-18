@@ -15,6 +15,7 @@
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/StashComponent.hpp"
+#include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/item/InventorySystem.hpp"
 
@@ -99,6 +100,8 @@ void CopySnapshotPreservingCapacity(GameUiSnapshot& dst, const GameUiSnapshot& s
   dst.skillTree.debugUnlockEnabled = src.skillTree.debugUnlockEnabled;
   dst.skillTree.skills.assign(src.skillTree.skills.begin(),
                              src.skillTree.skills.end());
+  dst.skillTree.auxSkills.assign(src.skillTree.auxSkills.begin(),
+                                src.skillTree.auxSkills.end());
   dst.skillTree.masteryCards.assign(src.skillTree.masteryCards.begin(),
                                    src.skillTree.masteryCards.end());
   dst.skillTree.lockedSignatureSkills.assign(
@@ -117,6 +120,12 @@ void CopySnapshotPreservingCapacity(GameUiSnapshot& dst, const GameUiSnapshot& s
   dst.astrolabe.nodePoints.assign(src.astrolabe.nodePoints.begin(),
                                  src.astrolabe.nodePoints.end());
 
+  dst.skillShop.open = src.skillShop.open;
+  dst.skillShop.trainerDomainId = src.skillShop.trainerDomainId;
+  dst.skillShop.gold = src.skillShop.gold;
+  dst.skillShop.entries.assign(src.skillShop.entries.begin(),
+                               src.skillShop.entries.end());
+
   dst.tooltip = src.tooltip;
   dst.minimap = src.minimap;
 
@@ -125,6 +134,63 @@ void CopySnapshotPreservingCapacity(GameUiSnapshot& dst, const GameUiSnapshot& s
   dst.pickups.assign(src.pickups.begin(), src.pickups.end());
   dst.notifications.assign(src.notifications.begin(),
                            src.notifications.end());
+}
+
+// Stage 5.2：城镇交互候选（技能训练师 / 仓库 / 训练木桩），按交互半径
+// 100px 取最近者。每帧计算一次，既驱动 E 键分发也驱动训练师提示。
+enum class NearbyKind : std::uint8_t { None, Stash, Dummy, Trainer };
+
+struct NearbyInteractable {
+  NearbyKind kind = NearbyKind::None;
+  entt::entity trainer = entt::null;
+  entt::entity dummy = entt::null;
+  NoMoreDay::StashType stashType = NoMoreDay::StashType::Personal;
+};
+
+[[nodiscard]] NearbyInteractable FindNearbyInteractable(
+    const entt::registry& registry, float px, float py) {
+  constexpr float kInteractRangeSq = 100.0f * 100.0f;
+  NearbyInteractable result;
+  float bestDistSq = kInteractRangeSq;
+
+  auto trainerView = registry.view<SkillTrainerComponent, Position>();
+  for (auto entity : trainerView) {
+    const auto &pos = trainerView.get<Position>(entity);
+    const float dx = pos.x - px;
+    const float dy = pos.y - py;
+    const float distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      result.kind = NearbyKind::Trainer;
+      result.trainer = entity;
+    }
+  }
+  auto stashView = registry.view<StashInteractableComponent, Position>();
+  for (auto entity : stashView) {
+    const auto &pos = stashView.get<Position>(entity);
+    const float dx = pos.x - px;
+    const float dy = pos.y - py;
+    const float distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      result.kind = NearbyKind::Stash;
+      result.stashType =
+          stashView.get<StashInteractableComponent>(entity).type;
+    }
+  }
+  auto dummyView = registry.view<TrainingDummyTag, Position>();
+  for (auto entity : dummyView) {
+    const auto &pos = dummyView.get<Position>(entity);
+    const float dx = pos.x - px;
+    const float dy = pos.y - py;
+    const float distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      result.kind = NearbyKind::Dummy;
+      result.dummy = entity;
+    }
+  }
+  return result;
 }
 } // namespace
 
@@ -141,6 +207,7 @@ GameUiHost::GameUiHost()
       // hover writes through the host channel (SetHoveredItem) instead of the
       // static UiShared::HoveredItem() slot.
       m_stash(m_runtime, this), m_crafting(m_runtime, this),
+      m_skillShop(m_runtime, this),
       // U8: back-pointers so the skill tree routes its sibling closes and
       // the tooltip bind happens through the host (the tree also injects the
       // tooltip/host into its hub + talent tree instances).
@@ -247,6 +314,7 @@ void GameUiHost::EnterGameplay() {
   m_crafting.EnterGameplay();
   m_skillTree.EnterGameplay();
   m_astrolabe.EnterGameplay();
+  m_skillShop.EnterGameplay();
   m_overlay.EnterGameplay();
   m_inGameplay = true;
   LOG_INFO("GameUiHost: entered gameplay");
@@ -268,6 +336,7 @@ void GameUiHost::LeaveGameplay() {
   m_crafting.LeaveGameplay();
   m_skillTree.LeaveGameplay();
   m_astrolabe.LeaveGameplay();
+  m_skillShop.LeaveGameplay();
   m_overlay.LeaveGameplay();
   m_inGameplay = false;
   LOG_INFO("GameUiHost: left gameplay");
@@ -453,43 +522,41 @@ void GameUiHost::Update(entt::registry &registry,
     m_skillTree.Toggle();
   }
 
-  // Stash / training-dummy Interaction (E): R8 reads the player position from
-  // the frame snapshot (the registry read is gone; Update stays registry-free
-  // for the gameplay-state queries). The dummy toggle only enqueues an intent
-  // (no ECS write in the host); the gameplay Update phase applies it.
+  // 城镇交互（E）：技能训练师 / 仓库 / 训练木桩。R8 只读快照中的玩家位置；
+  // 打开商店只入队意图（ECS 写入留在 gameplay Update 阶段）。
+  // Stage 5.2：商店开启时 E 直接关闭；否则在范围内取最近的可交互对象，
+  // 避免训练师与木桩/仓库范围重叠时互相抢占。候选每帧计算一次，
+  // 训练师为最近者时同时驱动 HUD「按 E」提示。
+  const NearbyInteractable nearby =
+      m_snapshot.player.hasPlayer
+          ? FindNearbyInteractable(registry, m_snapshot.player.worldX,
+                                   m_snapshot.player.worldY)
+          : NearbyInteractable{};
+  m_skillShop.SetInteractHint(m_snapshot.player.hasPlayer &&
+                              !m_skillShop.IsVisible() &&
+                              nearby.kind == NearbyKind::Trainer);
+
   if (IsKeyPressed(KEY_E)) {
-    if (m_snapshot.player.hasPlayer) {
-      const float pPosX = m_snapshot.player.worldX;
-      const float pPosY = m_snapshot.player.worldY;
-
-      auto stashView = registry.view<StashInteractableComponent, Position>();
-      for (auto entity : stashView) {
-        const auto &iPos = stashView.get<Position>(entity);
-        float dx = iPos.x - pPosX;
-        float dy = iPos.y - pPosY;
-        if (dx * dx + dy * dy < 100.0f * 100.0f) {
-          const auto &interact =
-              stashView.get<StashInteractableComponent>(entity);
-          m_stash.Open(interact.type);
-          break;
-        }
-      }
-
-      // 训练木桩交互：靠近后按 E 切换启用/关闭（默认关闭）。关闭状态下仅渲染
-      // 与交互，启用后才参与战斗。
-      auto dummyView = registry.view<TrainingDummyTag, Position>();
-      for (auto entity : dummyView) {
-        const auto &iPos = dummyView.get<Position>(entity);
-        float dx = iPos.x - pPosX;
-        float dy = iPos.y - pPosY;
-        if (dx * dx + dy * dy < 100.0f * 100.0f) {
-          GameUiIntent intent;
-          intent.kind = GameUiIntentKind::ToggleTrainingDummy;
-          intent.payload.sourceDomainId = entt::to_integral(entity);
-          EnqueueIntent(intent);
-          break;
-        }
-      }
+    if (m_skillShop.IsVisible()) {
+      m_skillShop.Close();
+      GameUiIntent closeIntent;
+      closeIntent.sourceNode = kInvalidUiId;
+      closeIntent.kind = GameUiIntentKind::CloseSkillShop;
+      EnqueueIntent(closeIntent);
+    } else if (nearby.kind == NearbyKind::Trainer) {
+      m_skillShop.Open();
+      GameUiIntent intent;
+      intent.sourceNode = kInvalidUiId;
+      intent.kind = GameUiIntentKind::OpenSkillShop;
+      intent.payload.sourceDomainId = entt::to_integral(nearby.trainer);
+      EnqueueIntent(intent);
+    } else if (nearby.kind == NearbyKind::Stash) {
+      m_stash.Open(nearby.stashType);
+    } else if (nearby.kind == NearbyKind::Dummy) {
+      GameUiIntent intent;
+      intent.kind = GameUiIntentKind::ToggleTrainingDummy;
+      intent.payload.sourceDomainId = entt::to_integral(nearby.dummy);
+      EnqueueIntent(intent);
     }
   }
 
@@ -554,6 +621,7 @@ void GameUiHost::Update(entt::registry &registry,
   m_stash.Update(m_snapshot, uiInput);
   m_astrolabe.Update(m_snapshot, uiInput);
   m_crafting.Update(m_snapshot, uiInput);
+  m_skillShop.Update(m_snapshot, uiInput);
 
   // Crafting toggle (K): opens the inventory as a drag source.
   if (IsKeyPressed(KEY_K)) {
@@ -693,6 +761,13 @@ bool GameUiHost::HandleEscape() {
   } else if (m_crafting.IsVisible()) {
     m_crafting.Close();
     consumed = true;
+  } else if (m_skillShop.IsVisible()) {
+    m_skillShop.Close();
+    GameUiIntent closeIntent;
+    closeIntent.sourceNode = kInvalidUiId;
+    closeIntent.kind = GameUiIntentKind::CloseSkillShop;
+    EnqueueIntent(closeIntent);
+    consumed = true;
   }
   m_escapeConsumedThisFrame = consumed;
   // No UI surface consumed the key: leave it unconsumed so GameplayState may
@@ -741,6 +816,11 @@ UiInputCapture GameUiHost::InputCapture() const {
   // legacy InventoryState push semantics; keyboard movement stays enabled,
   // consistent with the other hosted overlay panels).
   capture.pointer = capture.pointer || m_inventory.IsVisible();
+  // Stage 5.2: 技能商店面板打开时捕获指针与模态输入，点击不穿透到战斗。
+  if (m_skillShop.IsVisible()) {
+    capture.pointer = true;
+    capture.modal = true;
+  }
   return capture;
 }
 
@@ -787,6 +867,7 @@ void GameUiHost::PrepareRender() {
   // tree (opens on top of the hub).
   m_astrolabe.Paint(m_drawList, m_viewport);
   m_skillTree.Paint(m_drawList, m_viewport, m_snapshot);
+  m_skillShop.Paint(m_drawList, m_viewport, m_snapshot);
   m_overlay.Paint(m_drawList, m_viewport);
   m_drawList.Finalize();
 }
@@ -1003,8 +1084,14 @@ void GameUiHost::RegisterSnapshotIconTextures(
   }
   // R6: the overlay skill context menu paints every skill icon (the legacy
   // path only rendered hotbar slots); register the referenced asset ids once.
+  // Stage 1: 只注册可装备主动技（1..99、1000..1999）的图标；派生技能
+  // （2000..2999）不会出现在任何槽位或选择列表里，也就没有可用图标资源，
+  // 注册它们只会产生缺失贴图日志。
   for (const auto &[skillId, skill] : SkillRegistry::Get().GetAllSkills()) {
     (void)skillId;
+    if (!SkillRegistry::IsEquipableActiveSkill(skill)) {
+      continue;
+    }
     if (skill.icon_id != 0 && !m_backend.IsRegistered(skill.icon_id)) {
       m_backend.RegisterTexture(skill.icon_id,
                                 AssetLoadingSystem::GetTexture(skill.icon_id));
@@ -1083,7 +1170,8 @@ bool GameUiHost::IsAnyPanelOpen() const {
   // semantics). R8: the astrolabe is registry-free.
   return m_inventory.IsVisible() || m_skillTree.IsVisible() ||
          IsCharacterPanelVisible() || m_stash.IsVisible() ||
-         m_crafting.IsVisible() || m_astrolabe.IsVisible();
+         m_crafting.IsVisible() || m_astrolabe.IsVisible() ||
+         m_skillShop.IsVisible();
 }
 
 void GameUiHost::SetCharacterPanelVisible(bool visible) {

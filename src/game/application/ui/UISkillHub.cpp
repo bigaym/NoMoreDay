@@ -3,6 +3,7 @@
 #include "game/application/ui/BladeMasteryUITheme.hpp"
 #include "game/application/ui/GameUiHost.hpp"
 #include "game/application/ui/GameUiIntent.hpp"
+#include "game/application/ui/SkillIconFallback.hpp"
 #include "game/application/ui/UIPanelDragService.hpp"
 #include "game/application/ui/UiResourceIds.hpp"
 #include "game/foundation/data/BladeMasteryRegistry.hpp"
@@ -63,6 +64,9 @@ void UISkillHub::UpdateInput(const GameUiSnapshot& snapshot,
     m_paint.slots = tree.specializedSlots;
     m_paint.cards = tree.masteryCards;
     m_paint.lockedSignatureSkills = tree.lockedSignatureSkills;
+    // 可用技能网格的权威模型：过滤掉派生技能（2000..2999）并按 ID 排序，
+    // 网格坐标、悬停与拖拽起始都以该模型下标为准。
+    m_paint.availableSkills.Rebuild(SkillRegistry::Get());
 
     const float scaleFactor = UISystem::GetScaleFactor();
     const float screenW = static_cast<float>(GetScreenWidth());
@@ -192,10 +196,16 @@ void UISkillHub::UpdateInput(const GameUiSnapshot& snapshot,
             m_uiHost->SetHoveredSkillId(skillId);
         }
 
-        // Drop: clicked on existing skill -> open the talent tree.
+        // Drop: clicked on existing skill -> open the talent tree, or show the
+        // no-tree hint card for data-driven generic actives (1000..1999).
         if (drag.isDraggingSkill && input.pointer.released) {
             if (drag.draggedSkillId == skillId) {
-                m_selectedSkillId = skillId;
+                if (SkillRegistry::HasSpecializationTree(skillId)) {
+                    m_selectedSkillId = skillId;
+                    m_noTreeHintSkillId = NoMoreDay::INVALID_SKILL_ID;
+                } else {
+                    m_noTreeHintSkillId = skillId;
+                }
             } else {
                 GameUiIntent intent;
                 intent.sourceNode = 0;
@@ -228,7 +238,9 @@ void UISkillHub::UpdateInput(const GameUiSnapshot& snapshot,
     }
 
     // --- Available skills grid (click -> drag start) ---
-    const auto& allSkills = SkillRegistry::Get().GetAllSkills();
+    // 网格只渲染过滤后模型的一页（当前内容单页可容纳）；绘图与交互都按同一
+    // 模型下标遍历，避免与注册表全量下标混用。
+    const auto [pageBegin, pageEnd] = m_paint.availableSkills.PageRange(0);
     float gridStartX = startX + 50.0f * scaleFactor;
     float gridStartY = slotsStartY + slotSize + 50.0f * scaleFactor;
     float gridW = panelW - 100.0f * scaleFactor;
@@ -236,8 +248,12 @@ void UISkillHub::UpdateInput(const GameUiSnapshot& snapshot,
     int row = 0;
     float gridSize = 64.0f * scaleFactor;
 
-    for (const auto& [id, skill] : allSkills) {
-        (void)skill;
+    for (std::size_t index = pageBegin; index < pageEnd; ++index) {
+        const SkillData* skill = m_paint.availableSkills.At(index);
+        if (skill == nullptr) {
+            continue;
+        }
+        const uint32_t id = skill->id;
         float gx = gridStartX + static_cast<float>(col) * (gridSize + slotPadding);
         float gy = gridStartY + static_cast<float>(row) * (gridSize + slotPadding);
         Rectangle skillRect_Logic = {gx / scaleFactor, gy / scaleFactor,
@@ -504,14 +520,33 @@ void UISkillHub::PaintCanvas(UiRect nativeBounds) {
                                    (dest_Phys.y + dest_Phys.height * 0.5f) / scale - 10,
                                    16, GRAY, alpha);
         } else {
-            // Assigned skills: Draw Icon
+            // Assigned skills: Draw Icon (placeholder: element plate + glyph).
             const auto* skill = SkillRegistry::Get().GetSkill(skillId);
-            if (skill && skill->icon_id != 0) {
-                Texture2D icon = AssetLoadingSystem::GetTexture(skill->icon_id);
+            if (skill != nullptr) {
+                Texture2D icon = {0};
+                if (skill->icon_id != 0) {
+                    icon = AssetLoadingSystem::GetTexture(skill->icon_id);
+                }
                 Rectangle iconDest = {dest_Phys.x + 4 * scale, dest_Phys.y + 4 * scale,
                                       dest_Phys.width - 8 * scale, dest_Phys.height - 8 * scale};
-                DrawTexturePro(icon, {0, 0, (float)icon.width, (float)icon.height},
-                               iconDest, {0, 0}, 0.0f, Fade(WHITE, alpha));
+                if (icon.id != 0) {
+                    DrawTexturePro(icon, {0, 0, (float)icon.width, (float)icon.height},
+                                   iconDest, {0, 0}, 0.0f, Fade(WHITE, alpha));
+                } else {
+                    const ui::SkillIconFallback iconPlate =
+                        ui::MakeSkillIconFallback(*skill);
+                    DrawRectangleRec(iconDest,
+                                     Fade(Color{iconPlate.plate.r, iconPlate.plate.g,
+                                                iconPlate.plate.b, iconPlate.plate.a},
+                                          alpha));
+                    if (iconPlate.glyph[0] != '\0') {
+                        UISystem::DrawTextUI(
+                            iconPlate.glyph.data(),
+                            slotRect_Logic.x + slotRect_Logic.width * 0.5f - 10.0f,
+                            slotRect_Logic.y + slotRect_Logic.height * 0.5f - 12.0f,
+                            26, WHITE, alpha);
+                    }
+                }
             }
         }
     }
@@ -521,14 +556,42 @@ void UISkillHub::PaintCanvas(UiRect nativeBounds) {
     float gridStartY = slotsStartY + slotSize + 50.0f * scaleFactor;
     float gridW = panelW - 100.0f * scaleFactor;
 
+    // 专精槽中为无专属天赋树的通用主动技时，在网格标题行右侧展示说明卡，
+    // 不进入空白天赋树视图。
+    const bool noTreeHintVisible =
+        m_noTreeHintSkillId != NoMoreDay::INVALID_SKILL_ID &&
+        std::any_of(m_paint.slots.begin(), m_paint.slots.end(),
+                    [this](const NoMoreDay::ui::GameUiSpecializedSlotView& slot) {
+                        return slot.skillId == m_noTreeHintSkillId;
+                    });
+    if (noTreeHintVisible) {
+        const float hintW = 430.0f * scaleFactor;
+        const float hintH = 26.0f * scaleFactor;
+        const Rectangle hintRect = {gridStartX + gridW - hintW,
+                                    gridStartY - 40.0f * scaleFactor, hintW,
+                                    hintH};
+        DrawRectangleRec(hintRect, Fade(BLACK, 0.65f * alpha));
+        DrawRectangleLinesEx(hintRect, 1.0f * scaleFactor, Fade(GOLD, alpha));
+        UISystem::DrawTextUI(
+            "通用主动技：享受专精槽等级加成，无专属天赋树",
+            hintRect.x + 10.0f * scaleFactor, hintRect.y + 5.0f * scaleFactor,
+            13, LIGHTGRAY, alpha);
+    }
+
     UISystem::DrawTextUI("可用技能", gridStartX, gridStartY - 30, 24, LIGHTGRAY, alpha);
 
-    const auto& allSkills = SkillRegistry::Get().GetAllSkills();
+    // 网格只渲染过滤后模型的一页；交互阶段使用同一模型与同一页区间。
+    const auto [pageBegin, pageEnd] = m_paint.availableSkills.PageRange(0);
     int col = 0;
     int row = 0;
     float gridSize = 64.0f * scaleFactor;
 
-    for (const auto& [id, skill] : allSkills) {
+    for (std::size_t index = pageBegin; index < pageEnd; ++index) {
+        const SkillData* skill = m_paint.availableSkills.At(index);
+        if (skill == nullptr) {
+            continue;
+        }
+        const uint32_t id = skill->id;
         float x = gridStartX + static_cast<float>(col) * (gridSize + slotPadding);
         float y = gridStartY + static_cast<float>(row) * (gridSize + slotPadding);
         Rectangle skillRect_Logic = {x / scaleFactor, y / scaleFactor,
@@ -561,17 +624,34 @@ void UISkillHub::PaintCanvas(UiRect nativeBounds) {
 
         // Draw Skill Icon
         Texture2D icon = {0};
-        if (skill.icon_id != 0) icon = AssetLoadingSystem::GetTexture(skill.icon_id);
+        if (skill->icon_id != 0) icon = AssetLoadingSystem::GetTexture(skill->icon_id);
 
+        const float iconAlpha = isSpecialized ? 0.5f
+                               : (signatureLocked ? 0.25f : 1.0f);
         if (icon.id != 0) {
             Rectangle iconDest = {dest_Phys.x + 4 * scale, dest_Phys.y + 4 * scale,
                                   dest_Phys.width - 8 * scale, dest_Phys.height - 8 * scale};
-            float iconAlpha = isSpecialized ? 0.5f
-                             : (signatureLocked ? 0.25f : 1.0f);
             DrawTexturePro(icon, {0, 0, (float)icon.width, (float)icon.height},
                            iconDest, {0, 0}, 0.0f, Fade(WHITE, iconAlpha * alpha));
         } else {
-            UISystem::DrawTextUI(skill.name_key.c_str(), x, y + 10, 14, WHITE, alpha);
+            // 图标缺失兜底：元素色底板 + 名称首字，与热键栏和选择菜单一致。
+            const ui::SkillIconFallback iconPlate =
+                ui::MakeSkillIconFallback(*skill);
+            const Rectangle plateRect = {dest_Phys.x + 4 * scale,
+                                         dest_Phys.y + 4 * scale,
+                                         dest_Phys.width - 8 * scale,
+                                         dest_Phys.height - 8 * scale};
+            DrawRectangleRec(
+                plateRect,
+                Fade(Color{iconPlate.plate.r, iconPlate.plate.g, iconPlate.plate.b,
+                           iconPlate.plate.a},
+                     iconAlpha * alpha));
+            if (iconPlate.glyph[0] != '\0') {
+                UISystem::DrawTextUI(iconPlate.glyph.data(),
+                                     x + gridSize * 0.5f - 8.0f,
+                                     y + gridSize * 0.5f - 10.0f, 24, WHITE,
+                                     iconAlpha * alpha);
+            }
         }
 
         if (signatureLocked) {

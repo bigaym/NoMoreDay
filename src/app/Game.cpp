@@ -24,6 +24,7 @@
 #include "game/foundation/data/BuffRegistry.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/SkillScrollRegistry.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/foundation/registry/GroupRegistry.hpp"
 #include "game/application/states/GameplayState.hpp"
@@ -264,6 +265,12 @@ void Game::init() {
           "assets/data/aux_skills.json")) {
     LOG_CRITICAL("Aux skill table load failed (assets/data/aux_skills.json)");
     throw std::runtime_error("Aux skill table load failed");
+  }
+  // 城镇训练师学习卷轴表：商店价格与展示文案的唯一来源，缺失或非法必须阻断启动。
+  if (!NoMoreDay::data::SkillScrollRegistry::Get().LoadFromJson(
+          "assets/data/skill_scrolls.json")) {
+    LOG_CRITICAL("Skill scroll table load failed (assets/data/skill_scrolls.json)");
+    throw std::runtime_error("Skill scroll table load failed");
   }
   // 状态技能表为正式数据，缺失或解析失败必须阻断启动，与进阶层保持一致。
   if (!std::filesystem::exists("assets/data/status_skills.json") ||

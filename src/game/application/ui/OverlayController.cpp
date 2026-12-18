@@ -2,6 +2,7 @@
 #include "game/application/ui/GameUiHost.hpp"
 #include "game/application/ui/GameUiIntent.hpp"
 #include "game/application/ui/GameUiSnapshot.hpp"
+#include "game/application/ui/SkillIconFallback.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiResourceIds.hpp"
@@ -81,6 +82,10 @@ void OverlayController::OpenSkillContextMenu(int skillSlot) {
   m_contextMenuPos = UISystem::GetMousePositionLogic();
   m_contextMenuItem = entt::null;
   m_isContextFromInventory = false;
+  // 打开时重建一次过滤后的技能视图模型（仅可装备主动技），后续交互与绘制
+  // 都以该模型下标为准，派生技能不会出现在可分配列表里。
+  m_skillMenuModel.Rebuild(SkillRegistry::Get());
+  m_skillHoverIndex = -1;
 }
 
 void OverlayController::CloseContextMenu() {
@@ -377,12 +382,13 @@ void OverlayController::UpdateContextMenuInteraction(
   const Vector2 mouse = UISystem::GetMousePositionLogic();
 
   if (m_isSkillContext) {
-    // Skill assignment menu: every registered skill (id != 0) is a row.
-    // The layout math must stay in sync with PaintContextMenu.
+    // Skill assignment menu: rows come from the filtered view model (equipable
+    // active skills only); the layout math must stay in sync with
+    // PaintContextMenu.
     constexpr float kMenuW = 220.0f;
     constexpr float kBtnH = 40.0f;
-    const auto& allSkills = SkillRegistry::Get().GetAllSkills();
-    const float menuH = static_cast<float>(allSkills.size()) * kBtnH + 20.0f;
+    const float menuH =
+        static_cast<float>(m_skillMenuModel.Size()) * kBtnH + 20.0f;
     const UiVec2 logicalSize = viewport.LogicalSize();
 
     float sx = m_contextMenuPos.x;
@@ -398,15 +404,16 @@ void OverlayController::UpdateContextMenuInteraction(
 
     m_skillHoverIndex = -1;
     float curSY = sy + 10.0f;
-    int index = 0;
-    for (const auto& [id, skill] : allSkills) {
-      if (id == 0) {
+    const std::size_t entryCount = m_skillMenuModel.Size();
+    for (std::size_t index = 0; index < entryCount; ++index) {
+      const SkillData* skill = m_skillMenuModel.At(index);
+      if (skill == nullptr) {
         continue;
       }
       const UiRect entry{{sx + 5.0f, curSY}, {kMenuW - 10.0f, kBtnH}};
       if (mouse.x >= entry.origin.x && mouse.x <= entry.Right() &&
           mouse.y >= entry.origin.y && mouse.y <= entry.Bottom()) {
-        m_skillHoverIndex = index;
+        m_skillHoverIndex = static_cast<int>(index);
         if (IsMouseButtonReleased(MOUSE_LEFT_BUTTON)) {
           // R8: the hotbar assignment routes through the command handler as a
           // SkillAssign intent (was the R6 transitional direct write of
@@ -420,21 +427,20 @@ void OverlayController::UpdateContextMenuInteraction(
             GameUiIntent intent;
             intent.sourceNode = kInvalidUiId;
             intent.kind = GameUiIntentKind::SkillAssign;
-            intent.payload.skillId = id;
+            intent.payload.skillId = skill->id;
             intent.payload.skillTarget =
                 static_cast<std::uint8_t>(GameUiSkillTarget::Hotbar);
             intent.payload.sourceSlot = m_contextSourceSkillSlot;
             m_uiHost->EnqueueIntent(std::move(intent));
             LOG_INFO("Assigned skill {} to hotbar slot {} via context menu "
                      "(intent)",
-                     id, m_contextSourceSkillSlot);
+                     skill->id, m_contextSourceSkillSlot);
           }
           CloseContextMenu();
         }
         break;
       }
       curSY += kBtnH;
-      ++index;
     }
 
     // Click outside the menu closes it (legacy: LMB press outside).
@@ -643,34 +649,53 @@ void OverlayController::PaintContextMenu(UiDrawList& drawList,
                   UiVec2{box.Right(), box.origin.y},
                   ToUiColor(Fade(GOLD, 1.0f)), 2.0f);
 
-    const auto& allSkills = SkillRegistry::Get().GetAllSkills();
+    // 行数据来自过滤后的视图模型，顺序与交互阶段一致（同一模型，无逐帧重建）。
+    const std::size_t entryCount = m_skillMenuModel.Size();
     float curSY = box.origin.y + 10.0f;
-    int index = 0;
-    for (const auto& [id, skill] : allSkills) {
-      if (id == 0) {
+    if (entryCount == 0) {
+      drawList.Text(UiDrawLayer::Modal, m_rootNodeId, "无可用技能",
+                    UiVec2{box.origin.x + 15.0f, box.origin.y + 14.0f}, 16.0f,
+                    ToUiColor(Fade(theme.textSecondary, 1.0f)),
+                    kGlobalFontResourceId);
+    }
+    for (std::size_t index = 0; index < entryCount; ++index) {
+      const SkillData* skill = m_skillMenuModel.At(index);
+      if (skill == nullptr) {
         continue;
       }
       const UiRect entry{{box.origin.x + 5.0f, curSY},
                          {box.size.x - 10.0f, m_skillEntryHeight}};
-      if (index == m_skillHoverIndex) {
+      if (static_cast<int>(index) == m_skillHoverIndex) {
         drawList.FillRect(UiDrawLayer::Modal, m_rootNodeId, entry,
                           ToUiColor(Fade(theme.buttonHover, 0.5f)));
       }
       // Icon (identity-mapped asset id, registered by the host at Initialize).
-      if (skill.icon_id != 0) {
-        const float iconSize = 32.0f;
-        drawList.Image(UiDrawLayer::Modal, m_rootNodeId,
-                       UiRect{{box.origin.x + 10.0f,
-                               entry.origin.y + (m_skillEntryHeight - iconSize) * 0.5f},
-                              {iconSize, iconSize}},
-                       skill.icon_id, UiColor{255, 255, 255, 255});
+      const float iconSize = 32.0f;
+      const UiRect iconRect{
+          {box.origin.x + 10.0f,
+           entry.origin.y + (m_skillEntryHeight - iconSize) * 0.5f},
+          {iconSize, iconSize}};
+      if (skill->icon_id != 0) {
+        drawList.Image(UiDrawLayer::Modal, m_rootNodeId, iconRect,
+                       skill->icon_id, UiColor{255, 255, 255, 255});
+      } else {
+        // 无图标资源时用元素色底板 + 名称首字兜底，避免行内出现空白。
+        const SkillIconFallback iconPlate = MakeSkillIconFallback(*skill);
+        drawList.FillRect(UiDrawLayer::Modal, m_rootNodeId, iconRect,
+                          iconPlate.plate);
+        if (iconPlate.glyph[0] != '\0') {
+          drawList.Text(UiDrawLayer::Modal, m_rootNodeId, iconPlate.glyph.data(),
+                        UiVec2{iconRect.origin.x + iconSize * 0.5f,
+                               iconRect.origin.y + iconSize * 0.5f - 9.0f},
+                        16.0f, UiColor{255, 255, 255, 255},
+                        kGlobalFontResourceId, UiTextAlign::Center);
+        }
       }
-      drawList.Text(UiDrawLayer::Modal, m_rootNodeId, skill.name_key.c_str(),
+      drawList.Text(UiDrawLayer::Modal, m_rootNodeId, skill->name_key.c_str(),
                     UiVec2{box.origin.x + 15.0f + 32.0f,
                            entry.origin.y + (m_skillEntryHeight - 18.0f) * 0.5f},
                     18.0f, UiColor{255, 255, 255, 255}, kGlobalFontResourceId);
       curSY += m_skillEntryHeight;
-      ++index;
     }
     return;
   }

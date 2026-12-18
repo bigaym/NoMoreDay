@@ -29,6 +29,7 @@
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/systems/skill/components/PersistentFieldComponents.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/components/vfx/HoloBladeComponent.hpp"
@@ -206,6 +207,29 @@ void GameplayRenderAdapter::ExecuteScenePass(render::GameplayRenderFrame &frame)
 
     DrawText(label, static_cast<int>(pos.x), static_cast<int>(pos.y) - 20, 20,
              WHITE);
+    if (m_hasPlayer) {
+      const float dx = pos.x - m_playerPos.x;
+      const float dy = pos.y - m_playerPos.y;
+      if (dx * dx + dy * dy < 100.0f * 100.0f) {
+        DrawText("Press E", static_cast<int>(pos.x),
+                 static_cast<int>(pos.y) - 45, 24, YELLOW);
+      }
+    }
+  }
+
+  // 技能训练师占位体：与仓库同一套临时几何渲染，靠近时提示 E 打开商店。
+  auto trainerView =
+      frame.registry.view<const Position,
+                          const NoMoreDay::SkillTrainerPlaceholderRender>();
+  for (auto entity : trainerView) {
+    const auto &pos = trainerView.get<Position>(entity);
+    const auto &render =
+        trainerView.get<NoMoreDay::SkillTrainerPlaceholderRender>(entity);
+    DrawRectangle(static_cast<int>(pos.x), static_cast<int>(pos.y),
+                  static_cast<int>(render.WIDTH), static_cast<int>(render.HEIGHT),
+                  render.color);
+    DrawText("Skill Trainer", static_cast<int>(pos.x),
+             static_cast<int>(pos.y) - 20, 20, WHITE);
     if (m_hasPlayer) {
       const float dx = pos.x - m_playerPos.x;
       const float dy = pos.y - m_playerPos.y;

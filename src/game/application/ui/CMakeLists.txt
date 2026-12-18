@@ -22,6 +22,7 @@ add_library(NoMoreDayGameUi STATIC
     GameUiCommandHandler_Crafting.cpp
     GameUiCommandHandler_Item.cpp
     GameUiCommandHandler_SkillAstrolabe.cpp
+    GameUiCommandHandler_SkillShop.cpp
     GameUiCommandHandler_Stash.cpp
     GameUiHost.cpp
     GameUiSnapshotBuilder.cpp
@@ -32,6 +33,8 @@ add_library(NoMoreDayGameUi STATIC
     PlayerHUD.cpp
     PlayerHudController.cpp
     SkillHotbarController.cpp
+    SkillHubViewModel.cpp
+    SkillIconFallback.cpp
     SkillTreeController.cpp
     SwordIntentWidget.cpp
     TooltipController.cpp
@@ -44,6 +47,7 @@ add_library(NoMoreDayGameUi STATIC
     UISkillHub.cpp
     UISkillSpecRenderer.cpp
     UISkillTalentTree.cpp
+    UISkillShopController.cpp
     UIStashController.cpp
     UISystem.cpp
     UiDrawList.cpp

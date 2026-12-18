@@ -163,6 +163,9 @@ struct GameUiPlayerSnapshot {
   // Summon status (HUD).
   bool hasSummon = false;
   std::uint32_t summonCount = 0;
+  // 训练场试用状态（HUD 提示；trial 技能数用于文案）。
+  bool skillTrialActive = false;
+  std::int32_t skillTrialSkillCount = 0;
   // R5: player world position (minimap marker + monster hover anchors).
   bool hasWorldPosition = false;
   float worldX = 0.0f;
@@ -394,6 +397,8 @@ struct GameUiBuffView {
 struct GameUiLearnedSkillView {
   std::uint32_t skillId = kInvalidSkillId;
   std::int32_t level = 0;
+  // 拓展主动技能是否已由装备解锁；主动/专精槽技能恒为 true。
+  bool unlocked = true;
 };
 
 // R8: one specialized (talent) skill slot with its allocation summary. The
@@ -432,6 +437,8 @@ struct GameUiSkillExcludedNodes {
 struct GameUiSkillTreeView {
   std::int32_t availableSkillPoints = 0;
   std::vector<GameUiLearnedSkillView> skills;
+  // 拓展主动技能（1000-1999）单独暴露，避免污染主技能树 1-12 的已学列表。
+  std::vector<GameUiLearnedSkillView> auxSkills;
   // R8: talent-point budget + specialized slots + mastery hub state.
   std::int32_t availableTalentPoints = 0;
   std::array<GameUiSpecializedSlotView, 5> specializedSlots{};
@@ -493,6 +500,29 @@ struct GameUiMinimapView {
 };
 
 // Aggregated frame-scoped read model handed to the UI each Update.
+// Stage 5.2: one scroll row of the town skill-trainer shop. Display strings are
+// copied from the scroll table by the builder (fixed-size cache, panel never
+// touches the registry or the data table).
+struct GameUiSkillShopEntryView {
+  std::uint32_t scrollId = 0;
+  std::uint32_t skillId = kInvalidSkillId;
+  std::uint32_t iconId = 0;
+  std::int32_t price = 0;
+  bool owned = false;      // 已持久解锁，不可再购买
+  bool affordable = false; // 当前金币足够且未拥有
+  std::array<char, 64> name{};
+  std::array<char, 160> description{};
+};
+
+// Stage 5.2: trainer shop view. `open` mirrors the player's shop session
+// component (set by OpenSkillShop / cleared by CloseSkillShop or leaving range).
+struct GameUiSkillShopView {
+  bool open = false;
+  std::uint64_t trainerDomainId = kInvalidDomainId;
+  std::int32_t gold = 0;
+  std::vector<GameUiSkillShopEntryView> entries;
+};
+
 struct GameUiSnapshot {
   std::uint64_t revision = 0; // Incremented by the builder on every Build.
   GameUiPlayerSnapshot player;
@@ -508,6 +538,8 @@ struct GameUiSnapshot {
   GameUiSkillBarView skillBar;
   GameUiSkillTreeView skillTree;
   GameUiAstrolabeView astrolabe;
+  // Stage 5.2: skill trainer scroll shop (10 rows, bounded by the table).
+  GameUiSkillShopView skillShop;
   GameUiTooltipView tooltip;
   // R5: minimap view (player/enemy world positions live on player/monsters;
   // this carries the zone/kill/portal data the minimap needs).

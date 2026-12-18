@@ -93,6 +93,9 @@ public:
   [[nodiscard]] UiId NodeId() const noexcept;
 
 private:
+  // 当前选中的技能是否拥有可渲染的专属天赋树。
+  [[nodiscard]] bool SelectionHasTree() const;
+
   UiRuntime& m_runtime;
   UiId m_rootNodeId = kInvalidUiId;
   bool m_visible = false;

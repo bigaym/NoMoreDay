@@ -161,6 +161,15 @@ void PlayerHudController::Update(const GameUiSnapshot& snapshot, int fps,
                 static_cast<int>(player.mana),
                 static_cast<int>(player.maxMana));
 
+  // 训练场试用提示（试用期间 HUD 顶部常驻）。
+  m_skillTrialActive = player.skillTrialActive;
+  m_trialText[0] = '\0';
+  if (m_skillTrialActive) {
+    std::snprintf(m_trialText.data(), m_trialText.size(),
+                  "Skill Trial: %d skills unlocked (training dummy zone)",
+                  static_cast<int>(player.skillTrialSkillCount));
+  }
+
   // Bar metrics (resolved here, painted in Paint without touching the data).
   m_hpPct = player.maxHealth > 0.0f
                 ? std::clamp(player.health / player.maxHealth, 0.0f, 1.0f)
@@ -306,6 +315,13 @@ void PlayerHudController::Paint(UiDrawList& drawList,
   }
   drawList.Text(UiDrawLayer::Hud, kPlayerHudNode, m_fpsText.data(),
                 {10.0f, 10.0f}, 20.0f, fpsColor, kGlobalFontResourceId);
+
+  if (m_skillTrialActive && m_trialText[0] != '\0') {
+    drawList.Text(UiDrawLayer::Hud, kPlayerHudNode, m_trialText.data(),
+                  {UI_REF_WIDTH * 0.5f, 14.0f}, 20.0f,
+                  UiColor{245, 205, 90, 255}, kGlobalFontResourceId,
+                  UiTextAlign::Center);
+  }
 
   // HP bar background + fill + border.
   const float hpRightX = hotbarLeft - margin;

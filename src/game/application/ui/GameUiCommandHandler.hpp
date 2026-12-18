@@ -155,6 +155,18 @@ private:
                                        const GameUiIntentPayload& payload) const;
 
   // World interaction domain.
+  // 技能训练师商店（Stage 5.2）：打开/关闭只改玩家身上的商店会话；
+  // 购买经 SkillShopService 复核会话、距离、金币与未拥有后扣款并持久解锁
+  // （payload.skillId = 拓展主动技能 id）。
+  template <typename Registry>
+  GameUiResult ExecuteOpenSkillShop(Registry& registry,
+                                    const GameUiIntentPayload& payload) const;
+  template <typename Registry>
+  GameUiResult ExecuteCloseSkillShop(Registry& registry,
+                                     const GameUiIntentPayload& payload) const;
+  template <typename Registry>
+  GameUiResult ExecutePurchaseSkillScroll(
+      Registry& registry, const GameUiIntentPayload& payload) const;
   // Toggles the town training dummy on/off via the shared UntargetableComponent
   // mechanic. Disabling applies permanent untargetability (suppressing EnemyTag,
   // the universal combat/AI/health-bar gate) so the dummy still renders and can

@@ -16,6 +16,7 @@
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/SkillUnlockService.hpp"
 #include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/item/ItemFactory.hpp"
@@ -84,7 +85,8 @@ bool IsValidTimedStatus(const TimedSkillStatusSaveData &entry) {
 
 bool AreCapabilityRegistriesLoadedForSave(const CharacterSaveData &data) {
   const bool hasNewFields =
-      !data.persistent_cooldowns.empty() || !data.timed_skill_statuses.empty();
+      !data.persistent_cooldowns.empty() || !data.timed_skill_statuses.empty() ||
+      !data.unlocked_aux_skills.empty();
   if (!hasNewFields) {
     // 旧版 v4 存档不含新增字段，不强制要求注册表已加载，保持兼容。
     return true;
@@ -106,6 +108,8 @@ Affix MakeSideDataAffix(const ItemSideTableData *side) {
   if (side != nullptr) {
     affix.modifier_record_ids = side->modifier_record_ids;
     affix.status_skill_ids = side->status_skill_ids;
+    // 存储轨与 ECS 轨统一使用 INVALID_SKILL_ID 表示未授予，直接透传。
+    affix.granted_active_skill_id = side->granted_active_skill_id;
   }
   return affix;
 }
@@ -172,7 +176,8 @@ entt::entity ProjectStoredEquipmentItem(entt::registry &registry,
     item.affixes.push_back(affix);
   }
   if (side != nullptr && (!side->modifier_record_ids.empty() ||
-                          !side->status_skill_ids.empty())) {
+                          !side->status_skill_ids.empty() ||
+                          side->hasGrantedActiveSkill())) {
     item.affixes.push_back(MakeSideDataAffix(side));
   }
   if (side != nullptr) {
@@ -257,7 +262,9 @@ nlohmann::json SaveManager::BuildProgressionJson(const CharacterSaveData &charDa
       {"astrolabe", charData.astrolabe},
       {"combatHistory", charData.combatHistory},
       {"persistent_cooldowns", charData.persistent_cooldowns},
-      {"timed_skill_statuses", charData.timed_skill_statuses}
+      {"timed_skill_statuses", charData.timed_skill_statuses},
+      {"unlocked_aux_skills",
+       SortedUniqueUnlockedAuxSkillIds(charData.unlocked_aux_skills)}
   };
   if (charData.blade_mastery.has_value()) {
     progJson["blade_mastery"] = charData.blade_mastery.value();
@@ -288,6 +295,12 @@ CharacterSaveData SaveManager::ParseProgressionJson(const nlohmann::json &progJs
   if (progJson.contains("timed_skill_statuses")) {
     charData.timed_skill_statuses =
         progJson["timed_skill_statuses"].get<std::vector<TimedSkillStatusSaveData>>();
+  }
+  if (progJson.contains("unlocked_aux_skills")) {
+    charData.unlocked_aux_skills = SortedUniqueUnlockedAuxSkillIds(
+        progJson["unlocked_aux_skills"].get<std::vector<uint32_t>>());
+  } else {
+    charData.unlocked_aux_skills.clear();
   }
   if (progJson.contains("blade_mastery")) {
     charData.blade_mastery = progJson["blade_mastery"].get<BladeMasteryComponent>();
@@ -408,6 +421,15 @@ CharacterSaveData SaveManager::createSnapshot(entt::registry &registry) {
     }
   }
 
+  // 已解锁拓展主动技能：只写持久集合（购买/卷轴/读档），装备授予由装备重建，
+  // 不进入存档，避免穿脱装备把临时授予固化。
+  if (const auto *unlocked =
+          SkillUnlockService::GetPersistentUnlockedAuxSkills(registry,
+                                                             playerEntity)) {
+    data.unlocked_aux_skills = *unlocked;
+  }
+  SkillUnlockService::MarkPersistentClean(registry, playerEntity);
+
   // Header
   data.header.name = "玩家0";
   if (const auto *playerName = registry.try_get<PlayerName>(playerEntity);
@@ -501,6 +523,10 @@ void SaveManager::restoreFromSnapshot(entt::registry &registry,
 
   // Skills & Astrolabe
   registry.emplace<ActiveSkillsComponent>(player, data.skills);
+  // 先注入存档的持久解锁集合，随后按恢复后的装备重算并集，保证购买/卷轴解锁
+  // 不会因穿脱装备或读档丢失。
+  SkillUnlockService::SetPersistentUnlockedAuxSkills(
+      registry, player, data.unlocked_aux_skills);
 
   auto &runtime = registry.emplace<SkillContractRuntimeComponent>(player);
   runtime.version = data.skill_contract_runtime.version;
@@ -600,6 +626,8 @@ void SaveManager::restoreFromSnapshot(entt::registry &registry,
   } else {
     LOG_INFO("SaveManager: save without capability data, skip capability rebuild.");
   }
+  // 恢复后的装备是解锁集合的唯一来源；未穿戴装备时清空，避免旧档残留临时授予。
+  (void)SkillUnlockService::RebuildFromEquipment(registry, player);
   registry.get_or_emplace<StatsDirty>(player);
 
   LOG_INFO("SaveManager: Character restored from snapshot.");
@@ -612,6 +640,17 @@ void CollectStatusSkillIdsFromAffixes(const std::vector<Affix> &affixes,
   for (const auto &affix : affixes) {
     out.insert(out.end(), affix.status_skill_ids.begin(),
                affix.status_skill_ids.end());
+  }
+}
+
+// 汇总词缀上的主动技能授予 ID；同一装备应只授予一个主动技能，多值仅保留首个并告警。
+void CollectGrantedActiveSkillIdsFromAffixes(const std::vector<Affix> &affixes,
+                                             std::vector<uint32_t> &out) {
+  for (const auto &affix : affixes) {
+    if (affix.HasGrantedActiveSkill() &&
+        IsAuxActiveSkillId(affix.granted_active_skill_id)) {
+      out.push_back(affix.granted_active_skill_id);
+    }
   }
 }
 
@@ -643,8 +682,11 @@ void SyncEquippedStatusSkillIdsToStorage(entt::registry &registry,
       if (item == nullptr) {
         continue;
       }
-      std::vector<uint32_t> ids;
-      CollectStatusSkillIdsFromAffixes(item->affixes, ids);
+      std::vector<uint32_t> statusIds;
+      CollectStatusSkillIdsFromAffixes(item->affixes, statusIds);
+      std::vector<uint32_t> grantedIds;
+      CollectGrantedActiveSkillIdsFromAffixes(item->implicits, grantedIds);
+      CollectGrantedActiveSkillIdsFromAffixes(item->affixes, grantedIds);
       for (const entt::entity runeEntity : item->sockets) {
         if (runeEntity == entt::null) {
           continue;
@@ -653,32 +695,45 @@ void SyncEquippedStatusSkillIdsToStorage(entt::registry &registry,
         if (rune == nullptr) {
           continue;
         }
-        CollectStatusSkillIdsFromAffixes(rune->weaponEffects, ids);
-        CollectStatusSkillIdsFromAffixes(rune->jewelryEffects, ids);
-        CollectStatusSkillIdsFromAffixes(rune->armorEffects, ids);
+        CollectStatusSkillIdsFromAffixes(rune->weaponEffects, statusIds);
+        CollectStatusSkillIdsFromAffixes(rune->jewelryEffects, statusIds);
+        CollectStatusSkillIdsFromAffixes(rune->armorEffects, statusIds);
+        CollectGrantedActiveSkillIdsFromAffixes(rune->weaponEffects, grantedIds);
+        CollectGrantedActiveSkillIdsFromAffixes(rune->jewelryEffects, grantedIds);
+        CollectGrantedActiveSkillIdsFromAffixes(rune->armorEffects, grantedIds);
       }
-      if (ids.empty()) {
-        continue;
-      }
-      std::vector<uint32_t> merged;
-      if (const ItemSideTableData *existing = store.getSideTable(handle)) {
-        merged = existing->status_skill_ids;
-      }
-      merged.insert(merged.end(), ids.begin(), ids.end());
-      std::vector<uint32_t> normalized =
-          NormalizeStatusSkillIds(merged, "SaveManager.Equipment");
-      if (normalized.empty()) {
+      if (statusIds.empty() && grantedIds.empty()) {
         continue;
       }
       ItemSideTableData side;
       if (const ItemSideTableData *existing = store.getSideTable(handle)) {
         side = *existing;
       }
-      if (side.status_skill_ids == normalized) {
-        continue;
+      bool changed = false;
+      if (!statusIds.empty()) {
+        std::vector<uint32_t> merged = side.status_skill_ids;
+        merged.insert(merged.end(), statusIds.begin(), statusIds.end());
+        std::vector<uint32_t> normalized =
+            NormalizeStatusSkillIds(merged, "SaveManager.Equipment");
+        if (!normalized.empty() && side.status_skill_ids != normalized) {
+          side.status_skill_ids = std::move(normalized);
+          changed = true;
+        }
       }
-      side.status_skill_ids = std::move(normalized);
-      store.setSideTable(handle, std::move(side));
+      if (!grantedIds.empty()) {
+        if (grantedIds.size() > 1) {
+          LOG_WARN("SaveManager: item handle {} has multiple granted active "
+                   "skills, keeping first id {}",
+                   handle.index, grantedIds.front());
+        }
+        if (side.granted_active_skill_id != grantedIds.front()) {
+          side.granted_active_skill_id = grantedIds.front();
+          changed = true;
+        }
+      }
+      if (changed) {
+        store.setSideTable(handle, std::move(side));
+      }
     }
   }
 }

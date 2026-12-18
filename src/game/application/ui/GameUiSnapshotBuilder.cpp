@@ -18,6 +18,7 @@
 #include "game/foundation/components/AIComponent.hpp" // EnemyTag
 #include "game/foundation/components/Buff.hpp"         // ActiveEffectsComponent
 #include "game/foundation/components/Common.hpp"       // PlayerTag, HealthComponent, Position
+#include "game/foundation/components/AuxSkillUnlockComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
@@ -30,6 +31,8 @@
 #include "game/foundation/components/SkillDefs.hpp"   // ActiveSkillsComponent, BladeResourceComponent, SummonComponent
 #include "game/foundation/components/SkillPointAccess.hpp" // 统一技能节点读点 helper
 #include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/components/SkillTrialComponent.hpp"
+#include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/components/Stats.hpp" // CombatStats, PrimaryStats
 #include "game/foundation/components/WorldState.hpp" // ActiveDimensionalState (registry ctx)
@@ -39,6 +42,8 @@
 #include "game/foundation/data/BladeMasteryRegistry.hpp" // mastery card source
 #include "game/foundation/data/MonsterAffixRegistry.hpp" // MonsterAffixComponent
 #include "game/foundation/data/SkillRegistry.hpp"    // read-side skill table
+#include "game/foundation/data/SkillScrollRegistry.hpp" // 训练师卷轴商店数据表
+#include "game/foundation/data/SkillUnlockService.hpp"  // 持久解锁判定
 #include "game/foundation/data/StatusSkillRegistry.hpp" // read-side status skill table
 #include "game/systems/item/SharedStash.hpp" // Shared stash tab source (R7)
 #include "game/systems/item/StashSystem.hpp" // nextUnlockCost authority (R7)
@@ -347,6 +352,12 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
       playerSnap.hasWorldPosition = true;
       playerSnap.worldX = position->x;
       playerSnap.worldY = position->y;
+    }
+    if (const auto* trial =
+            registry.template try_get<SkillTrialComponent>(player)) {
+      playerSnap.skillTrialActive = true;
+      playerSnap.skillTrialSkillCount =
+          static_cast<std::int32_t>(trial->trial_skill_ids.size());
     }
     // R6: player avatar texture id for the character panel paint path.
     if (const auto* sprite =
@@ -862,7 +873,8 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
       // Learned skills: specialized slots first (in slot order), then active
       // slot skills not already present; deduplicated by skill id.
       std::unordered_set<std::uint32_t> seenSkills;
-      const auto addLearned = [&](std::uint32_t skillId, int level) {
+      const auto addLearned = [&](std::uint32_t skillId, int level,
+                                  bool unlocked = true) {
         if (skillId == INVALID_SKILL_ID || skillId == 0 ||
             !seenSkills.insert(skillId).second) {
           return;
@@ -870,6 +882,7 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
         GameUiLearnedSkillView learned;
         learned.skillId = skillId;
         learned.level = level;
+        learned.unlocked = unlocked;
         snapshot.skillTree.skills.push_back(learned);
       };
       for (std::size_t i = 0; i < active->specialized_slots.size(); ++i) {
@@ -897,6 +910,39 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
       }
       for (const auto& slot : active->slots) {
         addLearned(slot.id, 1);
+      }
+
+      // 拓展主动技能：已解锁项在前，未解锁项保留锁定态供面板置灰显示。
+      // 写入独立的 auxSkills 列表，主技能树 skills 仅保留 1-12 主动/专精技能。
+      std::unordered_set<std::uint32_t> seenAuxSkills;
+      const auto addAuxLearned = [&](std::uint32_t skillId, bool unlocked) {
+        if (skillId == INVALID_SKILL_ID || skillId == 0 ||
+            !seenAuxSkills.insert(skillId).second) {
+          return;
+        }
+        GameUiLearnedSkillView learned;
+        learned.skillId = skillId;
+        learned.level = 1;
+        learned.unlocked = unlocked;
+        snapshot.skillTree.auxSkills.push_back(learned);
+      };
+      std::unordered_set<std::uint32_t> unlockedAuxSkills;
+      if (const auto* unlocks =
+              registry.try_get<AuxSkillUnlockComponent>(player)) {
+        for (const std::uint32_t skillId : unlocks->unlocked_skill_ids) {
+          if (IsAuxActiveSkillId(skillId)) {
+            unlockedAuxSkills.insert(skillId);
+            addAuxLearned(skillId, true);
+          }
+        }
+      }
+      for (const auto& [skillId, skillData] :
+           SkillRegistry::Get().GetAllSkills()) {
+        (void)skillData;
+        if (IsAuxActiveSkillId(skillId) &&
+            unlockedAuxSkills.find(skillId) == unlockedAuxSkills.end()) {
+          addAuxLearned(skillId, false);
+        }
       }
 
       // R8: talent-point budget for the tree interaction (the panel spends
@@ -998,6 +1044,41 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
       view.nodePoints.reserve(astro->nodePoints.size());
       for (const auto& [nodeId, points] : astro->nodePoints) {
         view.nodePoints.emplace_back(nodeId, static_cast<std::int32_t>(points));
+      }
+    }
+
+    // Stage 5.2: 训练师卷轴商店视图。金币来自背包；条目来自卷轴数据表，
+    // 已拥有按持久解锁判定，可购买 = 未拥有且金币足够。
+    if (const auto* inventory =
+            registry.template try_get<const InventoryComponent>(player)) {
+      snapshot.skillShop.gold = inventory->gold;
+    }
+    if (const auto* session =
+            registry.template try_get<const SkillShopSessionComponent>(player)) {
+      snapshot.skillShop.open = session->open;
+      if (session->open) {
+        snapshot.skillShop.trainerDomainId = ToDomainId(session->trainer);
+      }
+    }
+    {
+      const auto& scrolls =
+          NoMoreDay::data::SkillScrollRegistry::Get().GetAllScrolls();
+      snapshot.skillShop.entries.reserve(scrolls.size());
+      for (const auto& scroll : scrolls) {
+        GameUiSkillShopEntryView entry;
+        entry.scrollId = scroll.id;
+        entry.skillId = scroll.skill_id;
+        entry.iconId = scroll.icon_id;
+        entry.price = scroll.price;
+        entry.owned = SkillUnlockService::HasPersistentAuxSkill(
+            registry, player, scroll.skill_id);
+        entry.affordable =
+            !entry.owned && snapshot.skillShop.gold >= entry.price;
+        std::snprintf(entry.name.data(), entry.name.size(), "%s",
+                      scroll.name_key.c_str());
+        std::snprintf(entry.description.data(), entry.description.size(), "%s",
+                      scroll.desc_key.c_str());
+        snapshot.skillShop.entries.push_back(std::move(entry));
       }
     }
   }

@@ -74,6 +74,12 @@ enum class GameUiIntentKind : std::uint8_t {
   AstrolabeTakeVow,         // Take the irreversible profession vow.
   // World interaction.
   ToggleTrainingDummy, // Toggle the town training dummy enable/disable.
+  // Skill trainer shop (Stage 5.2). Open/Close only change the player's shop
+  // session; PurchaseSkillScroll re-validates trainer/distance/gold in the
+  // command handler (payload.skillId = purchased aux skill id).
+  OpenSkillShop,
+  CloseSkillShop,
+  PurchaseSkillScroll,
   Count,
 };
 
@@ -180,6 +186,9 @@ enum class GameUiResultCode : std::uint8_t {
   NotEquipped,
   CraftingFailure,
   MaterialMissing,
+  // Stage 5.2 skill shop failures (keep clear per-reason codes for the panel).
+  AlreadyOwned,
+  NotEnoughGold,
 };
 
 // Outcome of executing an intent. Notifications carry a user-facing message

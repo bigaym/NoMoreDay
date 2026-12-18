@@ -4,6 +4,7 @@
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/foundation/components/Common.hpp"
+#include "game/foundation/data/SkillRegistry.hpp"
 
 #include <algorithm>
 
@@ -114,10 +115,21 @@ bool SkillTreeController::IsInGameplay() const noexcept {
   return m_inGameplay;
 }
 
+// 选择不可渲染天赋树的技能（数据驱动通用主动技）时回到技能中心，避免空白天赋树。
+bool SkillTreeController::SelectionHasTree() const {
+  return m_selectedSkillId != NoMoreDay::INVALID_SKILL_ID &&
+         SkillRegistry::HasSpecializationTree(m_selectedSkillId);
+}
+
 void SkillTreeController::Update(const GameUiSnapshot& snapshot,
                                  const UiInputFrame& input) {
   if (!m_visible) {
     return;
+  }
+  if (m_selectedSkillId != NoMoreDay::INVALID_SKILL_ID &&
+      !SelectionHasTree()) {
+    m_selectedSkillId = NoMoreDay::INVALID_SKILL_ID;
+    m_hub.ResetSelection();
   }
   if (m_selectedSkillId == NoMoreDay::INVALID_SKILL_ID) {
     if (m_hub.SelectedSkillId() != NoMoreDay::INVALID_SKILL_ID) {
@@ -141,7 +153,7 @@ void SkillTreeController::Paint(UiDrawList& drawList, const UiViewport& viewport
   if (!m_visible) {
     return;
   }
-  if (m_selectedSkillId == NoMoreDay::INVALID_SKILL_ID) {
+  if (m_selectedSkillId == NoMoreDay::INVALID_SKILL_ID || !SelectionHasTree()) {
     m_hub.Paint(drawList, viewport, snapshot, m_alpha);
   } else {
     m_tree.Paint(drawList, viewport, m_selectedSkillId, m_alpha);

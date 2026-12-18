@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/application/ui/SkillHubViewModel.hpp"
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRuntime.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
@@ -202,6 +203,8 @@ private:
   UiRect m_skillMenuRect{};
   float m_skillEntryHeight = 40.0f;
   int m_skillHoverIndex = -1;
+  // 技能选择菜单的过滤后视图模型：打开菜单时重建一次，交互与绘制共同索引。
+  SkillHubViewModel m_skillMenuModel;
 
   // Quantity popup state.
   bool m_quantityVisible = false;

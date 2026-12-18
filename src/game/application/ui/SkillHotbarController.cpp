@@ -2,6 +2,7 @@
 
 #include "core/logging/Logger.hpp"
 #include "game/application/ui/GameUiHost.hpp"
+#include "game/application/ui/SkillIconFallback.hpp"
 #include "game/application/ui/UICommon.hpp"
 #include "game/application/ui/UiResourceIds.hpp"
 #include "game/application/ui/UIRenderer.hpp"
@@ -36,26 +37,6 @@ inline constexpr UiColor kBuffBorderRed{200, 40, 40, 255};
 inline constexpr UiColor kBuffRingGreen{0, 255, 0, 102};
 inline constexpr UiColor kBuffRingYellow{255, 255, 0, 102};
 
-// 图标缺省时取名称首个 UTF-8 字符作为占位文字（有界拷贝，缓存不持有快照指针）。
-void CopyFirstUtf8Glyph(const char* name, std::array<char, 8>& out) {
-  out.fill('\0');
-  if (name == nullptr || name[0] == '\0') {
-    return;
-  }
-  const auto lead = static_cast<unsigned char>(name[0]);
-  std::size_t glyphLen = 1;
-  if ((lead & 0xE0u) == 0xC0u) {
-    glyphLen = 2;
-  } else if ((lead & 0xF0u) == 0xE0u) {
-    glyphLen = 3;
-  } else if ((lead & 0xF8u) == 0xF0u) {
-    glyphLen = 4;
-  }
-  for (std::size_t i = 0;
-       i < glyphLen && name[i] != '\0' && i + 1 < out.size(); ++i) {
-    out[i] = name[i];
-  }
-}
 } // namespace
 
 SkillHotbarController::SkillHotbarController(UiRuntime& runtime,
@@ -167,7 +148,7 @@ void SkillHotbarController::CacheFromSnapshot(const GameUiSnapshot& snapshot) {
     buff.stacks = buffView.stacks;
     buff.isDebuff = buffView.isDebuff;
     if (buff.iconAssetId == 0) {
-      CopyFirstUtf8Glyph(buffView.name.data(), buff.iconText);
+      ui::CopyFirstUtf8Glyph(buffView.name.data(), buff.iconText);
     }
     if (buffView.duration > 0.0f) {
       buff.ratio =
