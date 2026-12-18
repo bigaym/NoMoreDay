@@ -18,6 +18,7 @@
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
+#include "game/systems/skill/SkillManaSpend.hpp"
 #include "game/systems/skill/behaviors/BeamChannelShared.hpp"
 #include "engine/render/GPUData.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
@@ -35,6 +36,8 @@ namespace NoMoreDay {
 namespace {
 constexpr uint32_t kMindBladeSkillId = 7u;
 constexpr float kMindBladeBaseDamage = 30.0f; // skills.json 技能7 base_damage
+// 弹幕弹体的存活时长；视觉事件持续时间与该实际存活时长保持一致。
+constexpr float kBarrageProjectileLifeTime = 1.0f;
 
 // 查询实体在某技能专精树上某节点的已分配点数；未分配返回 0
 int GetSkillPoint(entt::registry &registry, entt::entity entity, uint32_t skill_id,
@@ -475,7 +478,8 @@ bool UpdateMindBladeBeam(entt::registry &registry, systems::SpatialHashGrid &gri
       const float blinkCost = mech.GetFloat(7u, 734u, "blink_mana_cost", 30.0f);
       if (!stats || stats->mana >= blinkCost) {
         if (stats) {
-          stats->mana -= blinkCost;
+          (void)systems::SpendManaAndEmit(registry, caster, stats->mana, blinkCost,
+                                         7u, beam.trigger_depth);
           (void)registry.get_or_emplace<StatsDirty>(caster);
         }
         Vector2 dir = Vector2Subtract(beam.interrupt_target, {pos.x, pos.y});
@@ -787,9 +791,20 @@ bool UpdateMindBladeBeam(entt::registry &registry, systems::SpatialHashGrid &gri
         finish();
         return true;
       }
-      stats->mana -= manaCost;
+      (void)systems::SpendManaAndEmit(registry, caster, stats->mana, manaCost,
+                                     beam.skill_id, beam.trigger_depth);
       (void)registry.get_or_emplace<StatsDirty>(caster);
     }
+  }
+
+  // 固定周期结算点：每个 tick 周期只发一次 OnChannelTick，tick_index 单调递增。
+  ++beam.tick_index;
+  {
+    CombatEvent tickEvent = CombatEventFactory::CreateChannelTick(
+        caster, beam.skill_id, beam.damage_tags,
+        static_cast<int>(beam.tick_index));
+    tickEvent.trigger_depth = beam.trigger_depth;
+    CombatEventDispatcher::Dispatch(registry, tickEvent);
   }
 
   // 751/752/775 等命中节点在 711 蓄力期间不触发（无 tick 命中）
@@ -805,6 +820,25 @@ bool UpdateMindBladeBeam(entt::registry &registry, systems::SpatialHashGrid &gri
     if (!registry.any_of<EnemyTag>(e) || registry.any_of<KilledTag>(e)) return;
     applyHit(e, ep, baseDamage, isolated, cutPos, true);
   });
+
+  // 主撕裂 tick 结算后提交一次视觉事件：半径取实际撕裂半径，
+  // 持续时间取本次引导的剩余时长，即该光束在运行时的真实剩余生命周期。
+  {
+    const float remainingChannel =
+        std::max(0.0f, beam.max_channel_time - beam.current_channel_time);
+    if (remainingChannel > 0.0f) {
+      SkillVfxEvent mindBladeVfx{};
+      mindBladeVfx.skillId = beam.skill_id != 0 ? beam.skill_id : kMindBladeSkillId;
+      mindBladeVfx.castId = beam.cast_id;
+      mindBladeVfx.type = SkillVfxEventType::CastImpact;
+      mindBladeVfx.origin = {pos.x, pos.y};
+      mindBladeVfx.target = cutPos;
+      mindBladeVfx.intensity = 1.0f;
+      mindBladeVfx.radius = radius;
+      mindBladeVfx.duration = remainingChannel;
+      systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(mindBladeVfx);
+    }
+  }
 
   // 切割斩击 slashBody + 碎片粒子（迁移自旧 Part2 技能7 tick 命中）
   {
@@ -1091,6 +1125,16 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
 
       beam.tick_timer = std::max(0.05f, beam.tick_interval);
 
+      // 固定周期结算点：本 tick 的结算已完成，向上层通知一次跳事件。
+      ++beam.tick_index;
+      {
+        CombatEvent tickEvent = CombatEventFactory::CreateChannelTick(
+            entity, beam.skill_id, beam.damage_tags,
+            static_cast<int>(beam.tick_index));
+        tickEvent.trigger_depth = beam.trigger_depth;
+        CombatEventDispatcher::Dispatch(registry, tickEvent);
+      }
+
       if (beam.skill_id == 5) {
         // 持续引导每秒消耗 20 法力 (drain)；effective_mana_cost 为每秒法耗绝对值
         //（Baker 已对技能5 写入 20.0f，并将 500 减免/510 增耗乘入该值）
@@ -1105,7 +1149,8 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
             s_beam_to_remove.push_back(entity);
             continue;
           }
-          stats->mana -= mana_cost;
+          (void)systems::SpendManaAndEmit(registry, entity, stats->mana, mana_cost,
+                                         beam.skill_id, beam.trigger_depth);
           (void)registry.get_or_emplace<StatsDirty>(entity);
         }
       }
@@ -1232,7 +1277,7 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
           auto &proj = registry.emplace<Projectile>(proj_ent);
           proj.owner = entity;
           proj.cast_id = beam.cast_id;
-          proj.lifeTime = 1.0f;
+          proj.lifeTime = kBarrageProjectileLifeTime;
           proj.radius = proj_radius;
           proj.speed = finalSpeed;
           proj.pierce = true;
@@ -1285,6 +1330,19 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
           p.flags = 2;
           particleSys.Emit(p);
         }
+
+        // 本波齐射提交一次视觉事件：半径取本波实际生成的弹体碰撞半径，
+        // 持续时间取弹体存活时长；齐射是瞬时事件，视觉生命周期由弹体承载。
+        SkillVfxEvent barrageVfx{};
+        barrageVfx.skillId = barrageSkillId;
+        barrageVfx.castId = beam.cast_id;
+        barrageVfx.type = SkillVfxEventType::CastImpact;
+        barrageVfx.origin = {pos.x, pos.y};
+        barrageVfx.target = targetPos;
+        barrageVfx.intensity = 1.0f;
+        barrageVfx.radius = proj_radius;
+        barrageVfx.duration = kBarrageProjectileLifeTime;
+        systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(barrageVfx);
       } else if (beam.mode == BeamChannelMode::ContinuousLaser && beam.skill_id != kMindBladeSkillId) {
         const auto *stats = registry.try_get<CombatStats>(entity);
         // 命中回调可能修改组件池，先快照光束参数再遍历敌人。
@@ -1341,6 +1399,23 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
             }
           }
         });
+
+        // 每个伤害 tick 提交一次光束视觉事件：半径取本 tick 实际扫描半径，
+        // 持续时间取本次引导的剩余时长（总时长减去已引导时长），即光束的真实剩余生命周期。
+        const float laserRemaining =
+            std::max(0.0f, beam.max_channel_time - beam.current_channel_time);
+        if (beam.skill_id != 0 && laserRemaining > 0.0f) {
+          SkillVfxEvent laserVfx{};
+          laserVfx.skillId = beam.skill_id;
+          laserVfx.castId = beam.cast_id;
+          laserVfx.type = SkillVfxEventType::CastImpact;
+          laserVfx.origin = {pos.x, pos.y};
+          laserVfx.target = targetPos;
+          laserVfx.intensity = 1.0f;
+          laserVfx.radius = scanRadius;
+          laserVfx.duration = laserRemaining;
+          systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(laserVfx);
+        }
       }
     }
   }

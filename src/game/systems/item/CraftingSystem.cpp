@@ -298,6 +298,11 @@ CraftingResult CraftingSystem::unsocketRune(entt::registry &registry,
   entt::entity runeEntity = item.sockets[socketIndex];
   item.sockets[socketIndex] = entt::null;
 
+  // 破坏符文之语时回收其词缀与状态技能；移除任一符文都会清除残留的符文之语加成
+  if (item.activeRunewordId != 0) {
+    RunewordSystem::removeRuneword(item);
+  }
+
   LOG_INFO("打造插槽: 从物品 '{}' 的第 {} 个插槽移除符文", item.name,
            socketIndex);
 
@@ -344,9 +349,15 @@ CraftingResult CraftingSystem::fuseLegendary(entt::registry &registry,
     return CraftingResult::NoPotential;
   }
 
-  // Fodder: 4 affixes
-  if (fodder->affixes.size() != 4) {
-    LOG_WARN("Fusion: Fodder item '{}' must have exactly 4 affixes.",
+  // Fodder: 4 条普通词缀；传奇词缀由掉落/打造额外附加，不占用这 4 个名额
+  int ordinaryAffixCount = 0;
+  for (const auto &affix : fodder->affixes) {
+    if (!ItemFactory::IsLegendaryAffixType(affix.type)) {
+      ++ordinaryAffixCount;
+    }
+  }
+  if (ordinaryAffixCount != 4) {
+    LOG_WARN("Fusion: Fodder item '{}' must have exactly 4 ordinary affixes.",
              fodder->name);
     return CraftingResult::Failure;
   }
@@ -367,9 +378,16 @@ CraftingResult CraftingSystem::fuseLegendary(entt::registry &registry,
     return CraftingResult::Failure;
   }
 
-  // Selected index
-  if (selectedAffixIndex < 0 || selectedAffixIndex >= 4) {
+  // Selected index：只能选普通词缀，传奇词缀作为本体能力保留
+  if (selectedAffixIndex < 0 ||
+      selectedAffixIndex >= static_cast<int>(fodder->affixes.size())) {
     LOG_ERROR("Fusion: Invalid selected affix index {}", selectedAffixIndex);
+    return CraftingResult::Failure;
+  }
+  if (ItemFactory::IsLegendaryAffixType(
+          fodder->affixes[selectedAffixIndex].type)) {
+    LOG_ERROR("Fusion: Affix index {} points to a legendary affix",
+              selectedAffixIndex);
     return CraftingResult::Failure;
   }
 
@@ -380,9 +398,12 @@ CraftingResult CraftingSystem::fuseLegendary(entt::registry &registry,
   int lp = base->legendaryPotential;
   if (lp > 1) {
     std::vector<int> available;
-    for (int i = 0; i < 4; ++i) {
-      if (i != selectedAffixIndex)
-        available.push_back(i);
+    for (int i = 0; i < static_cast<int>(fodder->affixes.size()); ++i) {
+      if (i == selectedAffixIndex)
+        continue;
+      if (ItemFactory::IsLegendaryAffixType(fodder->affixes[i].type))
+        continue;
+      available.push_back(i);
     }
 
     // Randomly pick lp - 1
@@ -403,11 +424,32 @@ CraftingResult CraftingSystem::fuseLegendary(entt::registry &registry,
              inherited.tier);
   }
 
+  // 4. 保留素材自带的传奇词缀（含 status_skill_ids 与 UMR 记录）；
+  //    基础物品已有同类型时跳过，避免状态技重复授予
+  for (const auto &affix : fodder->affixes) {
+    if (!ItemFactory::IsLegendaryAffixType(affix.type))
+      continue;
+
+    bool duplicate = false;
+    for (const auto &existing : base->affixes) {
+      if (existing.type == affix.type) {
+        duplicate = true;
+        break;
+      }
+    }
+    if (duplicate)
+      continue;
+
+    base->affixes.push_back(affix);
+    LOG_INFO("Fusion: Kept legendary affix '{}' [T{}]",
+             GetAffixDescription(affix, false), affix.tier);
+  }
+
   base->rarity = Rarity::Ancient;
   base->name = "Ancient " + base->name; // Simple prefix
   base->legendaryPotential = 0;         // Consumed
 
-  // 4. Consumption
+  // 5. Consumption
   std::string resultName = base->name;
 
   // Consume catalyst safely

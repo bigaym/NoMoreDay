@@ -7,12 +7,19 @@
 #include "game/foundation/components/LabelCacheComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp" // ADDED THIS LINE
 #include "game/foundation/components/MaterialBankComponent.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/data/SkillUnlockService.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
+#include "game/systems/item/SkillScrollItem.hpp"
+#include "game/systems/skill/SkillShopService.hpp"
 #include "game/foundation/components/MapFragmentComponent.hpp" // ADDED THIS LINE
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
+#include "game/contracts/CombatEvents.hpp"
 #include <cmath>
 #include <limits>
 #include <algorithm>
+#include <array>
 #include <map>
 #include <vector>
 #include "game/foundation/SharedContext.hpp"
@@ -40,6 +47,62 @@ Color GetFallbackItemColor(const ItemComponent &itemData)
     default:
         return YELLOW;
     }
+}
+
+// 读取槽位上的物品组件；实体非法或缺少 ItemComponent 时返回 nullptr。
+const ItemComponent *TryGetEquippedItem(entt::registry &registry,
+                                        const EquipmentComponent &equipment,
+                                        EquipmentSlot slot)
+{
+    const entt::entity entity = equipment.get(slot);
+    if (!registry.valid(entity))
+        return nullptr;
+    return registry.try_get<ItemComponent>(entity);
+}
+
+// 3051 泰坦之握：专长或激活状态任一存在，即把双手武器视为单手武器。
+bool HasTitanGripEquipHook(entt::registry &registry, entt::entity character)
+{
+    if (registry.all_of<TitanGripTrait>(character))
+        return true;
+    if (const auto *statuses = registry.try_get<SkillStatusComponent>(character))
+        return HasActiveStatusFlag(*statuses, StatusFlags::TitanGrip);
+    return false;
+}
+
+// 主副手组合合法性：无泰坦之握时双手武器只能占主手，副手槽不接受双手武器，
+// 且主手双手武器不得与任何副手物品共存；泰坦之握生效时双手按单手处理。
+bool IsHandCombinationLegal(const ItemComponent *mainHand,
+                            const ItemComponent *offHand, bool hasTitanGrip)
+{
+    if (hasTitanGrip)
+        return true;
+    if (offHand != nullptr && offHand->isTwoHanded)
+        return false;
+    if (mainHand != nullptr && mainHand->isTwoHanded && offHand != nullptr)
+        return false;
+    return true;
+}
+
+// 预演“卸下指定槽位后”的主副手组合；非手部槽位不会改变组合，直接视为合法。
+bool IsHandCombinationLegalAfterUnequip(entt::registry &registry,
+                                        const EquipmentComponent &equipment,
+                                        entt::entity character,
+                                        EquipmentSlot slot)
+{
+    if (slot != EquipmentSlot::MainHand && slot != EquipmentSlot::OffHand)
+        return true;
+
+    const ItemComponent *mainHand =
+        (slot == EquipmentSlot::MainHand)
+            ? nullptr
+            : TryGetEquippedItem(registry, equipment, EquipmentSlot::MainHand);
+    const ItemComponent *offHand =
+        (slot == EquipmentSlot::OffHand)
+            ? nullptr
+            : TryGetEquippedItem(registry, equipment, EquipmentSlot::OffHand);
+    return IsHandCombinationLegal(mainHand, offHand,
+                                  HasTitanGripEquipHook(registry, character));
 }
 
 }
@@ -388,7 +451,7 @@ bool InventorySystem::equipItem(entt::registry &registry, entt::entity character
         }
     }
 
-    bool hasTitanGrip = registry.all_of<TitanGripTrait>(character);
+    const bool hasTitanGrip = HasTitanGripEquipHook(registry, character);
     auto slotValidation = NoMoreDay::ItemEquipValidationService::ValidateAndResolveSlot(
         *equipment, *itemComp, targetSlot, hasTitanGrip);
     if (!slotValidation.canEquip) {
@@ -398,28 +461,72 @@ bool InventorySystem::equipItem(entt::registry &registry, entt::entity character
     }
     EquipmentSlot slot = slotValidation.resolvedSlot;
 
-    // --- 双手武器逻辑 ---
-    // 1. 如果装备的是双手武器 (主手)，必须先卸下副手物品 (除非有 Titan's Grip)
-    if (slot == EquipmentSlot::MainHand && itemComp->isTwoHanded && !hasTitanGrip) {
-        if (registry.valid(equipment->get(EquipmentSlot::OffHand))) {
-            if (!unequipItem(registry, character, EquipmentSlot::OffHand)) {
-                LOG_WARN("背包: 无法装备双手武器 - 副手卸下失败 (背包已满?)");
-                return false;
-            }
+    // 主副手互斥：装备后的主副手不得同时出现双手武器，也不得让主手双手武器与
+    // 副手物品共存。冲突时直接拒绝，不隐式卸下副手，避免物品位置被动改变。
+    if (slot == EquipmentSlot::MainHand || slot == EquipmentSlot::OffHand) {
+        const ItemComponent *mainHandComp =
+            (slot == EquipmentSlot::MainHand)
+                ? itemComp
+                : TryGetEquippedItem(registry, *equipment,
+                                     EquipmentSlot::MainHand);
+        const ItemComponent *offHandComp =
+            (slot == EquipmentSlot::OffHand)
+                ? itemComp
+                : TryGetEquippedItem(registry, *equipment,
+                                     EquipmentSlot::OffHand);
+        if (!IsHandCombinationLegal(mainHandComp, offHandComp, hasTitanGrip)) {
+            LOG_WARN("背包: 无法装备 '{}' - 主副手组合非法 (双手武器只能占主手且与副手互斥)",
+                     itemComp->name);
+            return false;
         }
     }
-    // 2. 如果装备的是副手物品，必须检查主手是否为双手武器 (除非有 Titan's Grip)
-    if (slot == EquipmentSlot::OffHand) {
-        entt::entity mhItem = equipment->get(EquipmentSlot::MainHand);
-        if (registry.valid(mhItem)) {
-            auto* mhComp = registry.try_get<ItemComponent>(mhItem);
-            if (mhComp && mhComp->isTwoHanded && !hasTitanGrip) {
-                if (!unequipItem(registry, character, EquipmentSlot::MainHand)) {
-                    LOG_WARN("背包: 无法装备副手 - 双手武器卸下失败 (背包已满?)");
-                    return false;
-                }
+
+    // 3055 一代宗师：传奇唯一装备限制默认 1 件；激活后放宽到 2 件（额外传奇位 +1）。
+    // 判定按“同一传奇基底”计数，交换当前槽位不重复计入。
+    if (itemComp->rarity == Rarity::Legendary) {
+        bool hasGrandmaster = false;
+        if (const auto *statuses = registry.try_get<SkillStatusComponent>(character)) {
+            hasGrandmaster = HasActiveStatusFlag(*statuses, StatusFlags::Grandmaster);
+        }
+        const uint32_t uniqueKey = itemComp->baseId != 0 ? itemComp->baseId
+                                                        : itemComp->id;
+        int equippedCopies = 0;
+        for (uint8_t i = 0; i < static_cast<uint8_t>(EquipmentSlot::Count); ++i) {
+            const auto equippedSlot = static_cast<EquipmentSlot>(i);
+            if (equippedSlot == slot) {
+                continue;
+            }
+            const entt::entity equipped = equipment->get(equippedSlot);
+            if (!registry.valid(equipped)) {
+                continue;
+            }
+            const auto *equippedComp = registry.try_get<ItemComponent>(equipped);
+            if (equippedComp == nullptr ||
+                equippedComp->rarity != Rarity::Legendary) {
+                continue;
+            }
+            const uint32_t equippedKey = equippedComp->baseId != 0
+                                             ? equippedComp->baseId
+                                             : equippedComp->id;
+            if (equippedKey == uniqueKey) {
+                ++equippedCopies;
             }
         }
+        const int maxCopies = hasGrandmaster ? 2 : 1;
+        if (equippedCopies >= maxCopies) {
+            LOG_WARN("背包: 传奇唯一装备 '{}' 已达上限 {}（宗师状态: {}）",
+                     itemComp->name, maxCopies, hasGrandmaster);
+            return false;
+        }
+    }
+
+    // 交换装备会先卸下旧件并回收快捷栏；记录快照，待新件落位后恢复仍受授予的槽位。
+    std::array<SkillSlot, SkillConstants::MAX_SKILL_SLOTS> hotbarBefore{};
+    const bool hasHotbarBefore =
+        registry.all_of<ActiveSkillsComponent>(character);
+    if (hasHotbarBefore)
+    {
+        hotbarBefore = registry.get<ActiveSkillsComponent>(character).slots;
     }
 
     // 检查槽位是否被占用
@@ -447,6 +554,27 @@ bool InventorySystem::equipItem(entt::registry &registry, entt::entity character
 
     // 设置到槽位
     equipment->set(slot, item);
+
+    // 装备变化后按当前装备重算授予的拓展主动技能。
+    (void)SkillUnlockService::RebuildFromEquipment(registry, character);
+
+    // 若交换后的新装备仍授予原快捷栏技能，恢复被临时回收的槽位。
+    if (hasHotbarBefore)
+    {
+        if (auto *active = registry.try_get<ActiveSkillsComponent>(character))
+        {
+            for (size_t i = 0; i < hotbarBefore.size(); ++i)
+            {
+                const uint32_t savedId = hotbarBefore[i].id;
+                if (active->slots[i].id == INVALID_SKILL_ID &&
+                    SkillUnlockService::IsValidAuxSkillId(savedId) &&
+                    SkillUnlockService::HasAuxSkill(registry, character, savedId))
+                {
+                    active->slots[i] = hotbarBefore[i];
+                }
+            }
+        }
+    }
 
     // 核心修复：标记属性需要重新烘焙
     (void)registry.get_or_emplace<StatsDirty>(character);
@@ -491,8 +619,49 @@ bool InventorySystem::unequipItem(entt::registry &registry, entt::entity charact
         return false;
     }
 
+    // 卸下手部装备前重新校验主副手组合：例如副手遗留双手武器时，
+    // 卸下主手后仍会保留非法组合，因此直接拒绝本次卸下。
+    if (!IsHandCombinationLegalAfterUnequip(registry, *equipment, character, slot))
+    {
+        LOG_WARN("背包: 无法卸下槽位 {} 的物品 - 卸下后主副手组合非法", (int)slot);
+        return false;
+    }
+
+    // 记录待卸下装备可能授予的拓展主动技能，用于回收快捷栏槽位。
+    const std::vector<uint32_t> grantedByItem =
+        SkillUnlockService::CollectItemGrantedSkills(registry, item);
+
     // 从槽位中移除
     equipment->set(slot, entt::null);
+
+    // 卸下后按剩余装备重算授予的拓展主动技能。
+    (void)SkillUnlockService::RebuildFromEquipment(registry, character);
+
+    // 设计 :246：仅当技能不再由其他已穿戴装备授予（且不在解锁集合）时，
+    // 把对应快捷栏槽位重置为 INVALID_SKILL_ID。
+    if (!grantedByItem.empty()) {
+        if (auto *active = registry.try_get<ActiveSkillsComponent>(character))
+        {
+            for (const uint32_t skillId : grantedByItem)
+            {
+                if (SkillUnlockService::HasAuxSkill(registry, character, skillId))
+                {
+                    continue;
+                }
+                for (auto &activeSlot : active->slots)
+                {
+                    if (activeSlot.id == skillId)
+                    {
+                        activeSlot.id = INVALID_SKILL_ID;
+                        activeSlot.cooldown = 0.0f;
+                        activeSlot.current_charges = 0;
+                        LOG_INFO("背包: 角色 {} 的快捷栏技能 {} 因卸装回收",
+                                 (uint32_t)character, skillId);
+                    }
+                }
+            }
+        }
+    }
 
     // 添加到背包
     // 寻找第一个空槽位
@@ -527,6 +696,41 @@ bool InventorySystem::useItem(entt::registry& registry, entt::entity character, 
 
     // 只有消耗品可以“使用”
     if (itemComp->type != ItemType::Consumable) return false;
+
+    // 学习卷轴：未持久解锁则解锁技能；已解锁则折算金币。失败不消耗。
+    if (const auto* scroll = ResolveSkillScrollData(*itemComp); scroll != nullptr) {
+        const uint32_t skill_id = scroll->skill_id;
+        bool applied = false;
+        if (SkillUnlockService::HasPersistentAuxSkill(registry, character, skill_id)) {
+            const int32_t refund =
+                NoMoreDay::systems::SkillShopService::RefundDuplicateSkillScroll(
+                    registry, character, skill_id);
+            applied = refund > 0;
+            if (applied) {
+                LOG_INFO("重复卷轴 '{}' 折算为 {} 金币。", itemComp->name, refund);
+            }
+        } else {
+            applied =
+                SkillUnlockService::GrantPersistentAuxSkill(registry, character, skill_id);
+            if (applied) {
+                LOG_INFO("使用卷轴 '{}'，解锁拓展技能 {}。", itemComp->name, skill_id);
+            }
+        }
+        if (!applied) {
+            return false;
+        }
+
+        if (itemComp->quantity > 1) {
+            itemComp->quantity--;
+        } else {
+            auto it = std::find(inv->items.begin(), inv->items.end(), item);
+            if (it != inv->items.end()) {
+                *it = entt::null;
+            }
+            registry.destroy(item);
+        }
+        return true;
+    }
 
     // 检查药水全局冷却
     if (inv->potionCooldown > 0.0f) {
@@ -802,11 +1006,19 @@ bool InventorySystem::moveEquippedItemToInventorySlot(entt::registry &registry, 
         // Rollback
         inv->items[targetInventoryIndex] = itemInTarget;
         equip->set(sourceSlot, itemToUnequip);
+        (void)SkillUnlockService::RebuildFromEquipment(registry, character);
         return false;
     } else {
-        // Move to empty target slot
+        // Move to empty target slot: 先校验卸下后主副手组合仍然合法，
+        // 避免拖拽卸装绕过 unequipItem 的双手武器检查。
+        if (!IsHandCombinationLegalAfterUnequip(registry, *equip, character, sourceSlot))
+        {
+            LOG_WARN("背包: 无法移动槽位 {} 的装备 - 卸下后主副手组合非法", (int)sourceSlot);
+            return false;
+        }
         equip->set(sourceSlot, entt::null);
         inv->items[targetInventoryIndex] = itemToUnequip;
+        (void)SkillUnlockService::RebuildFromEquipment(registry, character);
         (void)registry.get_or_emplace<StatsDirty>(character);
         return true;
     }
@@ -1113,16 +1325,51 @@ bool InventorySystem::setItemLocked(entt::registry &registry, entt::entity chara
     return true;
 }
 
+namespace
+{
+// 拾荒者（3043）标记检查：实例或状态定义携带 Scavenger 均视为生效。
+bool PlayerHasScavenger(const entt::registry &registry, entt::entity player)
+{
+    const auto *statuses = registry.try_get<SkillStatusComponent>(player);
+    if (!statuses)
+    {
+        return false;
+    }
+    for (uint8_t i = 0; i < statuses->ClampedCount(); ++i)
+    {
+        const auto &inst = statuses->instances[i];
+        if (inst.stacks <= 0)
+        {
+            continue;
+        }
+        if (inst.HasFlag(StatusFlags::Scavenger))
+        {
+            return true;
+        }
+        const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+        if (def != nullptr && HasStatusFlag(def->status_flags, StatusFlags::Scavenger))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+} // namespace
+
 void InventorySystem::update(entt::registry &registry, float dt)
 {
     auto playerView = registry.view<PlayerTag, Position, InventoryComponent, CombatStats>();
     auto goldView = registry.view<GoldComponent, Position>();
+
+    // 拾荒者自动吸附半径：10m，项目世界单位 1m = 100。
+    constexpr float kScavengerPickupRange = 1000.0f;
 
     for (auto playerEntity : playerView)
     {
         const auto &playerPos = playerView.get<Position>(playerEntity);
         auto &inventory = playerView.get<InventoryComponent>(playerEntity);
         const auto &stats = playerView.get<CombatStats>(playerEntity);
+        const bool scavenger = PlayerHasScavenger(registry, playerEntity);
 
         // 更新药水冷却
         if (inventory.potionCooldown > 0.0f)
@@ -1138,6 +1385,10 @@ void InventorySystem::update(entt::registry &registry, float dt)
         // 初始吸附范围：如果属性中的范围较小，则使用默认的 150.0f，方便测试和调整
         using namespace NoMoreDay::Constants::Item;
         float pickupRange = (stats.pickup_range > MIN_EFFECTIVE_PICKUP_RANGE) ? stats.pickup_range : DEFAULT_PICKUP_RANGE;
+        if (scavenger)
+        {
+            pickupRange = std::max(pickupRange, kScavengerPickupRange);
+        }
         float pickupRangeSq = pickupRange * pickupRange;
 
         for (auto goldEntity : goldView)
@@ -1173,6 +1424,14 @@ void InventorySystem::update(entt::registry &registry, float dt)
                     registry.emplace<VisualEffect>(effect, vEffect);
 
                     LOG_DEBUG("InventorySystem: Picked up {} gold. Total: {}", goldComp.amount, inventory.gold);
+                    // 金币已入账、实体尚未销毁：此刻发拾取事件，仅正数金额有效。
+                    if (goldComp.amount > 0)
+                    {
+                        CombatEventDispatcher::Dispatch(
+                            registry, CombatEventFactory::CreateGoldPickup(
+                                          playerEntity,
+                                          static_cast<float>(goldComp.amount)));
+                    }
                     registry.destroy(goldEntity);
                     systems::LootGridSystem::MarkDirty();
                 }
@@ -1186,6 +1445,40 @@ void InventorySystem::update(entt::registry &registry, float dt)
 
                     goldPos.x += moveX;
                     goldPos.y += moveY;
+                }
+            }
+        }
+
+        if (scavenger)
+        {
+            // 仅吸附材料，装备与其他掉落物仍走原有拾取流程。
+            auto materialView = registry.view<ItemComponent, Position>();
+            for (auto materialEntity : materialView)
+            {
+                const auto &itemComp = materialView.get<ItemComponent>(materialEntity);
+                if (itemComp.type != ItemType::Material ||
+                    registry.any_of<MapFragmentComponent>(materialEntity))
+                {
+                    continue;
+                }
+                auto &itemPos = materialView.get<Position>(materialEntity);
+                const float dx = playerPos.x - itemPos.x;
+                const float dy = playerPos.y - itemPos.y;
+                const float distSq = dx * dx + dy * dy;
+                if (distSq >= pickupRangeSq)
+                {
+                    continue;
+                }
+                const float dist = std::sqrt(distSq);
+                if (dist < 15.0f)
+                {
+                    pickUpItem(registry, playerEntity, materialEntity);
+                }
+                else
+                {
+                    const float speed = 400.0f + (pickupRange - dist) * 8.0f;
+                    itemPos.x += (dx / dist) * speed * dt;
+                    itemPos.y += (dy / dist) * speed * dt;
                 }
             }
         }

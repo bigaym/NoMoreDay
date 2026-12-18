@@ -8,8 +8,10 @@
 #include "game/contracts/impl/ProcBudgetManager.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include <atomic>
 #include <algorithm>
 #include <fstream>
@@ -453,6 +455,11 @@ void AilmentRegistry::LoadBuiltins() {
   setContract(AilmentType::Slow, 1, RefreshPolicy::Refresh,
               OverwritePolicy::Strongest, 1.0f, DamagePoolPolicy::PerStack, 2.5f,
               Tag::None, BuffType::SpeedDown);
+  // 眩晕作为受管异常补全内建契约：不产生 tick 伤害（Tag::None），
+  // 仅用于 AilmentApplier 施加成功后发放 OnStun/OnApplyAilment 事件。
+  setContract(AilmentType::Stun, 1, RefreshPolicy::Refresh,
+              OverwritePolicy::Strongest, 1.0f, DamagePoolPolicy::PerStack, 1.0f,
+              Tag::None, BuffType::Stun);
 }
 
 std::optional<AilmentType> AilmentAdapter::TryMapLegacyBuff(
@@ -513,6 +520,8 @@ BuffType AilmentAdapter::ToLegacyBuffType(AilmentType ailment) {
     return BuffType::Freeze;
   case AilmentType::Shock:
     return BuffType::Shock;
+  case AilmentType::Stun:
+    return BuffType::Stun;
   case AilmentType::Chill:
   case AilmentType::Slow:
     return BuffType::SpeedDown;
@@ -623,6 +632,41 @@ void SyncAilmentSnapshot(entt::registry &registry, entt::entity target,
       DamageOrigin::AilmentTick);
 }
 
+// 汇总目标当前生效状态的异常免疫位。必须在真正施加前查询：
+// 拒绝路径不修改 ActiveEffects，避免“先施加后回滚”带来的事件与层数副作用。
+uint32_t GetAilmentImmunityMask(const entt::registry &registry,
+                                const entt::entity target) {
+  const auto *statuses = registry.try_get<SkillStatusComponent>(target);
+  if (statuses == nullptr) {
+    return 0;
+  }
+  uint32_t mask = 0;
+  for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+    const auto &inst = statuses->instances[i];
+    if (inst.stacks <= 0) {
+      continue;
+    }
+    const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+    if (def != nullptr) {
+      mask |= def->ailment_immunity_mask;
+    }
+  }
+  return mask;
+}
+
+bool IsAilmentImmune(const uint32_t mask, const AilmentType ailment) {
+  switch (ailment) {
+  case AilmentType::Stun:
+    return (mask & static_cast<uint32_t>(AilmentImmunityBit::Stun)) != 0;
+  case AilmentType::Freeze:
+    return (mask & static_cast<uint32_t>(AilmentImmunityBit::Freeze)) != 0;
+  case AilmentType::Slow:
+    return (mask & static_cast<uint32_t>(AilmentImmunityBit::Slow)) != 0;
+  default:
+    return false;
+  }
+}
+
 } // namespace
 
 bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
@@ -638,6 +682,12 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
         pt->params.transmuter_tag == Tag::Cold) {
       return false;
     }
+  }
+
+  // 3019 势不可挡等状态提供的硬免疫：拒绝发生在契约检查与任何施加副作用之前。
+  if (IsAilmentImmune(GetAilmentImmunityMask(registry, target),
+                      request.ailment)) {
+    return false;
   }
 
   auto &contracts = AilmentRegistry::Get();
@@ -679,6 +729,38 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
                 ailmentMagnitudeMultiplier);
   const uint8_t incomingStacks = std::max<uint8_t>(1, request.stacks);
 
+  // 施加成功的统一出口：免疫/无效/预算拒绝都会提前返回，走到这里说明异常已生效。
+  // 与 ProcEngine::kMaxProcTriggerDepth 对齐的深度门禁，避免事件驱动无限二次派生。
+  constexpr uint8_t kMaxEventTriggerDepth = 2;
+  const auto emitAppliedEvents = [&]() {
+    if (request.trigger_depth >= kMaxEventTriggerDepth) {
+      return;
+    }
+    CombatEvent applyEvent = CombatEventFactory::CreateApplyAilment(
+        request.source, target, request.ailment, duration);
+    applyEvent.skill_id =
+        static_cast<uint32_t>(std::max(0, request.source_skill_id));
+    applyEvent.trigger_depth = request.trigger_depth;
+    CombatEventDispatcher::Dispatch(registry, applyEvent);
+
+    // 受击方视角与施加方视角成对存在，监听方按 source/target 语义区分。
+    CombatEvent receiveEvent = CombatEventFactory::CreateReceiveAilment(
+        target, request.source, request.ailment);
+    receiveEvent.skill_id = applyEvent.skill_id;
+    receiveEvent.trigger_depth = request.trigger_depth;
+    CombatEventDispatcher::Dispatch(registry, receiveEvent);
+
+    // 眩晕事件保持防御语义：被晕者作为 source、施晕者作为 target，
+    // 与 ProcEngine::isDefensiveEvent 的判定方向一致。
+    if (request.ailment == AilmentType::Stun) {
+      CombatEvent stunEvent = CombatEventFactory::CreateOnStun(
+          target, request.source, duration);
+      stunEvent.skill_id = applyEvent.skill_id;
+      stunEvent.trigger_depth = request.trigger_depth;
+      CombatEventDispatcher::Dispatch(registry, stunEvent);
+    }
+  };
+
   if (contract->refresh_policy == RefreshPolicy::Independent) {
     if (matchingIndices.size() < contract->max_stacks) {
       const uint64_t instance = g_ailmentInstanceCounter.fetch_add(1);
@@ -688,6 +770,7 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
       activeEffects.effects.push_back(effect);
       SyncAilmentSnapshot(registry, target, activeEffects.effects.back(),
                           *contract, request.source);
+      emitAppliedEvents();
       return true;
     }
 
@@ -708,6 +791,7 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
       slot.ailment_type = AilmentTypeToStorage(request.ailment);
       slot.ailment_power = slot.tick_damage;
       SyncAilmentSnapshot(registry, target, slot, *contract, request.source);
+      emitAppliedEvents();
       return true;
     }
 
@@ -715,6 +799,7 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
         magnitude <= slot.tick_damage) {
       SetRefresh(slot, RefreshPolicy::Refresh, duration);
       SyncAilmentSnapshot(registry, target, slot, *contract, request.source);
+      emitAppliedEvents();
       return true;
     }
 
@@ -724,6 +809,7 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
     replacement.stacks = 1;
     slot = replacement;
     SyncAilmentSnapshot(registry, target, slot, *contract, request.source);
+    emitAppliedEvents();
     return true;
   }
 
@@ -734,6 +820,7 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
     activeEffects.effects.push_back(effect);
     SyncAilmentSnapshot(registry, target, activeEffects.effects.back(),
                         *contract, request.source);
+    emitAppliedEvents();
     return true;
   }
 
@@ -769,6 +856,7 @@ bool AilmentApplier::Apply(entt::registry &registry, entt::entity target,
                                       matchingIndices[i - 1]));
     }
   }
+  emitAppliedEvents();
   return true;
 }
 

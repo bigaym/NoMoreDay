@@ -63,6 +63,8 @@ void RunewordSystem::loadRunes(const std::string &path) {
         rJson.at("armor_mod").get_to(rune.armorMod);
       if (rJson.contains("shield_mod"))
         rJson.at("shield_mod").get_to(rune.shieldMod);
+      rune.status_skill_ids = ParseStatusSkillIdsField(
+          rJson, "runes.json:id=" + std::to_string(rune.id));
 
       s_runes[rune.id] = rune;
     }
@@ -130,6 +132,8 @@ void RunewordSystem::loadRunewords(const std::string &path) {
 
       if (rwJson.contains("stats"))
         rwJson.at("stats").get_to(rw.stats);
+      rw.status_skill_ids = ParseStatusSkillIdsField(
+          rwJson, "runewords.json:id=" + std::to_string(rw.id));
 
       s_runewords[rw.id] = rw;
     }
@@ -291,6 +295,17 @@ void RunewordSystem::applyRuneword(ItemComponent &item, uint32_t runewordId) {
       LOG_WARN("RunewordSystem: Unknown stat key '{}' in runeword '{}'", key,
                word.name);
     }
+  }
+
+  // 符文之语完成后的状态技能沿用普通词缀的授予与签名路径，tier=10 便于移除
+  if (!word.status_skill_ids.empty()) {
+    Affix statusAffix;
+    statusAffix.type = AffixType::Count;
+    statusAffix.value = 0.0f;
+    statusAffix.tier = 10;
+    statusAffix.isPrefix = true;
+    statusAffix.status_skill_ids = word.status_skill_ids;
+    item.affixes.push_back(std::move(statusAffix));
   }
 
   LOG_INFO("Applied Runeword: {} to item.", word.name);

@@ -7,9 +7,12 @@
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/components/ElementalHarmonyComponent.hpp"
+#include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/impl/CombatAntiMeta.hpp"
 #include "game/systems/combat/CombatConstants.hpp"
@@ -62,6 +65,94 @@ struct DefenseResolution {
 
 float ClampMoreToMultiplier(float more) {
   return std::max(0.0f, 1.0f + more);
+}
+
+constexpr uint32_t kMindBladeSkillId = 7u;
+constexpr float kExecutionerHealthThreshold = 0.2f;
+constexpr float kElementalHarmonyMoreMultiplier = 0.5f;
+constexpr float kGreedPerLogGold = 0.0001f;
+constexpr float kGreedCap = 0.5f;
+
+// 词缀状态既可能由状态定义携带标记，也可能由测试直接写入状态实例标记；
+// 统一检查两者，避免不同施加路径不一致。
+bool EntityHasStatusFlag(const entt::registry &registry, entt::entity entity,
+                         StatusFlags flag) {
+  if (!registry.valid(entity)) {
+    return false;
+  }
+  const auto *statuses = registry.try_get<SkillStatusComponent>(entity);
+  if (statuses == nullptr) {
+    return false;
+  }
+  for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+    const auto &inst = statuses->instances[i];
+    if (inst.stacks <= 0) {
+      continue;
+    }
+    if (inst.HasFlag(flag)) {
+      return true;
+    }
+    const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+    if (def != nullptr && HasStatusFlag(def->status_flags, flag)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+bool AttackerHasSureStrike(const entt::registry &registry,
+                           entt::entity attacker) {
+  return EntityHasStatusFlag(registry, attacker, StatusFlags::SureStrike);
+}
+
+bool ShouldForceExecutionerCrit(const entt::registry &registry,
+                                entt::entity attacker, entt::entity defender) {
+  if (!EntityHasStatusFlag(registry, attacker, StatusFlags::Executioner)) {
+    return false;
+  }
+  const auto *health = registry.try_get<HealthComponent>(defender);
+  if (health != nullptr && health->max > 0.0f) {
+    return health->current < health->max * kExecutionerHealthThreshold;
+  }
+  const auto *stats = registry.try_get<CombatStats>(defender);
+  return stats != nullptr && stats->max_health > 0.0f &&
+         stats->health < stats->max_health * kExecutionerHealthThreshold;
+}
+
+// 元素谐振（3040）：异元素伤害 +50%，与本次记录元素相同的伤害不享受。
+float ResolveElementalHarmonyMultiplier(entt::registry &registry,
+                                        entt::entity attacker,
+                                        Tag final_type) {
+  if (!EntityHasStatusFlag(registry, attacker, StatusFlags::ElementalHarmony)) {
+    return 1.0f;
+  }
+  const auto *harmony =
+      registry.try_get<ElementalHarmonyComponent>(attacker);
+  if (harmony == nullptr || harmony->remaining <= 0.0f ||
+      harmony->element_bit == 0u) {
+    return 1.0f;
+  }
+  if (static_cast<uint32_t>(final_type) == harmony->element_bit) {
+    return 1.0f;
+  }
+  return 1.0f + kElementalHarmonyMoreMultiplier;
+}
+
+// 贪婪（3044）：min(50%, ln(1+库存金币) * 0.01%) 的伤害增伤。
+float ResolveGreedMultiplier(const entt::registry &registry,
+                             entt::entity attacker) {
+  if (!EntityHasStatusFlag(registry, attacker, StatusFlags::Greed)) {
+    return 1.0f;
+  }
+  const auto *inventory = registry.try_get<InventoryComponent>(attacker);
+  if (inventory == nullptr) {
+    return 1.0f;
+  }
+  const double gold = static_cast<double>(std::max(0, inventory->gold));
+  const float bonus = std::min(
+      kGreedCap,
+      static_cast<float>(std::log1p(gold)) * kGreedPerLogGold);
+  return 1.0f + bonus;
 }
 
 // 990 凛冬附魔: 攻击者处于冰霜附魔窗口 (enchant_remaining>0 且 enchant_tag==Cold)
@@ -145,8 +236,13 @@ DefenseResolution ResolveDefenseResolution(
       (attacker_accuracy_override >= 0.0f)
           ? attacker_accuracy_override
           : (attacker_stats ? attacker_stats->accuracy : 1.0f);
-  resolution.effective_dodge = std::clamp(
-      defender_stats->dodge_chance - (attacker_accuracy - 1.0f), 0.0f, 1.0f);
+  // 必中之刃（3041）：跳过闪避判定，只保留格挡等其余防御步骤。
+  const bool sure_strike = AttackerHasSureStrike(registry, attacker);
+  resolution.effective_dodge =
+      sure_strike ? 0.0f
+                  : std::clamp(defender_stats->dodge_chance -
+                                   (attacker_accuracy - 1.0f),
+                               0.0f, 1.0f);
   COMBAT_DEFENSE_LOG(
       "[DefenseChain] step=1 attacker={} defender={} dodgeChance={:.4f}",
       static_cast<uint32_t>(attacker), static_cast<uint32_t>(defender),
@@ -642,9 +738,14 @@ BuildConditionalOps(entt::registry &registry, entt::entity attacker,
   const uint64_t payload_elemental =
       static_cast<uint64_t>(payload_element_tags) &
       static_cast<uint64_t>(damage::kAllDamageTypeTags);
+  // 虚空是语义元素而非伤害池元素：解析结果只覆盖六类伤害池，若按元素掩码剥离
+  // 会把 Void 一并清掉，导致依赖 Void 标签的触发（如 3012）在真实伤害事件中失效。
+  const uint64_t void_bit =
+      static_cast<uint64_t>(combined_hit_tags) &
+      static_cast<uint64_t>(Tag::Void);
   return static_cast<Tag>(non_elemental |
                           static_cast<uint64_t>(resolved_element_tags) |
-                          payload_elemental);
+                          payload_elemental | void_bit);
 }
 
 // More 乘区单一口径累加器：把 global_mods / 专精树节点 /
@@ -755,6 +856,8 @@ DamageResult DamagePipeline::Calculate(entt::registry &registry,
     return status != nullptr &&
            HasActiveStatusFlag(*status, StatusFlags::CannotCrit);
   }();
+  const bool attacker_sure_strike =
+      AttackerHasSureStrike(registry, attacker);
 
   // 2. Suppressor Check (Distance-based damage reduction)
   float suppressor_multiplier = 1.0f;
@@ -1375,11 +1478,25 @@ DamageResult DamagePipeline::Calculate(entt::registry &registry,
       } // else: !use_snapshot
     }
 
+    // 元素谐振（3040）与贪婪（3044）在快照生成阶段已经烘焙进基础伤害；
+    // 仅无快照路径在此应用，避免重复放大。
+    if (!use_snapshot) {
+      const float harmony_mult =
+          ResolveElementalHarmonyMultiplier(registry, attacker, inst.final_type);
+      const float greed_mult = ResolveGreedMultiplier(registry, attacker);
+      if (harmony_mult != 1.0f || greed_mult != 1.0f) {
+        inst.amount *= harmony_mult * greed_mult;
+      }
+    }
+
     // 5. Final Settlement (Crit & Defense)
     float crit_mult = 1.0f;
     if (!thorns_like_damage && HasTag(inst.tags, Tag::Hit) &&
-        !HasTag(inst.tags, Tag::DamageOverTime) && !defender_cannot_crit) {
+        !HasTag(inst.tags, Tag::DamageOverTime) && !defender_cannot_crit &&
+        !attacker_sure_strike) {
       bool is_crit = HasTag(additional_tags, Tag::Critical);
+      const bool executioner_force =
+          ShouldForceExecutionerCrit(registry, attacker, defender);
       // 条件暴击倍率增量 (P3-1)：150 弱点 / 250 剑气烙印 / 812 撕裂伤口，
       // 由 ConditionalDamageOp 统一按守方条件掩码求值。
       float extra_crit_mult = conditional_crit;
@@ -1413,6 +1530,11 @@ DamageResult DamagePipeline::Calculate(entt::registry &registry,
       const bool crit_available = crit_from_snapshot ||
                                   request.payload_context.has_value() ||
                                   attacker_stats != nullptr;
+
+      // 处决者（3042）：目标生命低于 20% 时无视暴击率直接必定暴击。
+      if (!is_crit && executioner_force) {
+        is_crit = true;
+      }
 
       // Dynamic Crit Check if not already marked as critical
       if (!is_crit && crit_available) {
@@ -1662,7 +1784,9 @@ DamagePipeline::CreateSnapshot(entt::registry &registry, entt::entity attacker,
 
   auto *stats = registry.try_get<CombatStats>(attacker);
   // 与单目标路径口径一致：载荷存在时暴击率/倍率以载荷为准。
-  if (payload != nullptr) {
+  if (AttackerHasSureStrike(registry, attacker)) {
+    snap.crit_chance = 0.0f;
+  } else if (payload != nullptr) {
     snap.crit_chance = payload->crit_chance;
   } else {
     snap.crit_chance = stats ? stats->crit_chance : 0.0f;
@@ -1781,6 +1905,10 @@ void DamagePipeline::CalculateBatch(
   // 1. Snapshot Attacker
   damage::AttackerSnapshot snap = CreateSnapshot(
       registry, attacker, skill_id, base_pool, combined_tags, source_entity);
+  const bool attacker_sure_strike = AttackerHasSureStrike(registry, attacker);
+  const bool mind_pierce =
+      skill_id == kMindBladeSkillId &&
+      EntityHasStatusFlag(registry, attacker, StatusFlags::MindPierce);
 
   struct BatchResult {
     entt::entity target = entt::null;
@@ -1867,10 +1995,16 @@ void DamagePipeline::CalculateBatch(
           debuff_resist_cap_suppression(defender, pooled_type);
       const float effective_max =
           std::max(RESISTANCE_MIN, RESISTANCE_MAX - cap_suppression);
+      if (mind_pierce && res > 0.0f) {
+        res *= 0.5f;
+      }
       res = std::clamp(res, RESISTANCE_MIN, effective_max);
       float after_res = amt * (1.0f - res);
       if (j == 0) {
         float effective_armor = armor - snap.armor_pen;
+        if (mind_pierce && effective_armor > 0.0f) {
+          effective_armor *= 0.5f;
+        }
         int area_level = def_stats ? def_stats->cached_area_level : 1;
         float armor_mult = NoMoreDay::CombatFormula::CalculateArmorMultiplier(
             effective_armor, area_level);
@@ -1914,9 +2048,11 @@ void DamagePipeline::CalculateBatch(
     const bool cannot_crit =
         def_status != nullptr &&
         HasActiveStatusFlag(*def_status, StatusFlags::CannotCrit);
+    const bool executioner_force =
+        ShouldForceExecutionerCrit(registry, attacker, defender);
     bool is_crit =
-        !cannot_crit &&
-        (snap.crit_chance >= 1.0f ||
+        !cannot_crit && !attacker_sure_strike &&
+        (executioner_force || snap.crit_chance >= 1.0f ||
          (snap.crit_chance > 0.0f &&
           (utils::ThreadSafeRandom::GetFloat01() < snap.crit_chance)));
     results[idx] = {defender,
@@ -2021,6 +2157,10 @@ void DamagePipeline::CalculateBatch(
           raw_res_v > effective_max_v, effective_max_v,
           xsimd::select(raw_res_v < batch_type(RESISTANCE_MIN),
                         batch_type(RESISTANCE_MIN), raw_res_v));
+      if (mind_pierce) {
+        res_v = xsimd::select(res_v > batch_type(0.0f),
+                              res_v * batch_type(0.5f), res_v);
+      }
       auto current_v = amt_v * (batch_type(1.0f) - res_v);
 
       if (j == 0) {
@@ -2028,6 +2168,11 @@ void DamagePipeline::CalculateBatch(
         auto pen_v = batch_type(snap.armor_pen);
         auto eff_armor_v =
             batch_type::load_aligned(armor_batch_data.data()) - pen_v;
+        if (mind_pierce) {
+          eff_armor_v = xsimd::select(eff_armor_v > batch_type(0.0f),
+                                      eff_armor_v * batch_type(0.5f),
+                                      eff_armor_v);
+        }
 
         // Level Factor: LEVEL_BASE + LEVEL_LINEAR*L + LEVEL_QUADRATIC*L^2
         // 与 CombatFormula::LevelFactor 共用同一组常量，避免 SIMD 路径内联漂移。
@@ -2099,9 +2244,11 @@ void DamagePipeline::CalculateBatch(
       const bool cannot_crit =
           def_status != nullptr &&
           HasActiveStatusFlag(*def_status, StatusFlags::CannotCrit);
+      const bool executioner_force =
+          ShouldForceExecutionerCrit(registry, attacker, defender);
       bool is_crit =
-          !cannot_crit &&
-          (snap.crit_chance >= 1.0f ||
+          !cannot_crit && !attacker_sure_strike &&
+          (executioner_force || snap.crit_chance >= 1.0f ||
            (snap.crit_chance > 0.0f &&
             (utils::ThreadSafeRandom::GetFloat01() < snap.crit_chance)));
       results[start + k] = {defender,

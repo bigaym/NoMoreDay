@@ -10,11 +10,15 @@
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/behaviors/generated/BladeFormationSpecState.gen.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
+#include "game/contracts/CombatEvents.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/SharedContext.hpp"
@@ -201,6 +205,20 @@ struct BladeFormation : SkillBehaviorBase<BladeFormation> {
     }
     formation.attack_interval = attackInterval;
 
+    // 1114 万剑归宗：激活该状态时灵剑决取消持续时间，转为持续开启形态。
+    // 法力维持由 SkillSystem 的形态更新块按秒扣减；每秒消耗在此施放时一次性烘焙，
+    // 避免 tick 热路径按字符串键查状态表（B-08）。无状态组件时回落默认 10.0f。
+    const auto *castStatuses = registry.try_get<SkillStatusComponent>(owner);
+    formation.continuous =
+        castStatuses != nullptr &&
+        HasActiveStatusFlag(*castStatuses, StatusFlags::InfiniteFormation);
+    formation.mana_upkeep_per_second =
+        castStatuses != nullptr
+            ? GetActiveStatusParam(*castStatuses, StatusFlags::InfiniteFormation,
+                                   "mana_per_second", 10.0f)
+            : 10.0f;
+    formation.mana_upkeep_accum = 0.0f;
+
     // 近战环绕 (Node 351) 半径与近战接触参数统一从 skill_mechanics 读取；
     // 角速度 (360/180 度/秒) 无对应机制键，沿用历史常量，不臆造新键。
     const float meleeOrbitRadius =
@@ -329,6 +347,12 @@ struct BladeFormation : SkillBehaviorBase<BladeFormation> {
           m.damage_modifiers.clear();
           m.damage_modifiers.push_back({Tag::Physical, element, convRatio, ModifierType::Convert});
         }
+
+        // 新召唤剑的组件已就绪：发 OnSummon；达到上限后销毁的旧剑不走此分支。
+        CombatEvent summonEvent =
+            CombatEventFactory::CreateOnSummon(owner, sword, kSkillId);
+        summonEvent.trigger_depth = exec.trigger_depth;
+        CombatEventDispatcher::Dispatch(registry, summonEvent);
       }
     }
 

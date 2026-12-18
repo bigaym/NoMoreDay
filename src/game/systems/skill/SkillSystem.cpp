@@ -11,8 +11,10 @@
 #include "game/foundation/components/AIComponent.hpp" // For EnemyTag
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Common.hpp" // For Position
+#include "game/foundation/stats/EntityModifierState.hpp" // For kMovingSpeedThresholdSq
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
+#include "game/foundation/components/WhirlwindAura.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
@@ -23,6 +25,8 @@
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
+#include "game/foundation/stats/EntityModifierState.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/impl/CombatTelemetry.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
@@ -41,12 +45,15 @@
 #include "game/systems/skill/OrbitingSentinelDeliverySystem.hpp"
 #include "game/systems/skill/BladeMasteryService.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
+#include "game/systems/skill/SkillStatusService.hpp"
+#include "game/systems/skill/SkillManaSpend.hpp"
 #include "game/systems/skill/BehaviorInjectionRegistry.hpp"
 #include "game/systems/skill/SkillCastConstraintService.hpp"
 #include "game/systems/skill/behaviors/SkillBehaviorBase.hpp"
 #include "game/systems/skill/behaviors/BloodSea.hpp"
 #include "game/systems/skill/SummonCombatBridge.hpp"
 #include "game/systems/skill/behaviors/FlowingThrust.hpp"
+#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
 #include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
 #include "game/systems/skill/PersistentFieldSystem.hpp"
 #include "game/systems/skill/behaviors/MindBlade.hpp"
@@ -771,6 +778,7 @@ void SkillSystem::InitHooks() {
               enchantAilment.duration = 4.0f;
             }
             if (enchantAilment.ailment != AilmentType::None) {
+              enchantAilment.trigger_depth = evt.trigger_depth;
               const float enchantRoll =
                   static_cast<float>(GetRandomValue(0, 1000)) / 1000.0f;
               if (enchantRoll < 0.3f) {
@@ -954,8 +962,9 @@ void SkillSystem::InitHooks() {
                                     node_id, caster, "insufficient mana");
                     continue;
                   }
-                  stats->mana -= trigger_mana_cost;
-                  trigger_mana_spent = trigger_mana_cost;
+                  trigger_mana_spent = systems::SpendManaAndEmit(
+                      registry, caster, stats->mana, trigger_mana_cost,
+                      trigger_skill_id, parent_depth);
                 }
               }
 
@@ -1112,6 +1121,7 @@ void SkillSystem::InitHooks() {
         chain_shock.magnitude = 15.0f;
         chain_shock.duration = 4.0f;
         chain_shock.stacks = 1;
+        chain_shock.trigger_depth = evt.trigger_depth;
         (void)systems::AilmentApplier::Apply(registry, evt.target, chain_shock);
 
         BuffEffect icd_marker;
@@ -1151,6 +1161,7 @@ void SkillSystem::InitHooks() {
       CombatEventType::OnManaSpent,
       CombatEventType::OnUsePotion,
       CombatEventType::OnResourceConsumed,
+      CombatEventType::OnResourceGained,
       CombatEventType::OnChannelTick,
       CombatEventType::OnChannelEnd,
       CombatEventType::OnDash,
@@ -1174,6 +1185,10 @@ void SkillSystem::InitHooks() {
           }
           if (!registry.valid(listener)) {
             return;
+          }
+          if (evType == CombatEventType::OnSkillCast) {
+            SkillStatusService::RecordElementalHarmonyCast(registry, listener,
+                                                           evt.tags);
           }
           ProcEngine::DispatchEvent(registry, listener, evt);
 
@@ -1369,6 +1384,147 @@ void SkillSystem::ShutdownHooks() {
   s_hooksInitialized = false;
 }
 
+namespace {
+// 技能 3 灵剑决的施法/维持标识
+constexpr uint32_t kBladeFormationSkillId = 3u;
+// 1114 数据缺失时兜底的每秒法力消耗（数据源 status 3058 params.mana_per_second）
+constexpr float kInfiniteFormationManaPerSecond = 10.0f;
+
+// 1114 持续形态的每秒法力维持由 DoCast 烘焙进 BladeFormationComponent，热路径不再
+// 每帧查状态参数表（避免字符串查表与堆分配）；组件字段尚未提供时按状态默认值兜底。
+template <typename Formation>
+float ResolveManaUpkeepPerSecond(const Formation &formation) {
+  if constexpr (requires { formation.mana_upkeep_per_second; }) {
+    return formation.mana_upkeep_per_second;
+  } else {
+    return kInfiniteFormationManaPerSecond;
+  }
+}
+
+// 1114 万剑归宗：关闭灵剑决持续形态（主动关闭与法力耗尽共用），
+// 同时回收该主人名下的灵剑召唤物并移除形态组件。
+void CloseContinuousBladeFormation(entt::registry &registry,
+                                   entt::entity owner) {
+  std::vector<entt::entity> summons;
+  auto view = registry.view<SpiritSwordTag, SummonComponent>();
+  for (auto summonEntity : view) {
+    if (view.get<SummonComponent>(summonEntity).owner == owner) {
+      summons.push_back(summonEntity);
+    }
+  }
+  for (auto summonEntity : summons) {
+    if (registry.valid(summonEntity)) {
+      registry.destroy(summonEntity);
+    }
+  }
+  registry.remove<BladeFormationComponent>(owner);
+}
+
+// 1120 旋风：斩击周期下限（防止攻速异常时同帧连续结算）。
+constexpr float kWhirlwindMinAttackSpeed = 0.1f;
+
+// 1120 旋风：剑类武器判定（含双手剑）。
+bool HasSwordWeaponEquipped(entt::registry &registry, entt::entity entity) {
+  const auto *equipment = registry.try_get<EquipmentComponent>(entity);
+  if (equipment == nullptr) {
+    return false;
+  }
+  const entt::entity mainHand =
+      equipment->get(EquipmentSlot::MainHand);
+  if (!registry.valid(mainHand)) {
+    return false;
+  }
+  const auto *item = registry.try_get<ItemComponent>(mainHand);
+  if (item == nullptr) {
+    return false;
+  }
+  return item->weaponSubtype == WeaponSubtype::Sword ||
+         item->weaponSubtype == WeaponSubtype::Greatsword;
+}
+} // namespace
+
+// 1120 旋风：状态 3061 激活期间维护 WhirlwindAuraComponent，
+// 仅"持剑 + 移动"时累积攻速周期，到点后对半径内敌人施加一次斩击。
+void SkillSystem::UpdateWhirlwindAuras(entt::registry &registry,
+                                       systems::SpatialHashGrid &grid,
+                                       float dt) {
+  // 状态存在但缺少运行时组件时，按状态参数补挂（数据驱动）。
+  for (auto entity : registry.view<SkillStatusComponent>()) {
+    const auto &statuses = registry.get<SkillStatusComponent>(entity);
+    if (!HasActiveStatusFlag(statuses, StatusFlags::Whirlwind) ||
+        registry.all_of<WhirlwindAuraComponent>(entity)) {
+      continue;
+    }
+    auto &aura = registry.emplace<WhirlwindAuraComponent>(entity);
+    aura.radius = GetActiveStatusParam(statuses, StatusFlags::Whirlwind,
+                                       "radius", aura.radius);
+    aura.damage_pct = GetActiveStatusParam(statuses, StatusFlags::Whirlwind,
+                                           "damage_pct", aura.damage_pct);
+    aura.interval_mult = GetActiveStatusParam(
+        statuses, StatusFlags::Whirlwind, "interval_mult", aura.interval_mult);
+  }
+
+  for (auto entity : registry.view<WhirlwindAuraComponent>()) {
+    auto &aura = registry.get<WhirlwindAuraComponent>(entity);
+    const auto *statuses = registry.try_get<SkillStatusComponent>(entity);
+    if (statuses == nullptr ||
+        !HasActiveStatusFlag(*statuses, StatusFlags::Whirlwind)) {
+      registry.remove<WhirlwindAuraComponent>(entity);
+      continue;
+    }
+    const auto *velocity = registry.try_get<Velocity>(entity);
+    const bool moving =
+        velocity != nullptr &&
+        Vector2LengthSqr({velocity->vx, velocity->vy}) >
+            ModifierRuntimeState::kMovingSpeedThresholdSq;
+    if (!HasSwordWeaponEquipped(registry, entity) || !moving) {
+      // 静止或非剑类武器：周期不累积，也不斩击。
+      aura.timer = 0.0f;
+      continue;
+    }
+    const auto *stats = registry.try_get<CombatStats>(entity);
+    const auto *pos = registry.try_get<Position>(entity);
+    if (stats == nullptr || pos == nullptr) {
+      continue;
+    }
+    const float attackSpeed =
+        std::max(kWhirlwindMinAttackSpeed, stats->attack_speed) *
+        std::max(kWhirlwindMinAttackSpeed, aura.interval_mult);
+    aura.attack_interval = 1.0f / attackSpeed;
+    aura.timer += dt;
+    if (aura.timer < aura.attack_interval) {
+      continue;
+    }
+    aura.timer = 0.0f;
+    const float baseDamage =
+        0.5f * (stats->min_weapon_damage + stats->max_weapon_damage) *
+        aura.damage_pct;
+    if (baseDamage <= 0.0f) {
+      continue;
+    }
+    const Position origin = *pos;
+    const float radius = std::max(0.0f, aura.radius);
+    grid.query(origin, radius, [&](entt::entity neighbor, const Position &) {
+      if (!registry.valid(neighbor) || neighbor == entity ||
+          !registry.all_of<EnemyTag>(neighbor)) {
+        return;
+      }
+      const auto *targetStats = registry.try_get<CombatStats>(neighbor);
+      if (targetStats != nullptr && targetStats->health <= 0.0f) {
+        return;
+      }
+      DamageRequest request;
+      request.origin = DamageOrigin::ItemAffixProc;
+      request.attacker = entity;
+      request.defender = neighbor;
+      request.skill_id = 0;
+      request.base_pool.Add(Tag::Physical, baseDamage);
+      request.additional_tags = Tag::Physical | Tag::Melee;
+      (void)DamagePipeline::Execute(registry, request, entity, true);
+    });
+  }
+}
+
 void SkillSystem::Update(entt::registry &registry,
                          systems::SpatialHashGrid &grid, float dt,
                          tf::Executor *executor) {
@@ -1432,6 +1588,11 @@ void SkillSystem::Update(entt::registry &registry,
     registry.remove<PhaseTag>(entity);
   }
 
+  // 1114 万剑归宗：持续形态的法力不足/状态失效关闭请求延后到遍历结束，
+  // 避免在视图迭代中销毁召唤物触发结构性变更。
+  static thread_local std::vector<entt::entity> s_continuous_close;
+  s_continuous_close.clear();
+
   // Update Blade Formation (ID 3)
   auto formation_view = registry.view<BladeFormationComponent, Position>();
   for (auto entity : formation_view) {
@@ -1464,7 +1625,47 @@ void SkillSystem::Update(entt::registry &registry,
         stats->mana = std::min(stats->max_mana, stats->mana + formation.mana_regen_per_sword * static_cast<float>(formation.current_swords) * dt);
       }
     }
+
+    // 1114 万剑归宗：持续形态每秒消耗法力（DoCast 已把 status 3058 的
+    // params.mana_per_second 烘焙进组件，热路径不再查表），按秒累计扣减并
+    // 发射 OnManaSpent；法力不足时自动关闭整个形态。
+    if (formation.continuous) {
+      auto *stats = registry.try_get<CombatStats>(entity);
+      const auto *statusComp = registry.try_get<SkillStatusComponent>(entity);
+      if (stats == nullptr || statusComp == nullptr ||
+          !HasActiveStatusFlag(*statusComp, StatusFlags::InfiniteFormation)) {
+        // 状态被移除（卸下装备等）后持续形态失去支撑，立即关闭。
+        s_continuous_close.push_back(entity);
+        continue;
+      }
+      const float manaPerSecond = ResolveManaUpkeepPerSecond(formation);
+      formation.mana_upkeep_accum += manaPerSecond * dt;
+      if (formation.mana_upkeep_accum >= 1.0f) {
+        const float cost = formation.mana_upkeep_accum;
+        if (stats->mana < cost) {
+          // 法力耗尽：扣除剩余法力后自动关闭持续形态
+          (void)systems::SpendManaAndEmit(registry, entity, stats->mana,
+                                          stats->mana,
+                                          kBladeFormationSkillId, 0);
+          s_continuous_close.push_back(entity);
+          continue;
+        }
+        (void)systems::SpendManaAndEmit(registry, entity, stats->mana, cost,
+                                        kBladeFormationSkillId, 0);
+        formation.mana_upkeep_accum -= cost;
+      }
+    }
   }
+
+  // 延迟关闭持续形态（视图遍历结束后统一释放召唤物）
+  for (const auto owner : s_continuous_close) {
+    if (registry.valid(owner) && registry.all_of<BladeFormationComponent>(owner)) {
+      CloseContinuousBladeFormation(registry, owner);
+    }
+  }
+
+  // 1120 旋风：维护持剑移动时的自动斩击（状态 3061）。
+  UpdateWhirlwindAuras(registry, grid, dt);
 
   // Update Sword Array Owner Buff Cooldown (ID 6 multi-array deduplication)
   for (auto ownerEnt : registry.view<SwordArrayOwnerBuffState>()) {
@@ -1719,7 +1920,108 @@ entt::entity SkillSystem::SpawnShadowEcho(
   summon.lifetime = lifetime;
   summon.max_lifetime = lifetime;
 
+  // 影子实体组件就绪后发 OnSummon，供召唤流派监听。
+  CombatEvent summonEvent =
+      CombatEventFactory::CreateOnSummon(owner, shadow_ent, skill_id);
+  CombatEventDispatcher::Dispatch(registry, summonEvent);
+
   return shadow_ent;
+}
+
+entt::entity SkillSystem::SpawnShadowClone(entt::registry &registry,
+                                           entt::entity owner,
+                                           const Vector2 &position,
+                                           float damageScale,
+                                           float lifetime) {
+  if (!registry.valid(owner)) {
+    return entt::null;
+  }
+  const auto *stats = registry.try_get<CombatStats>(owner);
+  if (stats == nullptr) {
+    return entt::null;
+  }
+
+  // 同一本体最多保留 1 个模仿分身：重复触发时销毁旧分身后重新召唤。
+  std::array<entt::entity, 8> stale{};
+  std::size_t stale_count = 0;
+  auto mimic_view = registry.view<ShadowCloneMimic>();
+  for (const auto ent : mimic_view) {
+    if (mimic_view.get<ShadowCloneMimic>(ent).owner != owner) {
+      continue;
+    }
+    if (stale_count < stale.size()) {
+      stale[stale_count++] = ent;
+    } else {
+      registry.destroy(ent);
+    }
+  }
+  for (std::size_t i = 0; i < stale_count; ++i) {
+    registry.destroy(stale[i]);
+  }
+
+  // delay 置为 lifetime + 1，保证分身在绑定复刻技能前不会自行施放。
+  const auto shadow = SpawnShadowEcho(
+      registry, owner, 0, position, position, stats, damageScale,
+      lifetime + 1.0f, lifetime, Color{40, 0, 60, 180}, {});
+  if (shadow == entt::null) {
+    return entt::null;
+  }
+  registry.emplace_or_replace<ShadowCloneMimic>(
+      shadow, ShadowCloneMimic{.owner = owner, .awaiting_skill = true});
+  // 优先复刻本体上一个有效技能；没有历史记录时保留等待下一次施放的回退语义。
+  if (const auto *last = registry.try_get<LastCastSkillComponent>(owner)) {
+    if (last->skill_id != 0) {
+      (void)TryBindShadowCloneMimic(registry, owner, last->skill_id,
+                                   last->target_pos);
+    }
+  }
+  return shadow;
+}
+
+bool SkillSystem::TryBindShadowCloneMimic(entt::registry &registry,
+                                          entt::entity owner, uint32_t skill_id,
+                                          const Vector2 &targetPos) {
+  if (!registry.valid(owner) || skill_id == 0) {
+    return false;
+  }
+  auto view = registry.view<ShadowCloneMimic, ShadowComponent>();
+  for (const auto ent : view) {
+    auto &mimic = view.get<ShadowCloneMimic>(ent);
+    if (mimic.owner != owner || !mimic.awaiting_skill) {
+      continue;
+    }
+    auto &shadow = view.get<ShadowComponent>(ent);
+    const auto *pos = registry.try_get<Position>(ent);
+    const Vector2 cast_from =
+        (pos != nullptr) ? Vector2{pos->x, pos->y} : shadow.snapshot.position;
+
+    shadow.snapshot.skill_id = skill_id;
+    shadow.snapshot.position = cast_from;
+    shadow.snapshot.target_pos = targetPos;
+    shadow.snapshot.active_nodes.reset();
+    // 复刻本体的专精节点，保证分身的技能形态与本体一致。
+    if (const auto *active = registry.try_get<ActiveSkillsComponent>(owner)) {
+      if (const SpecializedSkill *specialized =
+              FindSpecializedSkillContext(active, skill_id)) {
+        for (const auto &[node_id, points] : specialized->allocated_points) {
+          if (points <= 0) {
+            continue;
+          }
+          const uint32_t bit_idx = node_id % 100;
+          if (bit_idx < 128) {
+            shadow.snapshot.active_nodes.set(bit_idx);
+          }
+        }
+      }
+    }
+    shadow.delay = 0.0f;
+    shadow.triggered = false;
+    mimic.awaiting_skill = false;
+    LOG_INFO("ShadowClone: bound skill {} from owner {}", skill_id,
+             static_cast<uint32_t>(owner));
+    return true;
+  }
+  return false;
 }
 
 bool SkillSystem::TriggerCast(entt::registry &registry, entt::entity caster,
@@ -1971,6 +2273,7 @@ void SkillSystem::UpdateStates(entt::registry &registry, float dt) {
         Tag cast_tags = Tag::None;
         float cast_mana_cost = 0.0f;
         entt::entity cast_target = entt::null;
+        Vector2 cast_target_pos{0.0f, 0.0f};
         bool cast_empowered = false;
         bool is_data_driven = false;
         SkillExecutionContext vfxContext{};
@@ -1987,6 +2290,7 @@ void SkillSystem::UpdateStates(entt::registry &registry, float dt) {
           cast_tags = current_exec.cast_tags;
           cast_mana_cost = current_exec.cast_mana_cost;
           cast_target = current_exec.target_entity;
+          cast_target_pos = current_exec.target_pos;
           cast_empowered = current_exec.is_empowered;
           if (const SkillData *skillData =
                   SkillRegistry::Get().GetSkill(cast_skill_id)) {
@@ -2019,6 +2323,22 @@ void SkillSystem::UpdateStates(entt::registry &registry, float dt) {
             cast_evt.target = cast_target;
           }
           CombatEventDispatcher::Dispatch(registry, cast_evt);
+        }
+
+        // 3050 影分身：本体真实施放（深度 0）时把技能绑定到存活的模仿分身体，
+        // 并记录最近一次有效技能供后续生成的分身立即复刻。
+        if (cast_trigger_depth == 0 && registry.valid(cast_owner)) {
+          (void)SkillSystem::TryBindShadowCloneMimic(registry, cast_owner,
+                                                     cast_skill_id,
+                                                     cast_target_pos);
+          constexpr Tag kExcludedMimicTags =
+              Tag::Movement | Tag::Buff | Tag::Aura | Tag::Channeled;
+          if ((cast_tags & kExcludedMimicTags) == Tag::None) {
+            registry.emplace_or_replace<LastCastSkillComponent>(
+                cast_owner,
+                LastCastSkillComponent{.skill_id = cast_skill_id,
+                                       .target_pos = cast_target_pos});
+          }
         }
 
         if (!registry.valid(entity) ||
@@ -2224,12 +2544,29 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
     }
   }
 
+  // 专精变形状态：本函数后续多个分支需要复用，集中读取一次。
+  constexpr uint32_t kPhantomFlashSkillId = 9u;
+  constexpr uint32_t kFlowingIntentCost = 1;
+  // 1116 数据缺失时兜底的法力消耗百分比（数据源 status 3060 params.mana_cost_pct）。
+  constexpr float kShadowDashManaPctDefault = 20.0f;
+  const auto *castStatuses = registry.try_get<SkillStatusComponent>(entity);
+  // 1113 川流不息：流云刺冷却归零，改为每次施放消耗 1 层剑意。
+  const bool flowingRiver =
+      slot.id == skills::seven_star_shared::kFlowingThrustSkillId &&
+      castStatuses != nullptr &&
+      HasActiveStatusFlag(*castStatuses, StatusFlags::FlowingRiver);
+  // 1116 幽影闪：幻影闪移除冷却，改为消耗 20% 最大法力。
+  const bool shadowDashCast =
+      slot.id == kPhantomFlashSkillId && castStatuses != nullptr &&
+      HasActiveStatusFlag(*castStatuses, StatusFlags::ShadowDash);
+
   if (maxCharges > 0 && slot.current_charges <= 0 && !isSwordArrayRelocate) {
     LOG_TRACE("TryCast: Skill {} has no charges ({} / {})", data->name_key,
               slot.current_charges, maxCharges);
     return false;
   }
-  if (maxCharges <= 0 && slot.cooldown > 0.0f && !isSwordArrayRelocate) {
+  if (maxCharges <= 0 && slot.cooldown > 0.0f && !isSwordArrayRelocate &&
+      !flowingRiver && !shadowDashCast) {
     LOG_TRACE("TryCast: Skill {} is on cooldown ({:.2f}s)", data->name_key,
               slot.cooldown);
     return false;
@@ -2277,7 +2614,37 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
   }
 
   const auto shadowHook = CheckPreCastShadowDuplication(registry, entity, data, base_cost, stats);
-  const float final_mana_cost = std::max(0.0f, base_cost + shadowHook.extra_cost);
+  float final_mana_cost = std::max(0.0f, base_cost + shadowHook.extra_cost);
+
+  // 1116 幽影闪：以 20% 最大法力替代原法力消耗；法力不足时拒绝施放。
+  if (shadowDashCast && stats != nullptr) {
+    const float manaPct =
+        GetActiveStatusParam(*castStatuses, StatusFlags::ShadowDash,
+                             "mana_cost_pct", kShadowDashManaPctDefault) /
+        100.0f;
+    base_cost = stats->max_mana * std::max(0.0f, manaPct);
+    final_mana_cost = std::max(0.0f, base_cost + shadowHook.extra_cost);
+    if (stats->mana < base_cost) {
+      LOG_INFO("ShadowDash: reject cast {} (mana {:.1f} < {:.1f})", slot.id,
+               stats->mana, base_cost);
+      return false;
+    }
+  }
+
+  // 1113 川流不息：无剑意或法力不足时拒绝施放；剑意先于法力扣除结算，
+  // 避免出现扣蓝但未施放（或未扣剑意）的资源错配。
+  if (flowingRiver) {
+    if (stats != nullptr && stats->mana < final_mana_cost) {
+      LOG_INFO("FlowingRiver: reject cast {} (mana insufficient)", slot.id);
+      return false;
+    }
+    if (!SkillSystem::ConsumeSwordIntent(registry, entity,
+                                         static_cast<int>(kFlowingIntentCost),
+                                         skills::seven_star_shared::kFlowingThrustSkillId)) {
+      LOG_INFO("FlowingRiver: reject cast {} (no sword intent)", slot.id);
+      return false;
+    }
+  }
 
   if (stats) {
     float total_cost = final_mana_cost;
@@ -2285,7 +2652,31 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
     const bool demonBladeLifeSpend =
         total_cost > 0.0f &&
         systems::BladeResourceService::IsDemonBladeActive(registry, entity);
-    if (demonBladeLifeSpend) {
+    bool bloodMagic = false;
+    if (total_cost > 0.0f) {
+      if (const auto *statuses =
+              registry.try_get<SkillStatusComponent>(entity)) {
+        bloodMagic =
+            HasActiveStatusFlag(*statuses, StatusFlags::BloodMagic);
+      }
+    }
+    if (bloodMagic) {
+      // 3053 鲜血魔法：技能法力消耗的 50% 转由生命支付，剩余法力部分被免除。
+      // 法力不足（含 0 蓝）不拒绝施放，因此这里只校验并扣生命，不再扣蓝。
+      // 生命不足以支付时拒绝施放，保证扣血永不致死（0 生命无法施放）。
+      const float life_cost = total_cost * 0.5f;
+      auto *health = registry.try_get<HealthComponent>(entity);
+      if (life_cost > 0.0f &&
+          (health == nullptr || health->current <= life_cost)) {
+        LOG_INFO("BloodMagic: reject cast {} (hp {} <= life cost {})", slot.id,
+                 health != nullptr ? health->current : 0.0f, life_cost);
+        return false;
+      }
+      if (life_cost > 0.0f) {
+        health->current -= life_cost;
+        (void)registry.get_or_emplace<StatsDirty>(entity);
+      }
+    } else if (demonBladeLifeSpend) {
       if (!systems::BladeResourceService::TrySpendLifeForDemonBladeCast(
               registry, entity, total_cost, slot.id)) {
         return false;
@@ -2293,15 +2684,22 @@ bool SkillSystem::TryCast(entt::registry &registry, entt::entity entity,
     } else {
       if (stats->mana < total_cost)
         return false;
-      stats->mana -= total_cost;
+      (void)systems::SpendManaAndEmit(registry, entity, stats->mana, total_cost,
+                                     slot.id, 0);
     }
+  }
+
+  // 1113/1116：词缀效果让技能绕开冷却闸门，施放成立后清除槽位残留冷却，
+  // 避免形态结束或效果移除后旧冷却继续拦截；充能次数仍按原规则扣减。
+  if (flowingRiver || shadowDashCast) {
+    slot.cooldown = 0.0f;
   }
 
   if (shadowHook.duplicate) {
     ExecutePreCastShadowDuplication(registry, entity, slot.id, target_pos, stats);
   }
 
-  if (!isSwordArrayRelocate) {
+  if (!isSwordArrayRelocate && !flowingRiver && !shadowDashCast) {
     if (maxCharges > 0) {
       if (slot.current_charges >= maxCharges) {
         float cdr = StatsSystem::GetStatWithTags(registry, entity,
@@ -2393,6 +2791,16 @@ void SkillSystem::HandleSkillInput(entt::registry &registry,
   auto &slot = active->slots[slot_index];
   if (slot.id == 0)
     return;
+
+  // 1114 万剑归宗：灵剑决持续形态再次按下即主动关闭。
+  if (slot.id == kBladeFormationSkillId) {
+    const auto *formation = registry.try_get<BladeFormationComponent>(entity);
+    if (formation != nullptr && formation->continuous &&
+        !registry.any_of<SkillExecution>(entity)) {
+      CloseContinuousBladeFormation(registry, entity);
+      return;
+    }
+  }
 
   // 1. Maintain Channeling
   if (auto *beam = registry.try_get<BeamChannelComponent>(entity)) {
@@ -2870,6 +3278,14 @@ bool SkillSystem::GainSwordIntent(entt::registry &registry, entt::entity entity,
   intent->time_since_last_gain = 0.0f;
   intent->decay_tick_timer = 0.0f;
   (void)registry.get_or_emplace<StatsDirty>(entity);
+  // 无 BladeResourceComponent 的旧路径也要发获得事件，保持两条资源通道语义一致。
+  // 该路径不在触发链内（生命周期/外部直接获得），派发深度按 0 处理。
+  CombatEventDispatcher::Dispatch(
+      registry, CombatEventFactory::CreateResourceGained(
+                    entity, Tag::SwordSkill,
+                    static_cast<float>(intent->stacks - before),
+                    static_cast<float>(intent->stacks),
+                    static_cast<float>(intent->max_stacks), 0));
   LOG_INFO("SwordIntent gain: entity={} skill={} delta={} stacks={}/{}",
            static_cast<uint32_t>(entity), source_skill_id, intent->stacks - before,
            intent->stacks, intent->max_stacks);
@@ -2897,6 +3313,10 @@ bool SkillSystem::ConsumeSwordIntent(entt::registry &registry,
   auto *intent = registry.try_get<SwordIntentComponent>(entity);
   if (!intent || intent->stacks < amount) {
     return false;
+  }
+  if (systems::BladeResourceService::ShouldWaiveBladeConsumption(registry,
+                                                                 entity)) {
+    return true;
   }
   intent->stacks -= amount;
   intent->time_since_last_gain = 0.0f;

@@ -28,6 +28,10 @@ public:
         return GetInt(min, max);
     }
 
+    // 测试用固定种子注入，保证概率类词缀的行为断言可复现。
+    static void SetSeedForTests(uint32_t seed) { GetEngine().seed(seed); }
+    static void ResetSeedForTests() { GetEngine().seed(std::random_device{}()); }
+
 private:
     static std::mt19937& GetEngine() {
         // Initialized once per thread

@@ -54,6 +54,8 @@ struct AilmentApplyRequest {
   uint8_t stacks = 1;
   // 施加来源技能 id；0 表示无归属（旧默认，保持既有聚合初始化兼容）。
   int source_skill_id = 0;
+  // 触发链深度：由 ProcEngine/事件 handler 透传，用于阻断异常事件的二次派生。
+  uint8_t trigger_depth = 0;
 };
 
 class AilmentRegistry {

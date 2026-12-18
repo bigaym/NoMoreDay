@@ -436,6 +436,10 @@ float ResolveOpScale(const ModifierRuntimeOp &op,
   if (HasOpFlag(op.flags, ModifierOpFlags::ScaleByStatusStacks)) {
     scale = static_cast<float>(ctx.GetStatusStacks(op.source_u32));
   }
+  // 剑意不是状态，按独立层数源缩放；实时读取快照，层数变化后重算即生效。
+  if (HasOpFlag(op.flags, ModifierOpFlags::ScaleByBladeStacks)) {
+    scale = static_cast<float>(ctx.blade_stacks);
+  }
   if (HasOpFlag(op.flags, ModifierOpFlags::ScaleByDynamicSource)) {
     // 52..54 号动态源 OpCode 在 ApplyStatOpCore 内已按动态源缩放一次，
     // 此处跳过以避免同一动态源被重复乘算；仅普通 Op 通过该 Flag 缩放。

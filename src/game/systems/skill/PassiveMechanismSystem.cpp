@@ -7,6 +7,7 @@
 #include "game/foundation/components/ActiveMechanismComponent.hpp"
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/SkillDefs.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/skill/SkillStatusService.hpp"
@@ -150,6 +151,15 @@ SkillStatusApplyParams MakeMechanismStatusParams(const MechanismInstance &inst,
 // PeriodicPulse：按 interval 反复刷新/叠层目标状态并触发目标技能。
 void TickPeriodicPulse(entt::registry &registry, entt::entity owner,
                        MechanismInstance &inst, float dt) {
+    if (inst.require_blade_ward) {
+        // 3034 剑刃风暴：仅剑气护体激活期间脉冲；结束立即停表并清空计时，
+        // 下次重新激活从零开始累计，避免结束时残留计时导致立刻补一次脉冲。
+        const auto *ward = registry.try_get<BladeWardComponent>(owner);
+        if (ward == nullptr || ward->remaining <= 0.0f) {
+            inst.tick_timer = 0.0f;
+            return;
+        }
+    }
     const float interval = SanitizeInterval(inst.interval);
     if (interval <= 0.0f) {
         return;

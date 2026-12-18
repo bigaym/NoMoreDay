@@ -14,6 +14,8 @@
 #include "game/systems/item/RunewordSystem.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/data/StatusSkillIdsJson.hpp"
+#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/data/TalentData.hpp"
 #include <tracy/Tracy.hpp>
 #include <algorithm>
 #include <fstream>
@@ -115,6 +117,9 @@ static uint8_t slotTagsFor(EquipmentSlot slot) {
   case EquipmentSlot::Neck:
   case EquipmentSlot::Ring1:
   case EquipmentSlot::Ring2:
+  // 掉落生成的戒指使用通用槽位 Ring, 必须与 Ring1/Ring2 一样视为珠宝,
+  // 否则饰品位无法匹配任何 legendary_affixes 条目 (B-01 戒指无传奇词缀)。
+  case EquipmentSlot::Ring:
     return static_cast<uint8_t>(ItemSlotTag::Jewelry);
   default:
     return static_cast<uint8_t>(ItemSlotTag::Misc);
@@ -166,6 +171,18 @@ void ItemFactory::initialize() {
     for (const auto &def : s_affixDefinitions) {
       if (def.type == type)
         return def.nameTemplate.c_str();
+    }
+    return nullptr;
+  };
+
+  // Setup UI Lookup for Legendary Affix Description Templates
+  GetAffixDescriptionLookup() = [](AffixType type) -> const char * {
+    if (!IsLegendaryAffix(type)) {
+      return nullptr;
+    }
+    for (const auto &def : s_affixDefinitions) {
+      if (def.type == type)
+        return def.descriptionTemplate.c_str();
     }
     return nullptr;
   };
@@ -361,6 +378,10 @@ Affix ItemFactory::createAffix(AffixType type, int tier) {
       affix.modifier_record_ids = def.modifierRecordIds;
       affix.status_skill_ids =
           NormalizeStatusSkillIds(def.status_skill_ids, "ItemFactory");
+      affix.granted_active_skill_id =
+          IsAuxActiveSkillId(def.granted_active_skill_id)
+              ? def.granted_active_skill_id
+              : INVALID_SKILL_ID;
       // Find tier
       for (const auto &t : def.tiers) {
         if (t.tier == tier) {
@@ -476,6 +497,10 @@ Affix ItemFactory::generateRandomAffix(int level, bool isPrefix,
   result.modifier_record_ids = selectedDef->modifierRecordIds;
   result.status_skill_ids =
       NormalizeStatusSkillIds(selectedDef->status_skill_ids, "ItemFactory");
+  result.granted_active_skill_id =
+      IsAuxActiveSkillId(selectedDef->granted_active_skill_id)
+          ? selectedDef->granted_active_skill_id
+          : INVALID_SKILL_ID;
   // result.name = selectedDef->nameTemplate; // REMOVED
   result.value = (tier.maxValue > tier.minValue)
                      ? std::uniform_real_distribution<float>(
@@ -616,6 +641,10 @@ void ItemFactory::rollAffixes(ItemComponent &item, int level) {
       result.modifier_record_ids = def->modifierRecordIds;
       result.status_skill_ids =
           NormalizeStatusSkillIds(def->status_skill_ids, "ItemFactory");
+      result.granted_active_skill_id =
+          IsAuxActiveSkillId(def->granted_active_skill_id)
+              ? def->granted_active_skill_id
+              : INVALID_SKILL_ID;
       // result.name = def->nameTemplate; // REMOVED
       result.value = (tier.maxValue > tier.minValue)
                          ? std::uniform_real_distribution<float>(
@@ -634,6 +663,118 @@ void ItemFactory::rollAffixes(ItemComponent &item, int level) {
 
   LOG_DEBUG("ItemFactory: Generated {} affixes for {}", item.affixes.size(),
             item.name);
+}
+
+bool ItemFactory::IsLegendaryAffixType(AffixType type) {
+  // 传奇词缀占用两个独立号段：通用 1001..1030、职业限定 1101..1120
+  const uint32_t raw = static_cast<uint32_t>(type);
+  return (raw >= 1001u && raw <= 1030u) || (raw >= 1101u && raw <= 1120u);
+}
+
+namespace {
+// 由 requiredSkillTags 推导职业位掩码；返回 0 表示通用词缀（任何职业都可掉落）
+uint64_t RequiredClassMaskForAffix(const AffixDefinition &def) {
+  uint64_t mask = 0;
+  for (const auto &tag : def.requiredSkillTags) {
+    if (tag == "blade_ascendant") {
+      mask |= 1ull << static_cast<uint8_t>(ProfessionID::BladeAscendant);
+    } else {
+      // 未知职业标签按通用处理，避免数据误配把词缀彻底锁死
+      LOG_WARN("ItemFactory: Unknown class tag '{}' in legendary affix '{}'",
+               tag, def.id);
+    }
+  }
+  return mask;
+}
+} // namespace
+
+bool ItemFactory::rollLegendaryAffix(ItemComponent &item, uint64_t classMask) {
+  const int level = std::max(1, item.itemLevel);
+
+  // 同一件物品只允许一条传奇词缀，避免状态技与 UMR 记录重复授予
+  for (const auto &affix : item.affixes) {
+    if (IsLegendaryAffixType(affix.type)) {
+      return false;
+    }
+  }
+
+  // 槽位标签与 required_tags 同样参与过滤，保证词缀落在合法装备部位
+  const uint8_t slotMask = slotTagsFor(item.slot);
+
+  std::vector<const AffixDefinition *> candidates;
+  for (const auto &def : s_affixDefinitions) {
+    if (!IsLegendaryAffixType(def.type))
+      continue;
+    if ((def.allowedTags & slotMask) == 0)
+      continue;
+    if (def.tiers.empty() || def.tiers[0].minLevel > level)
+      continue;
+
+    // 死词缀防护：候选必须至少携带一个有效状态技或 UMR 记录。
+    // Batch2/Batch3 在 4B 补齐数据前为空效果条目，暂不进入掉落池，避免产出无效果传奇。
+    bool hasEffect = !def.modifierRecordIds.empty();
+    if (!hasEffect) {
+      for (const uint32_t id : def.status_skill_ids) {
+        if (id >= SkillStatusComponent::kMinStatusSkillId &&
+            id <= SkillStatusComponent::kMaxStatusSkillId) {
+          hasEffect = true;
+          break;
+        }
+      }
+    }
+    if (!hasEffect && IsAuxActiveSkillId(def.granted_active_skill_id)) {
+      hasEffect = true;
+    }
+    if (!hasEffect)
+      continue;
+
+    const uint64_t requiredClass = RequiredClassMaskForAffix(def);
+    if (requiredClass != 0 && (classMask & requiredClass) == 0)
+      continue;
+
+    candidates.push_back(&def);
+  }
+
+  if (candidates.empty()) {
+    return false;
+  }
+
+  const AffixDefinition *selected =
+      candidates[std::uniform_int_distribution<size_t>(0, candidates.size() - 1)(
+          t_rng)];
+
+  // 取不超过物品等级的最后一档，低等级掉落得到低档数值
+  const AffixTier *bestTier = &selected->tiers.front();
+  for (const auto &tier : selected->tiers) {
+    if (tier.minLevel <= level) {
+      bestTier = &tier;
+    }
+  }
+
+  Affix result;
+  result.type = selected->type;
+  result.tier = bestTier->tier;
+  result.isPrefix = selected->isPrefix;
+  result.isLegendary = true;
+  result.required_tags =
+      static_cast<Tag>(BuildRequiredSkillTagsAllMask(*selected));
+  result.modifier_record_ids = selected->modifierRecordIds;
+  result.status_skill_ids =
+      NormalizeStatusSkillIds(selected->status_skill_ids, "ItemFactory");
+  result.granted_active_skill_id =
+      IsAuxActiveSkillId(selected->granted_active_skill_id)
+          ? selected->granted_active_skill_id
+          : INVALID_SKILL_ID;
+  result.value = (bestTier->maxValue > bestTier->minValue)
+                     ? std::uniform_real_distribution<float>(bestTier->minValue,
+                                                             bestTier->maxValue)(
+                           t_rng)
+                     : bestTier->minValue;
+
+  item.affixes.push_back(std::move(result));
+  LOG_DEBUG("ItemFactory: Rolled legendary affix '{}' on '{}'",
+            selected->nameTemplate, item.name);
+  return true;
 }
 
 void ItemFactory::rollSkillModifiers(ItemComponent &item, int level) {
@@ -1145,6 +1286,19 @@ entt::entity ItemFactory::createMaterial(entt::registry &registry,
     }
 
     registry.emplace<ItemComponent>(entity, item);
+    auto &runeComp = registry.emplace<RuneComponent>(entity);
+    if (!runeDef->status_skill_ids.empty()) {
+      // 符文状态与镶嵌槽位无关：三组效果保存同一状态词缀，换槽位/装备类型不乱
+      Affix statusAffix;
+      statusAffix.type = AffixType::Count;
+      statusAffix.value = 0.0f;
+      statusAffix.tier = 0;
+      statusAffix.isPrefix = true;
+      statusAffix.status_skill_ids = runeDef->status_skill_ids;
+      runeComp.weaponEffects.push_back(statusAffix);
+      runeComp.armorEffects.push_back(statusAffix);
+      runeComp.jewelryEffects.push_back(statusAffix);
+    }
     registry.emplace<ColorComponent>(entity, ORANGE); // Runes distinct color
 
     // Visuals: Sprite

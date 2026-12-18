@@ -262,6 +262,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
     mob.speed = speed;
     mob.duration = 0.375f;
     mob.leaves_motion_trail = true;
+    mob.skill_id = kSkillId;
 
     if (auto *dash = registry.try_get<DashComponent>(owner)) {
       dash->isDashing = true;

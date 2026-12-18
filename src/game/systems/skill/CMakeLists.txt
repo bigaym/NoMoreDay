@@ -31,9 +31,11 @@ add_library(NoMoreDayGameSkill STATIC
     SkillCastConstraintService.cpp
     SkillDisplayPreviewService.cpp
     SkillProfileResolve.cpp
+    SkillShopService.cpp
     SkillSpecializationBaker.cpp
     SkillStatusService.cpp
     SkillSystem.cpp
+    SkillTrialService.cpp
     SummonAISystem.cpp
     SummonCombatBridge.cpp
     SummonLifecycleSystem.cpp

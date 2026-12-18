@@ -40,6 +40,7 @@ enum class CombatEventType : uint8_t {
     OnManaSpent,      // 消耗魔力时
     OnUsePotion,      // 使用药水时
     OnResourceConsumed, // 消耗特殊资源时 (如剑意)
+    OnResourceGained, // 获得特殊资源时 (与消耗对称，满值/溢出增量为 0 时不发)
     
     // === Skills ===
     OnChannelTick,    // 引导技能每跳时
@@ -55,7 +56,7 @@ enum class CombatEventType : uint8_t {
     OnMinionDeath,    // 召唤物死亡时
     OnMinionHit,      // 召唤物命中时
     
-    Count // 29 total
+    Count // 30 total
 };
 
 /**
@@ -483,6 +484,24 @@ inline CombatEvent CreateResourceConsumed(
     evt.tags = resource_tag;
     evt.value = amount;
     evt.skill_id = skill_id;
+    return evt;
+}
+
+// 资源获得：value=本次实际增量，value2=当前值；为免扩大热路径事件结构，
+// 上限复用 reported_damage 字段承载（该字段仅在伤害事件 handler 中解读）。
+inline CombatEvent CreateResourceGained(
+    entt::entity entity, Tag resource_tag, float amount, float current_value,
+    float max_value, uint8_t trigger_depth = 0
+) {
+    CombatEvent evt;
+    evt.type = CombatEventType::OnResourceGained;
+    evt.source = entity;
+    evt.tags = resource_tag;
+    evt.value = amount;
+    evt.value2 = current_value;
+    evt.reported_damage = max_value;
+    // 获得事件同样携带派发深度，供后续触发链累加；默认 0 保持既有调用语义。
+    evt.trigger_depth = trigger_depth;
     return evt;
 }
 

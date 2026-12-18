@@ -26,6 +26,18 @@ constexpr uint32_t kMaxModifierRecordIdsPerItem = 64;
 // 单个物品旁表允许持久化的状态技能 ID 上限，与解码侧 statusIdCount 校验一致。
 constexpr uint32_t kMaxStatusSkillIdsPerItem = 64;
 
+// 装备授予的主动技能合法区间（通用主动技 1000..1999）；
+// 非法值或未授予统一编码为 INVALID_SKILL_ID 哨兵。
+constexpr uint32_t kMinGrantedActiveSkillId = 1000;
+constexpr uint32_t kMaxGrantedActiveSkillId = 1999;
+
+[[nodiscard]] uint32_t normalizeGrantedActiveSkillId(uint32_t id) {
+  if (id < kMinGrantedActiveSkillId || id > kMaxGrantedActiveSkillId) {
+    return INVALID_SKILL_ID;
+  }
+  return id;
+}
+
 // 单个物品旁表允许持久化的属性转换 / 伤害修正条数上限，
 // 与解码侧 convCount/dmgCount 的固定上限保持一致，避免编码写入解码必然拒绝的数据。
 constexpr uint32_t kMaxConversionsPerItem = 100;
@@ -229,6 +241,10 @@ std::vector<uint8_t> buildItemSideTablesSection(const ItemStorageService &servic
     for (const uint32_t statusId : normalizedStatusIds) {
       appendBytes(payload, statusId);
     }
+
+    // granted_active_skill_id (v4)：未授予或非法 ID 写 INVALID_SKILL_ID 哨兵
+    appendBytes(payload,
+                normalizeGrantedActiveSkillId(data.granted_active_skill_id));
   }
 
   return payload;
@@ -860,12 +876,20 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
           }
         }
 
+        // v4 起追加 granted_active_skill_id；v2/v3 旧档缺省为 INVALID_SKILL_ID。
+        uint32_t grantedActiveSkillId = INVALID_SKILL_ID;
+        if (fileHeader.version >= 4) {
+          if (!readBytes(ptr, end, grantedActiveSkillId)) return false;
+        }
+
         auto &targetData = sideTables[idx];
         targetData.conversions = std::move(data.conversions);
         targetData.damage_modifiers = std::move(data.damage_modifiers);
         targetData.modifier_record_ids = std::move(recordIds);
         targetData.status_skill_ids =
             NormalizeStatusSkillIds(statusIds, "ItemPersistenceCodec");
+        targetData.granted_active_skill_id =
+            normalizeGrantedActiveSkillId(grantedActiveSkillId);
       }
       break;
     }

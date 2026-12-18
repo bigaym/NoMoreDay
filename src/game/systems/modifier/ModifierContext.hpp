@@ -1,5 +1,6 @@
 #pragma once
 
+#include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 
 #include <algorithm>
@@ -109,12 +110,13 @@ operator&(const ModifierOpCategory lhs, const ModifierOpCategory rhs) {
 inline constexpr uint32_t kAllStatTargets = 0xFFFFFFFFu;
 
 // 运行时算子缩放标记：决定 param_f32 的幅度来源。
-// 1 << 3 为保留位，不定义 ClampMax（钳位由 AttributePipeline 与状态层负责）。
+// 1 << 4 及更高位保留，不定义 ClampMax（钳位由 AttributePipeline 与状态层负责）。
 enum class ModifierOpFlags : uint16_t {
   None = 0u,
   ScaleByNodePoints = 1u << 0,
   ScaleByStatusStacks = 1u << 1,
   ScaleByDynamicSource = 1u << 2,
+  ScaleByBladeStacks = 1u << 3,
 };
 
 [[nodiscard]] constexpr ModifierOpFlags operator|(const ModifierOpFlags lhs,
@@ -142,6 +144,7 @@ enum class DynamicSourceKind : uint32_t {
   CurrentBarrier = 4,     // 当前屏障绝对值
   ActiveStatusStacks = 5, // 指定状态技能的当前层数
   ActiveAuraCount = 6,    // 当前激活光环状态数量
+  Intelligence = 7,       // 主属性智力终值（Pass 1 快照）
 };
 
 // 过滤器条件位掩码（ModifierRuntimeFilter::condition_flags 取值）。
@@ -225,6 +228,9 @@ struct ModifierEvalContext {
   float current_mana = 0.0f;
   float current_barrier = 0.0f;
   uint8_t active_aura_count = 0;
+  // 当前剑意层数（BladeResourceComponent.current）；非剑意资源实体保持 0，
+  // 供 ScaleByBladeStacks 与剑意层动态缩放实时读取，无需每帧重建组件。
+  int16_t blade_stacks = 0;
   // 超出 32 槽状态快照而未写入 active_statuses 的条目数（饱和计数）。
   uint32_t overflow_status_count = 0;
   // Pass 1 栈上只读属性数组（长度 StatType::Count），供 Pass 2 转换/动态算子读取。
@@ -300,6 +306,11 @@ struct ModifierEvalContext {
       return static_cast<float>(GetStatusStacks(statusSkillId));
     case DynamicSourceKind::ActiveAuraCount:
       return static_cast<float>(active_aura_count);
+    case DynamicSourceKind::Intelligence:
+      if (pass1_stats != nullptr) {
+        return pass1_stats[static_cast<size_t>(StatType::Intelligence)];
+      }
+      return 0.0f;
     default:
       return 0.0f;
     }

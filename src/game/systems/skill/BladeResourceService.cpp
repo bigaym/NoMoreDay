@@ -1,7 +1,10 @@
 #include "game/systems/skill/BladeResourceService.hpp"
 
 #include "core/logging/Logger.hpp"
+#include "core/math/ThreadSafeRandom.hpp"
 #include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 
 #include <algorithm>
@@ -14,6 +17,7 @@ constexpr float kDemonBladeHealthCostMultiplier = 2.0f;
 constexpr float kDemonBladeLowLifeThreshold = 0.35f;
 constexpr float kBloodthirstDamagePerStack = 0.05f;
 constexpr float kBloodthirstDamageTakenPerStack = 0.03f;
+constexpr float kFormlessBladeWaiveChance = 0.35f;
 
 void MarkStatsDirty(entt::registry &registry, entt::entity entity) {
   registry.emplace_or_replace<StatsDirty>(entity);
@@ -52,6 +56,26 @@ void UpdateBladeResourceTimers(BladeResourceComponent &resource, float dt) {
     resource.time_since_last_gain = 0.0f;
     resource.decay_tick_timer = 0.0f;
   }
+}
+
+// 检查目标当前是否持有“剑意不衰减”标记的状态（3024 无尽剑流）。
+bool HasNoBladeDecay(const entt::registry &registry, entt::entity entity) {
+  const auto *statuses = registry.try_get<SkillStatusComponent>(entity);
+  if (statuses == nullptr) {
+    return false;
+  }
+  for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+    const auto &inst = statuses->instances[i];
+    if (inst.stacks <= 0) {
+      continue;
+    }
+    const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+    if (def != nullptr &&
+        HasStatusFlag(def->status_flags, StatusFlags::NoBladeDecay)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 void CleanupTracking(std::unordered_map<uint64_t, BladeResourceHitTracking> &tracking,
@@ -121,8 +145,30 @@ void BladeResourceService::SetMaxResource(entt::registry &registry,
   SyncLegacySwordIntent(registry, entity);
 }
 
+bool BladeResourceService::ShouldWaiveBladeConsumption(
+    const entt::registry &registry, const entt::entity entity) {
+  const auto *statuses = registry.try_get<SkillStatusComponent>(entity);
+  if (statuses == nullptr) {
+    return false;
+  }
+  for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+    const auto &inst = statuses->instances[i];
+    if (inst.stacks <= 0) {
+      continue;
+    }
+    const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+    if (inst.HasFlag(StatusFlags::FormlessBlade) ||
+        (def != nullptr &&
+         HasStatusFlag(def->status_flags, StatusFlags::FormlessBlade))) {
+      return utils::ThreadSafeRandom::GetFloat01() < kFormlessBladeWaiveChance;
+    }
+  }
+  return false;
+}
+
 bool BladeResourceService::Gain(entt::registry &registry, entt::entity entity,
-                                int amount, uint32_t source_skill_id) {
+                                int amount, uint32_t source_skill_id,
+                                uint8_t trigger_depth) {
   (void)source_skill_id;
   auto *resource = registry.try_get<BladeResourceComponent>(entity);
   if (resource == nullptr || amount <= 0) {
@@ -137,6 +183,15 @@ bool BladeResourceService::Gain(entt::registry &registry, entt::entity entity,
 
   if (resource->current != previous) {
     MarkStatsDirty(registry, entity);
+    // 正向增加的唯一出口：满值/溢出导致增量为 0 时先前的比较会直接走 false 返回；
+    // 消耗路径由 Consume 发 OnResourceConsumed，这里只发获得事件。
+    // 剑意/剑流/嗜血共用 Tag::SwordSkill，具体资源种类由实体上的组件区分。
+    CombatEventDispatcher::Dispatch(
+        registry,
+        CombatEventFactory::CreateResourceGained(
+            entity, Tag::SwordSkill, static_cast<float>(resource->current - previous),
+            static_cast<float>(resource->current),
+            static_cast<float>(resource->max), trigger_depth));
     return true;
   }
   return false;
@@ -147,6 +202,10 @@ bool BladeResourceService::Consume(entt::registry &registry, entt::entity entity
   auto *resource = registry.try_get<BladeResourceComponent>(entity);
   if (resource == nullptr || amount <= 0 || resource->current < amount) {
     return false;
+  }
+  // 无形之刃：在唯一消耗出口判定免耗，未扣除资源时不派发消耗事件。
+  if (ShouldWaiveBladeConsumption(registry, entity)) {
+    return true;
   }
 
   const bool armRestartWindow =
@@ -320,7 +379,12 @@ void BladeResourceService::Update(entt::registry &registry, float dt) {
     if (resource.restart_window_timer <= 0.0f) {
       resource.restart_window_ready = false;
     }
-    UpdateBladeResourceTimers(resource, dt);
+    if (!HasNoBladeDecay(registry, entity)) {
+      UpdateBladeResourceTimers(resource, dt);
+    } else {
+      resource.time_since_last_gain = 0.0f;
+      resource.decay_tick_timer = 0.0f;
+    }
     CleanupTracking(resource.hit_tracking, current_time);
     if (resource.current != previous) {
       MarkStatsDirty(registry, entity);

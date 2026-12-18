@@ -85,6 +85,9 @@ public:
     using SkillHook = std::function<void(entt::registry&, entt::entity, SkillExecution&)>;
 
     static void Update(entt::registry& registry, systems::SpatialHashGrid& grid, float dt, tf::Executor* executor = nullptr);
+
+    // 1120 旋风：维护状态 3061 的持剑移动自动斩击（也可由测试单独驱动）。
+    static void UpdateWhirlwindAuras(entt::registry& registry, systems::SpatialHashGrid& grid, float dt);
     
     /**
      * @brief Attempt to cast a skill from a specific slot.
@@ -109,6 +112,21 @@ public:
                                         const Vector2 &targetPos, const struct CombatStats *stats,
                                         float damageScale, float delay, float lifetime,
                                         Color tint, const std::bitset<128> &activeNodes = {});
+
+    /**
+     * @brief 3050 影分身：在指定位置召唤复刻本体下一次施法的分身体。
+     */
+    static entt::entity SpawnShadowClone(entt::registry &registry,
+                                         entt::entity owner,
+                                         const Vector2 &position,
+                                         float damageScale, float lifetime);
+
+    /**
+     * @brief 3050 影分身：把本体下一次真实施放绑定到存活的分身体。
+     */
+    static bool TryBindShadowCloneMimic(entt::registry &registry,
+                                        entt::entity owner, uint32_t skill_id,
+                                        const Vector2 &targetPos);
 
     /**
      * @brief Safely trigger derived cast for procs, talents, and equipment.

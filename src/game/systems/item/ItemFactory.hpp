@@ -57,6 +57,15 @@ public:
   // 为稀有/传奇装备掷出技能修饰器 (ItemSkillModifier)
   static void rollSkillModifiers(ItemComponent &item, int level);
 
+  // 传奇专用词缀抽取：从 legendary_affixes.json 按槽位/等级/职业过滤后，
+  // 追加一条 isLegendary 词缀并把 status_skill_ids 与 modifierRecordIds 一并拷贝到物品上。
+  // classMask 为职业位掩码（1 << ProfessionID），仅用于 requiredSkillTags 为职业限定词缀的过滤。
+  // 返回是否成功追加（已存在同类型传奇词缀、无候选或词缀已满时返回 false）。
+  static bool rollLegendaryAffix(ItemComponent &item, uint64_t classMask);
+
+  // 传奇词缀类型判定（1001..1030 / 1101..1120），普通随机踏池必须排除。
+  static bool IsLegendaryAffixType(AffixType type);
+
   // 仅测试使用：清空已加载词缀定义，避免多次 initialize() 追加导致随机池膨胀。
   static void ClearAffixDefinitionsForTests();
   // 仅测试使用：固定随机种子，保证随机词缀滚动物路径可复现。

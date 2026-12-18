@@ -159,6 +159,9 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
         vfx.origin = {pos.x, pos.y};
         vfx.target = {pos.x, pos.y};
         vfx.intensity = kDefaultSkillVfxIntensity;
+        // 领域脉冲的几何与剩余时长随事件下沉，供配方/后续表现层按范围与生命周期缩放。
+        vfx.radius = fieldSnap.radius;
+        vfx.duration = fieldSnap.remaining_duration;
         systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(vfx);
       }
 

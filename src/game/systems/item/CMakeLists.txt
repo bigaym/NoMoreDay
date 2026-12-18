@@ -20,6 +20,7 @@ add_library(NoMoreDayGameItem STATIC
     RunewordSystem.cpp
     SalvageSystem.cpp
     SharedStash.cpp
+    SkillScrollItem.cpp
     StashSystem.cpp
     storage/ItemTemplateRegistry.cpp
     storage/ItemStore.cpp
@@ -39,6 +40,7 @@ target_link_libraries(NoMoreDayGameItem
     PUBLIC
     NoMoreDayGameContracts
     NoMoreDayGameData
+    NoMoreDayGameSkill
     NoMoreDayGameUiShared
     NoMoreDayEngine
     NoMoreDayCore

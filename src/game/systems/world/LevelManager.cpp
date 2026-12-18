@@ -3,6 +3,7 @@
 #include "engine/resource/ResourceManager.hpp"
 #include "engine/resource/UIAssetRegistry.hpp"
 #include "game/foundation/components/MapComponent.hpp"
+#include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/data/BiomeRegistry.hpp"
 #include "game/foundation/data/MosaicData.hpp"
@@ -184,6 +185,15 @@ void LevelManager::spawnLevelEntities() {
              *m_registry, Position{spawnCenterX, spawnCenterY},
              NoMoreDay::Constants::Enemy::TRAINING_DUMMY_MAX_HP);
        }
+
+       // 技能训练师：出生点/木桩旁的固定 NPC，按 E 打开卷轴商店。
+       // 放在出生点 92px 处，确保落在交互半径（100px）内且不与木桩、仓库重叠。
+       auto trainer = m_registry->create();
+       m_registry->emplace<Position>(trainer, spawnCenterX - 60.0f,
+                                     spawnCenterY + 70.0f);
+       m_registry->emplace<NoMoreDay::SkillTrainerComponent>(trainer);
+       m_registry->emplace<NoMoreDay::SkillTrainerPlaceholderRender>(trainer);
+       m_registry->emplace<LocalLevelTag>(trainer);
   }
 
   LOG_INFO("Scanning map for exit portals...");

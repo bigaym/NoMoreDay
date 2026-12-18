@@ -15,6 +15,7 @@
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
+#include "game/foundation/data/SkillUnlockService.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/modifier/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
@@ -32,6 +33,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <span>
 #include <vector>
 
@@ -41,8 +43,11 @@ namespace {
 // 状态关联技能既可能是 2000..2999 派生子技能，也可能是 1000..1999 主动辅助技能。
 constexpr uint32_t kAuxSkillMinId = 1000;
 constexpr uint32_t kAuxSkillMaxId = 2999;
-// 热路径定容上限：覆盖装备/星盘常见组合，溢出时记录告警并截断，避免堆分配。
+// 热路径定容上限：覆盖装备/星盘常见组合，溢出时按优先级裁剪并记录告警，避免堆分配。
 constexpr uint32_t kMaxStatusIds = 64;
+// 收集阶段定容池：需大于最终 64 上限，才能先收集后按确定性优先级排序裁剪。
+constexpr uint32_t kMaxStatusCandidates = 256;
+constexpr uint32_t kMaxStatusInstances = SkillStatusComponent::kMaxStatuses;
 constexpr uint32_t kMaxCooldownSnapshots = TriggerRuleComponent::kMaxRules;
 constexpr uint32_t kMaxRemovedStatusIds = SkillStatusComponent::kMaxStatuses;
 constexpr uint32_t kMaxSetTracks = 32;
@@ -54,6 +59,8 @@ constexpr uint32_t kMaxDirtyEntities = 512;
 // 热路径容量告警限流时间戳（毫秒），避免同帧/连续帧刷屏。
 std::atomic<int64_t> g_mechanismOverflowLog{0};
 std::atomic<int64_t> g_modifierOverflowLog{0};
+// 状态容量裁剪诊断计数：ID 表与实例槽位两层累计被丢弃的状态数。
+std::atomic<uint32_t> g_overflowDropCount{0};
 
 void MarkStatsDirty(entt::registry &registry, const entt::entity entity) {
     if (registry.valid(entity)) {
@@ -113,6 +120,70 @@ struct StatusIdList {
     }
 };
 
+// 候选来源位图，用于优先级分级与告警来源标签。
+constexpr uint8_t kStatusSourceAffix = 1u << 0;
+constexpr uint8_t kStatusSourceRuneword = 1u << 1;
+constexpr uint8_t kStatusSourceAstrolabe = 1u << 2;
+
+struct StatusCandidate {
+    uint32_t id = 0;
+    uint8_t source_mask = 0;
+};
+
+// 定容候选池：收集阶段只按出现顺序去重，最终排序/裁剪仅在重建时发生一次。
+struct StatusCandidatePool {
+    std::array<StatusCandidate, kMaxStatusCandidates> items{};
+    uint32_t count = 0;
+    uint32_t overflow_dropped = 0;
+
+    void AppendUnique(const uint32_t id, const uint8_t source_mask) {
+        if (id == 0) {
+            return;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            if (items[i].id == id) {
+                items[i].source_mask |= source_mask;
+                return;
+            }
+        }
+        if (count >= items.size()) {
+            ++overflow_dropped;
+            return;
+        }
+        items[count++] = {id, source_mask};
+    }
+
+    void AppendUnique(const std::vector<uint32_t> &source,
+                      const uint8_t source_mask) {
+        for (const uint32_t id : source) {
+            AppendUnique(id, source_mask);
+        }
+    }
+};
+
+// 四级裁剪优先级：0 免死保护 > 1 装备词缀/符文之语 > 2 星盘 > 3 限时状态/光环子状态。
+uint8_t GetStatusPriorityTier(const StatusSkillDef *def,
+                              const uint8_t source_mask) {
+    if (def != nullptr) {
+        for (const auto &trigger : def->triggers) {
+            if (trigger.action_kind == TriggerActionKind::InterceptLethal) {
+                return 0;
+            }
+        }
+        if (def->HasFlag(StatusFlags::IsAuraChild) ||
+            def->default_duration > 0.0f) {
+            return 3;
+        }
+    }
+    if ((source_mask & (kStatusSourceAffix | kStatusSourceRuneword)) != 0) {
+        return 1;
+    }
+    if ((source_mask & kStatusSourceAstrolabe) != 0) {
+        return 2;
+    }
+    return 2;
+}
+
 // 按 AttributePipeline 的同一口径选择符文效果列表。
 const std::vector<Affix> &SelectRuneEffects(const ItemComponent &item,
                                             const RuneComponent &rune) {
@@ -137,7 +208,7 @@ struct SetCountTrack {
 // 收集装备、词缀、符文与套装授予的候选状态技能 ID（未校验注册表）。
 void CollectEquipmentStatusIds(const entt::registry &registry,
                                const entt::entity entity,
-                               StatusIdList &out) {
+                               StatusCandidatePool &out) {
     const auto *equipment = registry.try_get<EquipmentComponent>(entity);
     if (equipment == nullptr) {
         return;
@@ -152,10 +223,12 @@ void CollectEquipmentStatusIds(const entt::registry &registry,
         }
         const auto &item = registry.get<ItemComponent>(item_entity);
         for (const auto &affix : item.implicits) {
-            out.AppendUnique(affix.status_skill_ids);
+            out.AppendUnique(affix.status_skill_ids, kStatusSourceAffix);
         }
         for (const auto &affix : item.affixes) {
-            out.AppendUnique(affix.status_skill_ids);
+            const uint8_t source_mask =
+                affix.tier == 10 ? kStatusSourceRuneword : kStatusSourceAffix;
+            out.AppendUnique(affix.status_skill_ids, source_mask);
         }
         for (const entt::entity rune_entity : item.sockets) {
             if (!registry.valid(rune_entity) ||
@@ -164,7 +237,7 @@ void CollectEquipmentStatusIds(const entt::registry &registry,
             }
             const auto &rune = registry.get<RuneComponent>(rune_entity);
             for (const auto &affix : SelectRuneEffects(item, rune)) {
-                out.AppendUnique(affix.status_skill_ids);
+                out.AppendUnique(affix.status_skill_ids, kStatusSourceAffix);
             }
         }
         if (item.rarity == Rarity::Set && item.setNameHash != 0) {
@@ -195,9 +268,9 @@ void CollectEquipmentStatusIds(const entt::registry &registry,
             if (track.count < bonus.requiredCount) {
                 continue;
             }
-            out.AppendUnique(bonus.status_skill_ids);
+            out.AppendUnique(bonus.status_skill_ids, kStatusSourceAffix);
             for (const auto &affix : bonus.bonuses) {
-                out.AppendUnique(affix.status_skill_ids);
+                out.AppendUnique(affix.status_skill_ids, kStatusSourceAffix);
             }
         }
     }
@@ -206,7 +279,7 @@ void CollectEquipmentStatusIds(const entt::registry &registry,
 // 收集星盘活跃职业天赋节点授予的候选状态技能 ID，遵循 Core 封印过滤。
 void CollectAstrolabeStatusIds(const entt::registry &registry,
                                const entt::entity entity,
-                               StatusIdList &out) {
+                               StatusCandidatePool &out) {
     const auto *astrolabe = registry.try_get<AstrolabeComponent>(entity);
     if (astrolabe == nullptr) {
         return;
@@ -241,38 +314,169 @@ void CollectAstrolabeStatusIds(const entt::registry &registry,
             !astrolabe->isMainProfession(node->profession)) {
             continue;
         }
-        out.AppendUnique(node->status_skill_ids);
+        out.AppendUnique(node->status_skill_ids, kStatusSourceAstrolabe);
     }
 }
 
-// 收集并校验授予列表，按首次出现顺序保持确定性。
+// 把候选来源位图转成告警标签，例如 "[Affix][Astrolabe]"。
+void AppendCandidateDetail(char *buffer, const size_t capacity, size_t &offset,
+                           const StatusCandidate &candidate) {
+    if (offset + 2 >= capacity) {
+        return;
+    }
+    char label_buffer[48] = {};
+    size_t label_offset = 0;
+    const auto append_label = [&](const char *label) {
+        const int written = std::snprintf(
+            label_buffer + label_offset, sizeof(label_buffer) - label_offset,
+            "%s%s", label_offset == 0 ? "" : ",", label);
+        if (written > 0) {
+            const size_t available = sizeof(label_buffer) - 1 - label_offset;
+            label_offset += std::min(static_cast<size_t>(written), available);
+        }
+    };
+    if ((candidate.source_mask & kStatusSourceAffix) != 0) {
+        append_label("Affix");
+    }
+    if ((candidate.source_mask & kStatusSourceRuneword) != 0) {
+        append_label("Runeword");
+    }
+    if ((candidate.source_mask & kStatusSourceAstrolabe) != 0) {
+        append_label("Astrolabe");
+    }
+    const int written = std::snprintf(
+        buffer + offset, capacity - offset, "[%s]%u ",
+        label_offset > 0 ? label_buffer : "Unknown", candidate.id);
+    if (written > 0) {
+        const size_t available = capacity - 1 - offset;
+        offset += std::min(static_cast<size_t>(written), available);
+    }
+}
+
+// 截断输出统一告警：包含裁剪层、来源标签、被丢弃 ID 与累计诊断计数。
+void LogStatusOverflow(const char *layer, const uint32_t layer_limit,
+                       const entt::entity entity,
+                       const StatusCandidatePool &candidates,
+                       const uint32_t kept_count, const uint32_t drop_begin,
+                       const uint32_t drop_end) {
+    const uint32_t dropped_count = drop_end - drop_begin;
+    if (dropped_count == 0) {
+        return;
+    }
+    char detail_buffer[1024] = {};
+    size_t detail_offset = 0;
+    for (uint32_t i = drop_begin; i < drop_end; ++i) {
+        if (detail_offset + 32 >= sizeof(detail_buffer)) {
+            const int written = std::snprintf(
+                detail_buffer + detail_offset,
+                sizeof(detail_buffer) - detail_offset, "...");
+            if (written > 0) {
+                const size_t available = sizeof(detail_buffer) - 1 - detail_offset;
+                detail_offset +=
+                    std::min(static_cast<size_t>(written), available);
+            }
+            break;
+        }
+        AppendCandidateDetail(detail_buffer, sizeof(detail_buffer), detail_offset,
+                              candidates.items[i]);
+    }
+    const uint32_t total_dropped =
+        g_overflowDropCount.fetch_add(dropped_count,
+                                      std::memory_order_relaxed) +
+        dropped_count;
+    LOG_WARN("CapabilityAssembler: status capacity overflow layer={} limit={} "
+             "entity={} kept={} dropped={} overflow_drop_count={} "
+             "dropped_details=[{}]",
+             layer, layer_limit, static_cast<uint32_t>(entity), kept_count,
+             dropped_count, total_dropped, detail_buffer);
+}
+
+// 收集并校验授予列表，按确定性四级优先级裁剪：免死保护 > 装备词缀/符文之语 >
+// 星盘 > 限时状态/光环子状态；同级按 status_skill_id 升序。排序只在重建路径执行。
 StatusIdList CollectDesiredStatusIds(const entt::registry &registry,
                                      const entt::entity entity) {
-    StatusIdList candidates;
+    StatusCandidatePool candidates;
     CollectEquipmentStatusIds(registry, entity, candidates);
     CollectAstrolabeStatusIds(registry, entity, candidates);
-    if (candidates.overflowed) {
-        LOG_WARN("CapabilityAssembler: candidate status skill ids exceed "
-                 "capacity ({}) on entity {}, extra ids ignored",
-                 kMaxStatusIds, static_cast<uint32_t>(entity));
+    if (candidates.overflow_dropped > 0) {
+        const uint32_t total_dropped =
+            g_overflowDropCount.fetch_add(candidates.overflow_dropped,
+                                          std::memory_order_relaxed) +
+            candidates.overflow_dropped;
+        LOG_WARN("CapabilityAssembler: candidate status pool overflow "
+                 "capacity={} entity={} dropped={} overflow_drop_count={}",
+                 kMaxStatusCandidates, static_cast<uint32_t>(entity),
+                 candidates.overflow_dropped, total_dropped);
     }
 
-    StatusIdList desired;
     const auto &status_registry = StatusSkillRegistry::Get();
+    uint32_t valid_count = 0;
     for (uint32_t i = 0; i < candidates.count; ++i) {
-        const uint32_t id = candidates.ids[i];
+        const uint32_t id = candidates.items[i].id;
         if (status_registry.Get(id) == nullptr) {
             LOG_WARN("CapabilityAssembler: ignore invalid or unregistered "
                      "status skill id {} on entity {}",
                      id, static_cast<uint32_t>(entity));
             continue;
         }
-        (void)desired.AppendUnique(id);
+        if (valid_count != i) {
+            candidates.items[valid_count] = candidates.items[i];
+        }
+        ++valid_count;
     }
-    if (desired.overflowed) {
-        LOG_WARN("CapabilityAssembler: desired status skill ids exceed "
-                 "capacity ({}) on entity {}, extra ids ignored",
-                 kMaxStatusIds, static_cast<uint32_t>(entity));
+
+    const auto priority_of = [&status_registry](
+                                 const StatusCandidate &candidate) {
+        return GetStatusPriorityTier(status_registry.Get(candidate.id),
+                                     candidate.source_mask);
+    };
+    std::sort(candidates.items.begin(),
+              candidates.items.begin() + valid_count,
+              [&priority_of](const StatusCandidate &lhs,
+                             const StatusCandidate &rhs) {
+                  const uint8_t lhs_tier = priority_of(lhs);
+                  const uint8_t rhs_tier = priority_of(rhs);
+                  if (lhs_tier != rhs_tier) {
+                      return lhs_tier < rhs_tier;
+                  }
+                  return lhs.id < rhs.id;
+              });
+
+    // 第一层：能力状态 ID 表上限 64。
+    const uint32_t kept_after_id_cap =
+        std::min(valid_count, kMaxStatusIds);
+    if (valid_count > kept_after_id_cap) {
+        LogStatusOverflow("id_capacity", kMaxStatusIds, entity, candidates,
+                          kept_after_id_cap, kept_after_id_cap, valid_count);
+    }
+
+    // 第二层：实例槽位上限 32，外部施加的状态先占槽位，避免装配后被静默挤掉。
+    uint32_t external_instances = 0;
+    if (const auto *status_component =
+            registry.try_get<SkillStatusComponent>(entity)) {
+        for (uint8_t i = 0; i < status_component->ClampedCount(); ++i) {
+            const auto &inst = status_component->instances[i];
+            if (inst.stacks > 0 &&
+                inst.source_kind != TriggerSourceKind::Capability) {
+                ++external_instances;
+            }
+        }
+    }
+    const uint32_t instance_capacity =
+        kMaxStatusInstances > external_instances
+            ? kMaxStatusInstances - external_instances
+            : 0;
+    const uint32_t kept_after_instance_cap =
+        std::min(kept_after_id_cap, instance_capacity);
+    if (kept_after_id_cap > kept_after_instance_cap) {
+        LogStatusOverflow("instance_capacity", kMaxStatusInstances, entity,
+                          candidates, kept_after_instance_cap,
+                          kept_after_instance_cap, kept_after_id_cap);
+    }
+
+    StatusIdList desired;
+    for (uint32_t i = 0; i < kept_after_instance_cap; ++i) {
+        desired.ids[desired.count++] = candidates.items[i].id;
     }
     return desired;
 }
@@ -570,6 +774,7 @@ void SyncMechanisms(entt::registry &registry, const entt::entity entity,
             instance.target_status_skill_id =
                 mechanism_def.target_status_skill_id;
             instance.require_stationary = mechanism_def.require_stationary;
+            instance.require_blade_ward = mechanism_def.require_blade_ward;
             instance.interval = mechanism_def.interval;
             instance.decay_delay = mechanism_def.decay_delay;
             instance.max_stacks = mechanism_def.max_stacks;
@@ -828,6 +1033,21 @@ void RefreshDynamicStatWatch(entt::registry &registry,
         }
     }
 
+    // 状态技与触发规则携带的生命阈值监听同样需要 watch：
+    // 状态技施加时会把其触发规则写入 TriggerRuleComponent（source_kind=StatusSkill），
+    // 因此这里按 listen_event 扫描即可覆盖“仅状态技、无 UMR”的场景。
+    const auto listensTo = [&](const CombatEventType type) {
+        const uint32_t bit = 1u << static_cast<uint8_t>(type);
+        const auto *rules = registry.try_get<TriggerRuleComponent>(entity);
+        return rules != nullptr && (rules->active_event_mask & bit) != 0u;
+    };
+    if (listensTo(CombatEventType::OnLowHealth)) {
+        watch_mask |= DynamicStatWatch::kWatchLowHealth;
+    }
+    if (listensTo(CombatEventType::OnFullHealth)) {
+        watch_mask |= DynamicStatWatch::kWatchFullHealth;
+    }
+
     if (watch_mask == 0u) {
         registry.remove<DynamicStatWatchComponent>(entity);
         return;
@@ -990,6 +1210,14 @@ uint64_t CapabilityAssembler::ComputeSignature(
     return hash;
 }
 
+uint32_t CapabilityAssembler::GetOverflowDropCount() {
+    return g_overflowDropCount.load(std::memory_order_relaxed);
+}
+
+void CapabilityAssembler::ResetOverflowDropCountForTests() {
+    g_overflowDropCount.store(0, std::memory_order_relaxed);
+}
+
 void CapabilityAssembler::ProcessDirtyEntities(entt::registry &registry) {
     ZoneScopedN("CapabilityAssembler::ProcessDirtyEntities");
     if (!SkillFrameworkConfig::IsCapabilitySystemEnabled()) {
@@ -1108,6 +1336,9 @@ void CapabilityAssembler::Rebuild(entt::registry &registry,
 
     // 7) 刷新动态监听掩码。
     RefreshDynamicStatWatch(registry, entity);
+
+    // 7.5) 按当前装备重算装备授予的拓展主动技能。
+    (void)SkillUnlockService::RebuildFromEquipment(registry, entity);
 
     // 记录本次签名，避免未变化时重复重建。
     const uint64_t signature = ComputeSignature(registry, entity);

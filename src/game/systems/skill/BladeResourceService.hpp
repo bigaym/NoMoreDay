@@ -15,8 +15,10 @@ public:
   static void RemoveBladeResource(entt::registry &registry, entt::entity entity);
   static void SetMaxResource(entt::registry &registry, entt::entity entity,
                              int max_resource);
+  // trigger_depth 透传到 OnResourceGained 事件，供触发链做派发深度门禁；
+  // 默认 0 保持既有调用方无需改动。
   static bool Gain(entt::registry &registry, entt::entity entity, int amount,
-                   uint32_t source_skill_id);
+                   uint32_t source_skill_id, uint8_t trigger_depth = 0);
   static bool Consume(entt::registry &registry, entt::entity entity, int amount,
                       uint32_t source_skill_id);
   static int ConsumeUpTo(entt::registry &registry, entt::entity entity,
@@ -54,6 +56,9 @@ public:
   static void Update(entt::registry &registry, float dt);
   static bool ShouldAutoEmpowerOnCast(const entt::registry &registry,
                                       entt::entity entity);
+  // 无形之刃（3046）：检查本次剑意消耗是否被随机免除。
+  static bool ShouldWaiveBladeConsumption(const entt::registry &registry,
+                                          entt::entity entity);
   static BladeAttunement GetHeavenlyAttunement(const entt::registry &registry,
                                                entt::entity entity);
   static Tag GetHeavenlyAttunementElementTag(const entt::registry &registry,

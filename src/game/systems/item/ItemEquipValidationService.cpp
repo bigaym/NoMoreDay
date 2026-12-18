@@ -8,10 +8,12 @@ EquipSlotValidationResult ItemEquipValidationService::ValidateAndResolveSlot(
     EquipmentSlot targetSlot, bool hasTitanGrip) {
   EquipmentSlot itemSlot = item.slot;
   ItemType itemType = item.type;
+  bool isTwoHanded = item.isTwoHanded;
   if (itemSlot == EquipmentSlot::None && item.baseId > 0) {
     if (const auto *tmpl = ItemTemplateRegistry::Instance().find(item.baseId)) {
       itemSlot = tmpl->slot;
       itemType = tmpl->type;
+      isTwoHanded = tmpl->isTwoHanded;
     }
   }
 
@@ -38,6 +40,12 @@ EquipSlotValidationResult ItemEquipValidationService::ValidateAndResolveSlot(
   }
 
   if (!canEquip) {
+    return {false, resolvedSlot};
+  }
+
+  // 双手武器默认只能占主手；3051 泰坦之握生效时，副手槽也允许双手武器
+  //（双手按单手处理），但无该钩子时仍须拒绝，避免非法双持。
+  if (isTwoHanded && resolvedSlot != EquipmentSlot::MainHand && !hasTitanGrip) {
     return {false, resolvedSlot};
   }
 

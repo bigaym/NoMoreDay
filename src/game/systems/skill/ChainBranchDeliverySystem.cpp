@@ -7,6 +7,8 @@
 #include "game/foundation/components/Stats.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
+#include "engine/render/GPUSkillEffectSystem.hpp"
+#include "engine/render/SkillVfxEvent.hpp"
 #include "core/logging/Logger.hpp"
 #include <algorithm>
 #include <array>
@@ -23,6 +25,8 @@ constexpr float kChainShockDuration = 3.0f;
 
 // 与技能触发入口统一的深度预算：入口 depth >= 2 立即阻断，子钩子传 parent + 1。
 constexpr uint8_t kMaxTriggerDepth = 2;
+// 连锁命中视觉事件的默认强度，与领域脉冲保持一致，不做额外放大。
+constexpr float kChainVfxIntensity = 1.0f;
 // 单帧处理的链式载体上限与待派发钩子上限；使用定容栈缓冲避免热路径堆分配。
 constexpr size_t kMaxChainCarriersPerUpdate = 256;
 constexpr size_t kMaxPendingHooksPerChain = 8;
@@ -173,6 +177,14 @@ void ChainBranchDeliverySystem::Update(entt::registry &registry,
     const float searchRadius = chain.search_radius;
     const float searchRadiusSq = searchRadius * searchRadius;
 
+    // 连锁跳跃的视觉起点：优先载体位置，载体无位置时回退到当前目标位置。
+    Vector2 chainAnchor{0.0f, 0.0f};
+    if (const auto *carrierPos = registry.try_get<Position>(chainEntity)) {
+      chainAnchor = {carrierPos->x, carrierPos->y};
+    } else if (const auto *targetPos = registry.try_get<Position>(chain.current_target)) {
+      chainAnchor = {targetPos->x, targetPos->y};
+    }
+
     // 第 1 跳为 1.0，此后每跳乘 (1 - falloff)。
     float jumpMultiplier = 1.0f;
     bool hasHit = false;
@@ -234,6 +246,25 @@ void ChainBranchDeliverySystem::Update(entt::registry &registry,
           req.additional_tags = profileTags;
         }
         (void)ResolveDamage(registry, req, target);
+      }
+
+      // 连锁每跳提交一次视觉事件：连锁本身在单帧内完成，真实生命周期由命中施加的
+      // 异常状态承载，因此持续时间按组件配置的异常时长推导（未配置时沿用默认感电时长）；
+      // 半径取本次连锁的搜索半径，即相邻两跳之间的实际可达范围。
+      if (skillId != 0 && hasHitPosition) {
+        const float vfxDuration =
+            chain.ailment_duration > 0.0f ? chain.ailment_duration : kChainShockDuration;
+        SkillVfxEvent vfx{};
+        vfx.skillId = skillId;
+        vfx.castId = chain.cast_id;
+        vfx.type = SkillVfxEventType::CastImpact;
+        vfx.origin = chainAnchor;
+        vfx.target = hitPos;
+        vfx.intensity = kChainVfxIntensity;
+        vfx.radius = searchRadius;
+        vfx.duration = vfxDuration;
+        systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(vfx);
+        chainAnchor = hitPos;
       }
 
       // 命中时记录 on_hit 子技能派发（深度 = 父层 + 1，深度预算不足或队列满时跳过）。

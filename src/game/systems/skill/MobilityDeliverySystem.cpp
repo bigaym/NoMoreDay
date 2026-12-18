@@ -4,6 +4,10 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
+#include "game/contracts/CombatEvents.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
+#include "engine/render/GPUSkillEffectSystem.hpp"
+#include "engine/render/SkillVfxEvent.hpp"
 #include <vector>
 
 namespace NoMoreDay {
@@ -16,6 +20,37 @@ void MobilityDeliverySystem::Update(entt::registry &registry, float dt) {
   auto mob_view = registry.view<MobilityComponent>();
   for (auto entity : mob_view) {
     auto &mob = mob_view.get<MobilityComponent>(entity);
+    // 起手帧（timer 尚未推进）发一次 OnDash；后续逐帧步进不再重复。
+    if (mob.timer <= 0.0f) {
+      const entt::entity dash_owner = (mob.owner != entt::null && registry.valid(mob.owner))
+                                          ? mob.owner
+                                          : entity;
+      CombatEventDispatcher::Dispatch(
+          registry, CombatEventFactory::CreateOnDash(
+                        dash_owner, mob.skill_id, mob.speed * mob.duration));
+
+      // 冲刺起手提交一次视觉事件：位移半径取本次冲刺实际覆盖距离 speed * duration，
+      // 持续时间取组件配置的冲刺时长；两者都是该位移效果的真实生命周期参数，
+      // 位移为 0 时不提交（避免产生无意义的零半径事件）。
+      const float dashDistance = mob.speed * mob.duration;
+      if (mob.skill_id != 0 && dashDistance > 0.0f) {
+        Vector2 dashFrom{0.0f, 0.0f};
+        if (const auto *ownerPos = registry.try_get<Position>(dash_owner)) {
+          dashFrom = {ownerPos->x, ownerPos->y};
+        }
+        SkillVfxEvent dashVfx{};
+        dashVfx.skillId = mob.skill_id;
+        dashVfx.castId = mob.cast_id;
+        dashVfx.type = SkillVfxEventType::CastStart;
+        dashVfx.origin = dashFrom;
+        dashVfx.target = {dashFrom.x + mob.direction.x * dashDistance,
+                          dashFrom.y + mob.direction.y * dashDistance};
+        dashVfx.intensity = 1.0f;
+        dashVfx.radius = dashDistance;
+        dashVfx.duration = mob.duration;
+        systems::GPUSkillEffectSystem::Get().SubmitSkillEvent(dashVfx);
+      }
+    }
     mob.timer += dt;
 
     entt::entity target = (mob.target_entity != entt::null && registry.valid(mob.target_entity))

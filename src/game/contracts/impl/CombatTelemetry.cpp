@@ -153,6 +153,8 @@ const char *EventTypeName(const CombatEventType type) {
     return "OnUsePotion";
   case CombatEventType::OnResourceConsumed:
     return "OnResourceConsumed";
+  case CombatEventType::OnResourceGained:
+    return "OnResourceGained";
   case CombatEventType::OnChannelTick:
     return "OnChannelTick";
   case CombatEventType::OnChannelEnd:

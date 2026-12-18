@@ -18,6 +18,10 @@ public:
     // 计算装备与星盘的能力相关签名；仅受相关字段影响。
     [[nodiscard]] static uint64_t ComputeSignature(const entt::registry &registry,
                                                    entt::entity entity);
+
+    // 状态容量裁剪累计丢弃数诊断查询与测试重置。
+    [[nodiscard]] static uint32_t GetOverflowDropCount();
+    static void ResetOverflowDropCountForTests();
 };
 
 } // namespace NoMoreDay

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include <cstdint>
 #include <entt/entity/registry.hpp>
@@ -68,6 +69,10 @@ public:
 
     // 两阶段安全生命周期：Phase A 仅在视图内更新/收集事件并移除到期槽位；
     // Phase B 脱离视图后执行原子清理与 on_expire_skill_id 派生施法。
+    // 记录元素谐振（3040）最近一次施放的伤害元素并刷新 5 秒窗口。
+    static void RecordElementalHarmonyCast(entt::registry &registry,
+                                           entt::entity caster, Tag tags);
+
     static void Tick(entt::registry &registry, float dt);
 
     [[nodiscard]] static bool IsValidStatusSkillId(uint32_t status_skill_id) {

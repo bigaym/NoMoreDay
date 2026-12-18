@@ -2,9 +2,12 @@
 #include "game/systems/combat/damage/DamageTypes.hpp"
 #include "game/foundation/components/Buff.hpp" // ActiveEffectsComponent (减抗来源过滤)
 #include "game/foundation/components/Common.hpp" // Position (元素路径归属判定)
+#include "game/foundation/components/EnemyComponent.hpp" // EnemyRarityComponent
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp" // 253 physical_ignore_res_pct
 #include "game/foundation/components/SkillPointAccess.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/combat/CombatConstants.hpp"
 #include "game/contracts/CombatFormula.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
@@ -20,9 +23,38 @@ namespace {
 
 // 御剑·回旋技能 ID：元素路径系列节点 (871/875/876) 的抗性修正如挂于本技能。
 constexpr uint32_t kSkill8Id = 8u;
+// 心剑技能 ID：心剑穿刺（1118）只作用于该标签对应的技能。
+constexpr uint32_t kMindBladeSkillId = 7u;
 
 float ClampMoreToMultiplier(float more) {
   return std::max(0.0f, 1.0f + more);
+}
+
+// 心剑穿刺（3047）：攻击方拥有状态且状态定义/实例携带 MindPierce 标记。
+bool AttackerHasMindPierce(const entt::registry &registry,
+                           entt::entity attacker) {
+  if (!registry.valid(attacker)) {
+    return false;
+  }
+  const auto *statuses = registry.try_get<SkillStatusComponent>(attacker);
+  if (statuses == nullptr) {
+    return false;
+  }
+  for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+    const auto &inst = statuses->instances[i];
+    if (inst.stacks <= 0) {
+      continue;
+    }
+    if (inst.HasFlag(StatusFlags::MindPierce)) {
+      return true;
+    }
+    const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+    if (def != nullptr &&
+        HasStatusFlag(def->status_flags, StatusFlags::MindPierce)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 } // namespace
@@ -111,6 +143,8 @@ float DamageMitigationService::Apply(
       damage::PoolIndexToDamageType(static_cast<size_t>(type_idx));
   const size_t resist_index =
       damage::PoolIndexToResistIndex(static_cast<size_t>(type_idx));
+  const bool mind_pierce =
+      skill_id == kMindBladeSkillId && AttackerHasMindPierce(registry, attacker);
   float damage_after_res = damage;
   if (skip_mitigation) {
     return damage_after_res;
@@ -206,6 +240,9 @@ float DamageMitigationService::Apply(
         registry, defender, skill_id, damage_type);
     const float effective_max =
         std::max(RESISTANCE_MIN, RESISTANCE_MAX - cap_suppression);
+    if (mind_pierce && res > 0.0f) {
+      res *= 0.5f;
+    }
     res = std::clamp(res, RESISTANCE_MIN, effective_max);
   }
 
@@ -253,6 +290,9 @@ float DamageMitigationService::Apply(
                   skill_id, source_entity);
     float effective_armor =
         armor - pen - endgame.outgoing_armor_reduction;
+    if (mind_pierce && effective_armor > 0.0f) {
+      effective_armor *= 0.5f;
+    }
     // 技能2 湮灭波 (Node 253)：满层剑意巨波无视物理护甲/抗性。
     // 消费交付层显式布尔标志（253 分支设置、经 Projectile 传递），取代旧哨兵值
     // snapshot.armor_pen>=500（穿透数值语义不得承载布尔标记）。snapshot.armor_pen
@@ -276,19 +316,52 @@ float DamageMitigationService::Apply(
     damage_after_res *= armor_multiplier;
   }
 
-  if (defender_stats && defender_stats->damage_reduction > 0.0f) {
-    const float effective_dr = std::clamp(
-        defender_stats->damage_reduction +
-            endgame.incoming_global_damage_reduction_bonus -
-            endgame.outgoing_global_damage_reduction_reduction,
-        0.0f, DR_MAX);
-    damage_after_res *= (1.0f - effective_dr);
-  } else {
-    const float effective_dr = std::clamp(
-        endgame.incoming_global_damage_reduction_bonus -
-            endgame.outgoing_global_damage_reduction_reduction,
-        0.0f, DR_MAX);
-    damage_after_res *= (1.0f - effective_dr);
+  // 允许负减伤（玻璃大炮等受伤惩罚）：受伤乘区最大放大到 1 + kDamageTakenIncreaseCap，
+  // 正值上限仍由 DR_MAX 约束，保持既有减伤上限与 PvP/环境路径不变。
+  constexpr float kDamageTakenIncreaseCap = 0.8f;
+  const float base_dr =
+      defender_stats != nullptr ? defender_stats->damage_reduction : 0.0f;
+  const float effective_dr = std::clamp(
+      base_dr + endgame.incoming_global_damage_reduction_bonus -
+          endgame.outgoing_global_damage_reduction_reduction,
+      -kDamageTakenIncreaseCap, DR_MAX);
+  damage_after_res *= (1.0f - effective_dr);
+
+  // 精英/首领条件增伤（3022 巨人杀手攻击端）：目标为精英或首领时放大本次伤害。
+  if (registry.valid(defender)) {
+    if (const auto *rarity =
+            registry.try_get<EnemyRarityComponent>(defender);
+        rarity != nullptr &&
+        static_cast<uint8_t>(rarity->rarity) >=
+            static_cast<uint8_t>(EnemyRarityComponent::ELITE)) {
+      if (registry.valid(attacker)) {
+        if (const auto *attacker_stats =
+                registry.try_get<CombatStats>(attacker);
+            attacker_stats != nullptr &&
+            attacker_stats->damage_vs_elite != 0.0f) {
+          const float elite_bonus =
+              std::clamp(attacker_stats->damage_vs_elite / 100.0f,
+                         -kDamageTakenIncreaseCap, DR_MAX);
+          damage_after_res *= (1.0f + elite_bonus);
+        }
+      }
+    }
+  }
+
+  // 精英/首领条件减伤（3022 巨人杀手防御端）：攻击者本身为精英/首领时生效。
+  if (defender_stats != nullptr &&
+      defender_stats->damage_reduction_vs_elite != 0.0f &&
+      registry.valid(attacker)) {
+    if (const auto *attacker_rarity =
+            registry.try_get<EnemyRarityComponent>(attacker);
+        attacker_rarity != nullptr &&
+        static_cast<uint8_t>(attacker_rarity->rarity) >=
+            static_cast<uint8_t>(EnemyRarityComponent::ELITE)) {
+      const float elite_dr = std::clamp(
+          defender_stats->damage_reduction_vs_elite / 100.0f,
+          -kDamageTakenIncreaseCap, DR_MAX);
+      damage_after_res *= (1.0f - elite_dr);
+    }
   }
 
   damage_after_res *= ClampMoreToMultiplier(endgame.incoming_damage_taken_more);

@@ -10,12 +10,24 @@
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/NemesisComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/Stats.hpp"
+#include "game/foundation/data/TalentData.hpp"
+#include "core/math/ThreadSafeRandom.hpp"
+#include "game/contracts/CombatEvents.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
+#include "game/foundation/data/SkillScrollRegistry.hpp"
 #include "game/systems/item/FragmentDropSystem.hpp"
+#include "game/systems/item/InventorySystem.hpp"
 #include "game/systems/item/ItemFactory.hpp"
 #include "game/systems/item/LootFilter.hpp"
+#include "game/systems/item/SkillScrollItem.hpp"
 #include <algorithm>
+#include <cmath>
+#include <fstream>
+#include <nlohmann/json.hpp>
 #include <random>
+#include <unordered_map>
 
 namespace NoMoreDay {
 
@@ -144,6 +156,39 @@ void SpawnBiomeMaterialBonus(entt::registry &registry, const PendingDrop &pendin
   }
 }
 
+// 传奇词缀的职业掩码: 取击杀者主修职业对应的位, 无星盘或职业未知时返回 0,
+// 此时只生成通用传奇词缀, 不会因为缺少组件而中断掉落。
+uint64_t ResolveLegendaryClassMask(entt::registry &registry,
+                                   entt::entity killer) {
+  if (killer == entt::null || !registry.valid(killer)) {
+    return 0;
+  }
+  const auto *astrolabe = registry.try_get<AstrolabeComponent>(killer);
+  if (!astrolabe) {
+    return 0;
+  }
+  const int profession = astrolabe->mainProfession;
+  if (profession < 0 || profession >= static_cast<int>(ProfessionID::COUNT)) {
+    return 0;
+  }
+  return 1ull << static_cast<uint8_t>(profession);
+}
+
+// 传奇装备出口补齐传奇词缀。只在物品品质已确定为传奇时写入,
+// 普通/魔法/稀有掉落保持原有词缀; rollLegendaryAffix 自带已有传奇词缀去重。
+void ApplyLegendaryAffixForDrop(entt::registry &registry, entt::entity item,
+                                entt::entity killer) {
+  if (item == entt::null || !registry.valid(item)) {
+    return;
+  }
+  auto *itemComponent = registry.try_get<ItemComponent>(item);
+  if (!itemComponent || itemComponent->rarity != Rarity::Legendary) {
+    return;
+  }
+  ItemFactory::rollLegendaryAffix(*itemComponent,
+                                  ResolveLegendaryClassMask(registry, killer));
+}
+
 } // namespace
 
 // Static member initialization
@@ -237,6 +282,8 @@ void DropSystem::update(entt::registry &registry, int areaLevel) {
               // Create item via factory
               auto item = ItemFactory::createRandomLoot(
                   registry, pending.areaLevel, pending.magicFind);
+              // 传奇掉落出口: 品质/词缀已由工厂初始化完成, 此处补传奇词缀
+              ApplyLegendaryAffixForDrop(registry, item, pending.killer);
               registry.emplace_or_replace<Position>(item, pending.pos.x,
                                                     pending.pos.y);
               registry.emplace<Radius>(item, 15.0f);
@@ -310,6 +357,9 @@ void DropSystem::update(entt::registry &registry, int areaLevel) {
     s_pendingDrops.pop();
     processedCount++;
   }
+
+  // 3. 精英/首领学习卷轴：主线程统一生成可拾取卷轴实体。
+  ProcessPendingSkillScrollDrops(registry);
 }
 
 void DropSystem::GenerateDrops(entt::registry &registry, entt::entity killer,
@@ -405,6 +455,8 @@ void DropSystem::GenerateDrops(entt::registry &registry, entt::entity killer,
         if (entry.type == LootEntryType::Item) {
           auto item = ItemFactory::createRandomLoot(registry, dropLevel,
                                                     mf + rarityMFBoost);
+          // 传奇掉落出口: 与 update 路径保持一致, 品质判定后补传奇词缀
+          ApplyLegendaryAffixForDrop(registry, item, killer);
           registry.emplace_or_replace<Position>(item, pos.x, pos.y);
           registry.emplace<Radius>(item, 15.0f);
           registry.emplace<LocalLevelTag>(item);
@@ -540,6 +592,366 @@ void DropSystem::GenerateDrops(entt::registry &registry, entt::entity killer,
   pending.areaLevel = dropLevel;
   pending.magicFind = mf + rarityMFBoost;
   SpawnBiomeMaterialBonus(registry, pending);
+}
+
+namespace {
+
+// --- 精英/首领学习卷轴掉落（数据驱动，不在此处写死概率与权重） ---
+struct ScrollTierWeight {
+  data::SkillScrollTier tier = data::SkillScrollTier::BasicProjectile;
+  int weight = 0;
+};
+
+struct SkillScrollDropConfig {
+  float eliteChance = 0.0f;
+  float bossChance = 0.0f;
+  int pityElite = 0;
+  int pityBoss = 0;
+  std::vector<ScrollTierWeight> tierWeights;
+};
+
+struct ScrollPityState {
+  int eliteMisses = 0;
+  int bossMisses = 0;
+};
+
+std::mutex g_scroll_drop_mutex;
+std::queue<PendingSkillScrollDrop> g_scroll_drop_queue;
+std::unordered_map<uint32_t, ScrollPityState> g_scroll_pity;
+SkillScrollDropConfig g_scroll_config;
+bool g_scroll_config_loaded = false;
+bool g_scroll_initialized = false;
+uint32_t g_scroll_kill_handler_id = 0;
+std::function<double()> g_scroll_test_rng;
+bool g_scroll_has_chance_override = false;
+float g_scroll_elite_chance_override = 0.0f;
+float g_scroll_boss_chance_override = 0.0f;
+bool g_scroll_has_pity_override = false;
+int g_scroll_elite_pity_override = 0;
+int g_scroll_boss_pity_override = 0;
+uint32_t g_scroll_last_spawned_id = 0;
+uint32_t g_scroll_spawn_sequence = 0;
+
+bool ParseScrollTier(std::string_view text, data::SkillScrollTier &out) {
+  if (text == "basic_projectile") {
+    out = data::SkillScrollTier::BasicProjectile;
+    return true;
+  }
+  if (text == "chain_area") {
+    out = data::SkillScrollTier::ChainArea;
+    return true;
+  }
+  if (text == "channel_skyfall") {
+    out = data::SkillScrollTier::ChannelSkyfall;
+    return true;
+  }
+  return false;
+}
+
+double RollScroll01(const std::function<double()> &rng) {
+  double value = rng ? rng() : utils::ThreadSafeRandom::GetFloat01();
+  if (!std::isfinite(value)) {
+    return 0.0;
+  }
+  return std::clamp(value, 0.0, 0.999999);
+}
+
+// 调用方需持有 g_scroll_drop_mutex。
+const data::SkillScrollData *ChooseSkillScrollLocked(
+    const std::function<double()> &rng) {
+  const auto &scrolls = data::SkillScrollRegistry::Get().GetAllScrolls();
+  if (scrolls.empty()) {
+    return nullptr;
+  }
+
+  int totalWeight = 0;
+  for (const auto &entry : g_scroll_config.tierWeights) {
+    totalWeight += entry.weight;
+  }
+  if (totalWeight <= 0) {
+    return nullptr;
+  }
+
+  int pick = static_cast<int>(RollScroll01(rng) *
+                              static_cast<double>(totalWeight));
+  data::SkillScrollTier tier = data::SkillScrollTier::BasicProjectile;
+  for (const auto &entry : g_scroll_config.tierWeights) {
+    if (pick < entry.weight) {
+      tier = entry.tier;
+      break;
+    }
+    pick -= entry.weight;
+  }
+
+  std::vector<const data::SkillScrollData *> candidates;
+  for (const auto &scroll : scrolls) {
+    if (scroll.tier == tier) {
+      candidates.push_back(&scroll);
+    }
+  }
+  if (candidates.empty()) {
+    return nullptr;
+  }
+  const size_t index = std::min<size_t>(
+      static_cast<size_t>(RollScroll01(rng) *
+                          static_cast<double>(candidates.size())),
+      candidates.size() - 1);
+  return candidates[index];
+}
+
+} // namespace
+
+void DropSystem::Init() {
+  if (!LoadSkillScrollDropConfig("assets/data/skill_scroll_drops.json")) {
+    LOG_ERROR("DropSystem: failed to load assets/data/skill_scroll_drops.json");
+  }
+  if (g_scroll_initialized) {
+    return;
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+    g_scroll_pity.clear();
+    std::queue<PendingSkillScrollDrop> empty;
+    g_scroll_drop_queue.swap(empty);
+  }
+
+  g_scroll_kill_handler_id = CombatEventDispatcher::Register(
+      CombatEventType::OnKill,
+      [](entt::registry &registry, const CombatEvent &evt) {
+        DropSystem::OnEnemyKilled(registry, evt.source, evt.target);
+      },
+      45);
+  g_scroll_initialized = true;
+  LOG_INFO("DropSystem: skill scroll drops initialized");
+}
+
+void DropSystem::Shutdown() {
+  if (!g_scroll_initialized) {
+    return;
+  }
+  if (g_scroll_kill_handler_id != 0) {
+    CombatEventDispatcher::Unregister(CombatEventType::OnKill,
+                                      g_scroll_kill_handler_id);
+    g_scroll_kill_handler_id = 0;
+  }
+  {
+    std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+    g_scroll_pity.clear();
+    std::queue<PendingSkillScrollDrop> empty;
+    g_scroll_drop_queue.swap(empty);
+  }
+  g_scroll_initialized = false;
+  LOG_INFO("DropSystem: skill scroll drops shutdown");
+}
+
+bool DropSystem::LoadSkillScrollDropConfig(const std::string &path) {
+  std::ifstream file(path);
+  if (!file.is_open()) {
+    return false;
+  }
+
+  nlohmann::json json;
+  try {
+    file >> json;
+  } catch (const std::exception &e) {
+    LOG_ERROR("DropSystem: scroll drop config parse error: {}", e.what());
+    return false;
+  }
+  if (!json.is_object() || json.value("schema_version", 0) != 1) {
+    return false;
+  }
+
+  SkillScrollDropConfig candidate;
+  candidate.eliteChance = json.value("elite_chance", -1.0f);
+  candidate.bossChance = json.value("boss_chance", -1.0f);
+  candidate.pityElite = json.value("pity_elite", -1);
+  candidate.pityBoss = json.value("pity_boss", -1);
+  if (candidate.eliteChance < 0.0f || candidate.eliteChance > 1.0f ||
+      candidate.bossChance < 0.0f || candidate.bossChance > 1.0f ||
+      candidate.pityElite < 0 || candidate.pityBoss < 0) {
+    return false;
+  }
+  if (!json.contains("tier_weights") || !json["tier_weights"].is_array() ||
+      json["tier_weights"].empty()) {
+    return false;
+  }
+  for (const auto &entry : json["tier_weights"]) {
+    if (!entry.is_object()) {
+      return false;
+    }
+    ScrollTierWeight weight;
+    if (!ParseScrollTier(entry.value("tier", std::string{}), weight.tier)) {
+      return false;
+    }
+    weight.weight = entry.value("weight", 0);
+    if (weight.weight <= 0) {
+      return false;
+    }
+    candidate.tierWeights.push_back(weight);
+  }
+
+  {
+    std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+    g_scroll_config = std::move(candidate);
+    g_scroll_config_loaded = true;
+  }
+  return true;
+}
+
+void DropSystem::OnEnemyKilled(entt::registry &registry, entt::entity killer,
+                               entt::entity victim) {
+  if (!g_scroll_config_loaded || !registry.valid(victim)) {
+    return;
+  }
+  const auto *rarity = registry.try_get<EnemyRarityComponent>(victim);
+  if (rarity == nullptr) {
+    return;
+  }
+  const bool boss = rarity->rarity == EnemyRarityComponent::BOSS;
+  const bool elite = rarity->rarity == EnemyRarityComponent::ELITE;
+  if (!boss && !elite) {
+    return;
+  }
+  if (!registry.valid(killer) || !registry.all_of<PlayerTag>(killer)) {
+    return;
+  }
+  const auto *position = registry.try_get<Position>(victim);
+  if (position == nullptr) {
+    return;
+  }
+
+  std::function<double()> rng;
+  {
+    std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+    rng = g_scroll_test_rng;
+  }
+  const double roll = RollScroll01(rng);
+  const uint32_t playerKey = entt::to_integral(killer);
+
+  std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+  const float chance =
+      boss ? (g_scroll_has_chance_override ? g_scroll_boss_chance_override
+                                           : g_scroll_config.bossChance)
+           : (g_scroll_has_chance_override ? g_scroll_elite_chance_override
+                                           : g_scroll_config.eliteChance);
+  const int pityLimit =
+      boss ? (g_scroll_has_pity_override ? g_scroll_boss_pity_override
+                                         : g_scroll_config.pityBoss)
+           : (g_scroll_has_pity_override ? g_scroll_elite_pity_override
+                                         : g_scroll_config.pityElite);
+
+  ScrollPityState &pity = g_scroll_pity[playerKey];
+  int &misses = boss ? pity.bossMisses : pity.eliteMisses;
+  const bool guaranteed = pityLimit > 0 && misses >= pityLimit;
+  if (!guaranteed && roll >= static_cast<double>(chance)) {
+    ++misses;
+    return;
+  }
+
+  const data::SkillScrollData *scroll = ChooseSkillScrollLocked(rng);
+  if (scroll == nullptr) {
+    return;
+  }
+
+  PendingSkillScrollDrop request;
+  request.player = killer;
+  request.scrollId = scroll->id;
+  request.pos = {position->x, position->y};
+  request.boss = boss;
+  request.previousMisses = misses;
+  g_scroll_drop_queue.push(request);
+  misses = 0;
+}
+
+void DropSystem::ProcessPendingSkillScrollDrops(entt::registry &registry) {
+  std::queue<PendingSkillScrollDrop> pending;
+  {
+    std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+    g_scroll_drop_queue.swap(pending);
+  }
+
+  static constexpr float kOffsets[4][2] = {
+      {0.0f, 0.0f}, {18.0f, 8.0f}, {-16.0f, 12.0f}, {10.0f, -18.0f}};
+
+  while (!pending.empty()) {
+    const PendingSkillScrollDrop request = pending.front();
+    pending.pop();
+
+    const auto *scroll =
+        data::SkillScrollRegistry::Get().GetScrollById(request.scrollId);
+    if (scroll == nullptr) {
+      continue;
+    }
+    const auto &offset = kOffsets[g_scroll_spawn_sequence++ % 4];
+    const entt::entity item = InventorySystem::createItem(
+        registry, MakeSkillScrollItemComponent(*scroll),
+        request.pos.x + offset[0], request.pos.y + offset[1]);
+    if (item == entt::null) {
+      // 只有确实生成卷轴才清零：生成失败时退回保底计数。
+      std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+      ScrollPityState &pity = g_scroll_pity[entt::to_integral(request.player)];
+      int &misses = request.boss ? pity.bossMisses : pity.eliteMisses;
+      if (misses == 0) {
+        misses = request.previousMisses + 1;
+      }
+      continue;
+    }
+
+    registry.emplace_or_replace<LootTag>(item);
+    registry.emplace_or_replace<Radius>(item, 15.0f);
+    registry.emplace_or_replace<LocalLevelTag>(item);
+    systems::LootGridSystem::MarkDirty();
+    g_scroll_last_spawned_id = request.scrollId;
+  }
+}
+
+void DropSystem::ResetPityForTests() {
+  std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+  g_scroll_pity.clear();
+}
+
+void DropSystem::SetRngForTests(std::function<double()> rng) {
+  std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+  g_scroll_test_rng = std::move(rng);
+}
+
+void DropSystem::SetDropChancesForTests(float eliteChance, float bossChance) {
+  std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+  g_scroll_has_chance_override = true;
+  g_scroll_elite_chance_override = std::clamp(eliteChance, 0.0f, 1.0f);
+  g_scroll_boss_chance_override = std::clamp(bossChance, 0.0f, 1.0f);
+}
+
+void DropSystem::SetPityForTests(int elitePity, int bossPity) {
+  std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+  g_scroll_has_pity_override = true;
+  g_scroll_elite_pity_override = std::max(0, elitePity);
+  g_scroll_boss_pity_override = std::max(0, bossPity);
+}
+
+void DropSystem::ClearTestOverrides() {
+  std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+  g_scroll_test_rng = nullptr;
+  g_scroll_has_chance_override = false;
+  g_scroll_has_pity_override = false;
+  g_scroll_elite_chance_override = 0.0f;
+  g_scroll_boss_chance_override = 0.0f;
+  g_scroll_elite_pity_override = 0;
+  g_scroll_boss_pity_override = 0;
+}
+
+int DropSystem::GetPityMissesForTests(entt::entity player, bool boss) {
+  std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
+  const auto it = g_scroll_pity.find(entt::to_integral(player));
+  if (it == g_scroll_pity.end()) {
+    return 0;
+  }
+  return boss ? it->second.bossMisses : it->second.eliteMisses;
+}
+
+uint32_t DropSystem::GetLastSpawnedScrollIdForTests() {
+  return g_scroll_last_spawned_id;
 }
 
 } // namespace NoMoreDay

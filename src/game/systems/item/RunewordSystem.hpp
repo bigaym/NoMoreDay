@@ -1,6 +1,7 @@
 #pragma once
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
+#include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include <entt/entt.hpp>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -21,6 +22,8 @@ struct RuneDefinition {
   AffixStats armorMod;
   AffixStats shieldMod;
   int levelReq;
+  // 符文授予的状态技能 ID；空数组表示该符文不提供状态技能
+  std::vector<uint32_t> status_skill_ids;
 };
 
 // JSON serialization for RuneDefinition
@@ -35,6 +38,8 @@ inline void from_json(const nlohmann::json &j, RuneDefinition &r) {
   if (j.contains("shield_mod"))
     r.shieldMod = j.at("shield_mod").get<AffixStats>();
   j.at("level_req").get_to(r.levelReq);
+  r.status_skill_ids =
+      ParseStatusSkillIdsField(j, "RuneDefinition:" + std::to_string(r.id));
 }
 
 struct RunewordDefinition {
@@ -44,6 +49,8 @@ struct RunewordDefinition {
   std::vector<ItemType> allowedTypes;
   std::vector<WeaponSubtype> allowedSubtypes; // e.g. [Sword, Axe]
   AffixStats stats;
+  // 符文之语成型后由装备授予的状态技能 ID；空数组表示不提供状态技能
+  std::vector<uint32_t> status_skill_ids;
 };
 
 class RunewordSystem {

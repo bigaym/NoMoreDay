@@ -40,6 +40,11 @@ public:
   // 记住结果，不再每实体重复加锁并比较路径字符串。显式 Reload/LoadFromBytes
   // 或清空后会重置该状态。
   [[nodiscard]] bool EnsureLoadedDefaultOnce();
+  // 快照身份标识：每次成功 Reload/LoadFromBytes 都会替换快照并改变该指针。
+  // 属性管线用它判定"记录内容是否仍是同一份"，只作缓存键使用，不参与计算。
+  [[nodiscard]] const void *SnapshotIdentity() const noexcept {
+    return static_cast<const void *>(LoadRawSnapshot());
+  }
   [[nodiscard]] uint32_t RecordCount() const;
   [[nodiscard]] std::span<const ModifierRuntimeRecord> GetRecords() const;
   [[nodiscard]] const ModifierRuntimeRecord *FindRecordById(uint32_t id) const;

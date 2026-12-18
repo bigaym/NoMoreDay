@@ -170,11 +170,26 @@ struct ItemSideTableData {
   std::vector<uint32_t> modifier_record_ids;
   // 能力数据所有权：随存档往返的状态技能 ID 列表（v3 格式新增，旧档缺省为空）。
   std::vector<uint32_t> status_skill_ids;
+  // 装备授予的主动技能 ID（v4 格式新增）。未授予或非法值使用 INVALID_SKILL_ID 哨兵。
+  uint32_t granted_active_skill_id = INVALID_SKILL_ID;
+
+  [[nodiscard]] uint32_t grantedActiveSkillId() const noexcept {
+    return granted_active_skill_id;
+  }
+
+  [[nodiscard]] bool hasGrantedActiveSkill() const noexcept {
+    return granted_active_skill_id != INVALID_SKILL_ID;
+  }
+
+  void setGrantedActiveSkillId(uint32_t skill_id) noexcept {
+    granted_active_skill_id = skill_id;
+  }
 
   [[nodiscard]] bool empty() const noexcept {
     return conversions.empty() && damage_modifiers.empty() &&
            skill_modifiers.empty() && modifier_record_ids.empty() &&
-           status_skill_ids.empty();
+           status_skill_ids.empty() &&
+           granted_active_skill_id == INVALID_SKILL_ID;
   }
 
   void clear() noexcept {
@@ -183,9 +198,10 @@ struct ItemSideTableData {
     skill_modifiers.clear();
     modifier_record_ids.clear();
     status_skill_ids.clear();
+    granted_active_skill_id = INVALID_SKILL_ID;
   }
 
-  // 相等性用于堆叠合并判定：只有四个成员全部相同才允许合并，
+  // 相等性用于堆叠合并判定：只有全部成员相同才允许合并，
   // 否则实例差异会被静默丢弃。新增字段必须同步纳入比较。
   bool operator==(const ItemSideTableData &other) const = default;
   bool operator!=(const ItemSideTableData &other) const = default;

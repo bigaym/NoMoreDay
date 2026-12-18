@@ -16,14 +16,18 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
+#include "game/systems/combat/CombatConstants.hpp"
 #include "game/foundation/registry/GroupRegistry.hpp"       // Added
 #include "game/contracts/CombatFormula.hpp" // Added for Formula Refactor
 #include "game/contracts/impl/CombatTelemetry.hpp"
 #include "game/contracts/impl/CombatAntiMeta.hpp"
+#include "game/systems/combat/HealthEdgeEvents.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
 #include "game/foundation/stats/EntityModifierState.hpp"
 #include "game/foundation/utils/MonsterScaling.hpp"
@@ -511,7 +515,58 @@ float StatsSystem::GetStatWithTags(entt::registry &registry,
     }
   }
 
+  // 元神御剑（3045）：剑意技能以精神/智力替代力量进行物理伤害缩放。
+  // 力量加成已在 AttributePipeline 写入 damage_percent_add，此处仅替换差值。
+  if (type == StatType::PhysicalDamage && skill_id != 0) {
+    const auto *statuses = registry.try_get<SkillStatusComponent>(entity);
+    bool spirit_sword = false;
+    if (statuses != nullptr) {
+      for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+        const auto &inst = statuses->instances[i];
+        if (inst.stacks <= 0) {
+          continue;
+        }
+        const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+        if (inst.HasFlag(StatusFlags::SpiritSword) ||
+            (def != nullptr &&
+             HasStatusFlag(def->status_flags, StatusFlags::SpiritSword))) {
+          spirit_sword = true;
+          break;
+        }
+      }
+    }
+    if (spirit_sword) {
+      const auto *skill = SkillRegistry::Get().GetSkill(skill_id);
+      if (skill != nullptr && HasTag(skill->tags, Tag::SwordSkill)) {
+        const float attribute_delta =
+            (combat->effective_intelligence - combat->effective_strength) *
+            Constants::Combat::Attribute::STR_TO_PHYS_DAMAGE_INC / 100.0f;
+        dynamic_calc.percent_add += attribute_delta;
+      }
+    }
+  }
+
   float result = dynamic_calc.Result();
+
+  // 必中之刃（3041）覆盖所有动态暴击率加成，确保实际判定锁定为 0。
+  if (type == StatType::CritChance) {
+    if (const auto *statuses = registry.try_get<SkillStatusComponent>(entity);
+        statuses != nullptr) {
+      for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+        const auto &inst = statuses->instances[i];
+        if (inst.stacks <= 0) {
+          continue;
+        }
+        const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+        if (inst.HasFlag(StatusFlags::SureStrike) ||
+            (def != nullptr &&
+             HasStatusFlag(def->status_flags, StatusFlags::SureStrike))) {
+          result = 0.0f;
+          break;
+        }
+      }
+    }
+  }
 
   // 暴击率对外统一为分数制 [0,1]：内部仍以百分点空间叠加（基础值 ×100、修饰符为
   // 百分点），在此边界换算，保证 GetStatWithTags 与 CombatStats / payload_context
@@ -623,6 +678,12 @@ void StatsSystem::UpdateDynamicWatches(entt::registry &registry, float dt) {
     } else if (!hasPrevHp) {
       // 即使只监听条件位，也需要上一次生命值用于精确阈值跨越判定。
       watch.last_hp_pct = hpPct;
+    }
+
+    if (watchesHpThreshold) {
+      // 兜底结算：自然回复等未经过伤害/治疗统一出口的变化，在此补发边沿；
+      // HealthEdgeStateComponent 的迟滞状态保证不会与统一出口重复发射。
+      NoMoreDay::systems::EmitHealthEdgeEvents(registry, entity);
     }
 
     if (watchesMana) {

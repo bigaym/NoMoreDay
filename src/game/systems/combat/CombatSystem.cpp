@@ -16,10 +16,12 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/systems/combat/CombatConstants.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/systems/combat/HealthEdgeEvents.hpp"
 #include "game/systems/combat/AilmentEngine.hpp" // AilmentAdapter (992 击杀刷新附魔)
 #include "game/systems/combat/EffectSystem.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"
@@ -38,6 +40,10 @@ using NoMoreDay::CombatEventType;
 namespace CombatEventFactory = NoMoreDay::CombatEventFactory;
 
 namespace {
+
+// 3054 法力护盾：30% 伤害转由法力承担，1 点法力抵消 2 点伤害。
+constexpr float kManaShieldRedirectRatio = 0.3f;
+constexpr float kManaShieldDamagePerMana = 2.0f;
 
 NoMoreDay::DamagePool BuildLegacyAttackBasePool(
     const NoMoreDay::CombatStats *stats, float baseDamage) {
@@ -286,6 +292,10 @@ void CombatSystem::update(entt::registry &registry,
                         attackerHp.current += healAmount;
                         if (attackerHp.current > attackerHp.max)
                           attackerHp.current = attackerHp.max;
+                        // 吸血是真实治疗出口，统一在此结算满血边沿。
+                        NoMoreDay::systems::EmitHealthEdgeEvents(
+                            registry, entity, attackerHp.current,
+                            attackerHp.max);
                         // 可选：在这里添加治疗飘字或特效
                       }
                     }
@@ -530,6 +540,9 @@ bool CombatSystem::EvaluateLethalProtection(entt::registry &registry,
 
         if (auto *hp = registry.try_get<HealthComponent>(target)) {
           hp->current = (std::min)(hp->max, totalHeal);
+          // 剑阵不灭回复属于真实治疗点，统一结算满血/低血边沿。
+          NoMoreDay::systems::EmitHealthEdgeEvents(registry, target,
+                                                  hp->current, hp->max);
         }
         if (auto *updatedFormation =
                 registry.try_get<NoMoreDay::BladeFormationComponent>(target)) {
@@ -628,6 +641,9 @@ bool CombatSystem::EvaluateLethalProtection(entt::registry &registry,
       hp->current = (std::min)(
           maxHp, (std::max)(1.0f, maxHp * ruleSnapshot.restore_hp_pct));
       restoredHp = hp->current;
+      // 触发规则救命回复同样是真实治疗点。
+      NoMoreDay::systems::EmitHealthEdgeEvents(registry, target, hp->current,
+                                              hp->max);
     }
 
     float barrierAfter = 0.0f;
@@ -723,6 +739,31 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
   float remainingDamage = amount;
   float barrierDamage = 0.0f;
 
+  // --- 3054 法力护盾: 受伤的 30% 转由法力承担 (1 法力 = 2 伤害) ---
+  // 在护盾与生命之前结算；法力不足以覆盖时，未覆盖部分回落生命。
+  if (remainingDamage > 0.0f) {
+    if (const auto *statuses =
+            registry.try_get<NoMoreDay::SkillStatusComponent>(target);
+        statuses != nullptr &&
+        NoMoreDay::HasActiveStatusFlag(*statuses,
+                                       NoMoreDay::StatusFlags::ManaShield)) {
+      if (auto *stats = registry.try_get<NoMoreDay::CombatStats>(target);
+          stats != nullptr && stats->mana > 0.0f) {
+        const float redirected = remainingDamage * kManaShieldRedirectRatio;
+        const float affordable =
+            (std::min)(redirected, stats->mana * kManaShieldDamagePerMana);
+        if (affordable > 0.0f) {
+          stats->mana = (std::max)(0.0f, stats->mana -
+                                            affordable /
+                                                kManaShieldDamagePerMana);
+          remainingDamage -= affordable;
+          LOG_TRACE("ManaShield absorbed {:.1f} damage, mana left: {:.1f}",
+                    affordable, stats->mana);
+        }
+      }
+    }
+  }
+
   // --- Hybrid Barrier: Damage Absorption ---
   // Priority: Barrier absorbs damage before Health
   // Note: Chaos/True damage bypass is currently handled at DamagePipeline level
@@ -783,14 +824,35 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
 
   if (hp.current <= 0) {
     if (EvaluateLethalProtection(registry, target, attacker)) {
+      // 致死保护内部会销毁灵剑、施放子技能等，可能触发组件池扩容或压缩，
+      // 使调用前取得的 hp 引用悬垂。返回后必须重新校验实体并取回最新组件，
+      // 只按最新真实值结算边沿，不再触碰旧引用。
+      if (registry.valid(target) && registry.all_of<HealthComponent>(target)) {
+        if (const auto *restoredHp =
+                registry.try_get<HealthComponent>(target)) {
+          NoMoreDay::systems::EmitHealthEdgeEvents(
+              registry, target, restoredHp->current, restoredHp->max);
+        }
+      }
       commitApplyResult(healthDamageApplied, barrierDamage, true);
       return false; // Death prevented
     }
 
-    // Calculate overkill before zeroing HP
-    float overkill = (hp.current < 0.0f) ? -hp.current : 0.0f;
+    // 保护未生效时同样以最新组件为准：若实体已在保护结算中失效，
+    // 只提交本次结算结果，不进入死亡流程，也不使用旧引用。
+    HealthComponent *hpLatest = nullptr;
+    if (registry.valid(target) && registry.all_of<HealthComponent>(target)) {
+      hpLatest = registry.try_get<HealthComponent>(target);
+    }
+    if (hpLatest == nullptr) {
+      commitApplyResult(healthDamageApplied, barrierDamage, true);
+      return false;
+    }
 
-    hp.current = 0.0f; // 锁定生命值为0
+    // Calculate overkill before zeroing HP
+    float overkill = (hpLatest->current < 0.0f) ? -hpLatest->current : 0.0f;
+
+    hpLatest->current = 0.0f; // 锁定生命值为0
 
     // --- OPTIMIZATION: Immediate Logical and Visual Removal ---
     // 立即移除战斗标签，使其无法被后续技能搜寻到
@@ -804,7 +866,7 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
     // Player death flow: recover resources and return to town instead of
     // entering the generic KilledTag GC pipeline.
     if (registry.all_of<PlayerTag>(target)) {
-      hp.current = hp.max;
+      hpLatest->current = hpLatest->max;
 
       if (auto *stats = registry.try_get<NoMoreDay::CombatStats>(target)) {
         stats->health = stats->max_health;
@@ -830,6 +892,10 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
 
       LOG_INFO("Player {} died and was returned to town with full HP/MP.",
                static_cast<uint32_t>(target));
+      // 复活回满属于真实生命值变化，满血边沿在此结算。
+      NoMoreDay::systems::EmitHealthEdgeEvents(registry, target,
+                                              hpLatest->current,
+                                              hpLatest->max);
       commitApplyResult(healthDamageApplied, barrierDamage, false);
       return true;
     }
@@ -840,6 +906,9 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
     return true;
   }
 
+  // 伤害结算的唯一存活出口：在此触发低血边沿（迟滞状态保证不重复）。
+  NoMoreDay::systems::EmitHealthEdgeEvents(registry, target, hp.current,
+                                          hp.max);
   commitApplyResult(healthDamageApplied, barrierDamage, false);
   return false;
 }

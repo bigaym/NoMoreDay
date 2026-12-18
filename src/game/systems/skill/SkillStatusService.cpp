@@ -3,6 +3,7 @@
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/ActiveMechanismComponent.hpp"
 #include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/ElementalHarmonyComponent.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
@@ -459,6 +460,46 @@ void SkillStatusService::AtomicCleanupStatus(entt::registry &registry,
     MarkStatsDirty(registry, target);
 }
 
+void SkillStatusService::RecordElementalHarmonyCast(entt::registry &registry,
+                                                    const entt::entity caster,
+                                                    const Tag tags) {
+    if (!registry.valid(caster)) {
+        return;
+    }
+    const auto *statuses = registry.try_get<SkillStatusComponent>(caster);
+    if (statuses == nullptr) {
+        return;
+    }
+
+    // 只有持有 3040 时才记录本次施放元素；状态到期后旧记录不会再提供增益。
+    bool harmony_active = false;
+    for (uint8_t i = 0; i < statuses->ClampedCount(); ++i) {
+        const auto &inst = statuses->instances[i];
+        if (inst.stacks <= 0) {
+            continue;
+        }
+        const auto *def = StatusSkillRegistry::Get().Get(inst.status_skill_id);
+        if (inst.HasFlag(StatusFlags::ElementalHarmony) ||
+            (def != nullptr &&
+             HasStatusFlag(def->status_flags, StatusFlags::ElementalHarmony))) {
+            harmony_active = true;
+            break;
+        }
+    }
+    if (!harmony_active) {
+        return;
+    }
+
+    const uint32_t element_bit = ElementalHarmonyElementBitFromTags(tags);
+    if (element_bit == 0) {
+        return;
+    }
+    auto &harmony = registry.get_or_emplace<ElementalHarmonyComponent>(caster);
+    harmony.element_bit = element_bit;
+    // 每次施放固定刷新为 5 秒，不累加持续时间。
+    harmony.remaining = kElementalHarmonyDuration;
+}
+
 void SkillStatusService::Tick(entt::registry &registry, const float dt) {
     ZoneScopedN("SkillStatus::Tick");
     // 非正时间步（含 NaN）不推进生命周期，避免无意义写入。
@@ -521,6 +562,37 @@ void SkillStatusService::Tick(entt::registry &registry, const float dt) {
             event_dropped = true;
         }
     };
+
+    // Phase A 附加：元素谐振 5 秒窗口独立倒计时，过期后不再提供异元素增伤。
+    {
+        auto harmony_view = registry.view<ElementalHarmonyComponent>();
+        for (const auto entity : harmony_view) {
+            auto &harmony = harmony_view.get<ElementalHarmonyComponent>(entity);
+            if (harmony.remaining <= 0.0f) {
+                continue;
+            }
+            harmony.remaining = std::max(0.0f, harmony.remaining - dt);
+        }
+    }
+
+    // Phase A 附加：限时护盾倒计时，到期后扣除剩余发放量（3020 金肤 5s）。
+    {
+        auto barrier_view = registry.view<BarrierComponent>();
+        for (const auto entity : barrier_view) {
+            auto &barrier = barrier_view.get<BarrierComponent>(entity);
+            if (barrier.timed_remaining <= 0.0f) {
+                continue;
+            }
+            barrier.timed_remaining = std::max(0.0f, barrier.timed_remaining - dt);
+            if (barrier.timed_remaining > 0.0f) {
+                continue;
+            }
+            if (auto *stats = registry.try_get<CombatStats>(entity)) {
+                stats->barrier = std::max(0.0f, stats->barrier - barrier.timed_amount);
+            }
+            barrier.timed_amount = 0.0f;
+        }
+    }
 
     // Phase A：仅在 ECS 视图内做校验、倒计时与槽位移除，不触发施法、销毁实体或增删组件。
     {

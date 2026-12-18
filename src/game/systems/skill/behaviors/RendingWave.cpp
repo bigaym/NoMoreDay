@@ -12,9 +12,11 @@
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/Common.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
@@ -36,6 +38,11 @@ struct RendingWaveStateComponent {
 
 struct RendingWave : SkillBehaviorBase<RendingWave> {
   static constexpr uint32_t kSkillId = 2;
+
+  // 1112 裂空风暴：360° 全向释放时的最少波刃数，保证身后也被覆盖。
+  static constexpr int kStormMinWaveCount = 8;
+  // 1112 数据缺失时的兜底单发伤害倍率（数据源 status 3056 params.damage_scale）。
+  static constexpr float kStormDefaultDamageScale = 0.75f;
 
   // 技能 2 的节点点数/点亮统一经生成 SpecState 读取（A-01 D-A1）。
   [[nodiscard]] static RendingWaveSpecStateGen ResolveState(entt::registry &registry,
@@ -227,6 +234,30 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
     float spread = 0.4f + (totalCount * 0.05f);
     float startAngle = (totalCount > 1) ? -spread / 2.0f : 0.0f;
     float angleStep = totalCount > 1 ? spread / (totalCount - 1) : 0.0f;
+    float waveDamageScale = 1.0f;
+
+    // 1112 裂空风暴：裂空斩改为 360° 全向释放剑气，单发伤害按状态参数衰减，
+    // 从而覆盖身后敌人；波刃数不足环向覆盖时按最小环数量补足。
+    const auto *statusComp = registry.try_get<SkillStatusComponent>(owner);
+    if (statusComp != nullptr &&
+        HasActiveStatusFlag(*statusComp, StatusFlags::RendingStorm)) {
+      // 环向补足前的原始波数：用于把单发倍率摊薄，保证总伤害守恒。
+      const int originalCount = totalCount;
+      const float statusDamageScale = GetActiveStatusParam(*statusComp,
+                                                           StatusFlags::RendingStorm,
+                                                           "damage_scale",
+                                                           kStormDefaultDamageScale);
+      totalCount = std::max(totalCount, kStormMinWaveCount);
+      // 1112 风暴为覆盖全向而补足波数，若每波仍取满 damage_scale，总伤害会按
+      // 补足倍数放大（8 波 × 0.75 约 6 倍超模）。故单发倍率按
+      // originalCount / totalCount 摊薄，总倍率恒为 statusDamageScale × originalCount，
+      // 与未补足时的总伤害一致。
+      waveDamageScale = statusDamageScale * static_cast<float>(originalCount) /
+                        static_cast<float>(totalCount);
+      spread = 2.0f * PI;
+      startAngle = 0.0f;
+      angleStep = spread / static_cast<float>(totalCount);
+    }
 
     // fromIntentCast: 是否源自「消耗剑意的裂空斩」施放 (GDD §3.2 行214)。
     // 255 意念回流的 roll 前提即该标记；主波按 consumedIntent 传入，
@@ -436,7 +467,7 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
     // 多重剑气循环
     for (int i = 0; i < totalCount; ++i) {
       Vector2 dir = Vector2Rotate(baseDir, startAngle + i * angleStep);
-      spawnOneWave(dir, 1.0f, false, consumedIntent > 0);
+      spawnOneWave(dir, waveDamageScale, false, consumedIntent > 0);
     }
 
     // 254 回响斩 (Trigger): 消耗剑意时向背后触发一道额外的裂空斩 (40% 效力，CD 2s)

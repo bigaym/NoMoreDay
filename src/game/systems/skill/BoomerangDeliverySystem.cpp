@@ -7,8 +7,10 @@
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/BuffIds.hpp"
+#include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/damage/DamageSnapshot.hpp"
@@ -43,6 +45,15 @@ constexpr float kReturnCatchThreshold = 32.0f;
 constexpr float kElementPathSpawnInterval = 0.05f;
 // 810 滞空切割节拍：每 0.2s 一次
 constexpr float kHoverCutInterval = 0.2f;
+
+// 1115 星河回旋：飞刃回旋折返分裂的兜底参数（数据源 status 3059 params）。
+constexpr uint32_t kBladeBoomerangSkillId = 8u;
+constexpr int kBoomerangSplitCount = 3;
+constexpr float kBoomerangSplitDamagePct = 0.35f;
+constexpr float kBoomerangSplitRadiusPct = 0.6f;
+constexpr float kBoomerangSplitSpeedPct = 0.8f;
+constexpr float kBoomerangSplitSpreadDeg = 60.0f;
+constexpr float kBoomerangSplitLifeTime = 3.0f;
 // 873 接刃电磁爆发的默认半径（未配置牵引半径时）
 constexpr float kElectromagneticBurstRadius = 80.0f;
 
@@ -342,6 +353,91 @@ void BoomerangDeliverySystem::Update(entt::registry &registry,
         }
       }
     }
+
+    // 1115 星河回旋：折返阶段分裂为若干小型飞刃，单发伤害/体积/速度按状态参数缩减。
+    const auto spawnSplitBlades = [&]() {
+      if (b.skill_id != kBladeBoomerangSkillId || !registry.valid(b.owner)) {
+        return;
+      }
+      const auto *statusComp = registry.try_get<SkillStatusComponent>(b.owner);
+      if (statusComp == nullptr ||
+          !HasActiveStatusFlag(*statusComp, StatusFlags::BoomerangGalaxy)) {
+        return;
+      }
+      const auto *srcProj = registry.try_get<Projectile>(e);
+      const auto *srcPos = registry.try_get<Position>(e);
+      const auto *srcStats = registry.try_get<CombatStats>(e);
+      const auto *ownerPos = registry.try_get<Position>(b.owner);
+      if (srcProj == nullptr || srcPos == nullptr || srcStats == nullptr ||
+          ownerPos == nullptr) {
+        return;
+      }
+      const int splitCount = static_cast<int>(GetActiveStatusParam(
+          *statusComp, StatusFlags::BoomerangGalaxy, "split_count",
+          static_cast<float>(kBoomerangSplitCount)));
+      const float splitDamage = GetActiveStatusParam(
+          *statusComp, StatusFlags::BoomerangGalaxy, "split_damage_pct",
+          kBoomerangSplitDamagePct);
+      const float splitRadius = GetActiveStatusParam(
+          *statusComp, StatusFlags::BoomerangGalaxy, "split_radius_pct",
+          kBoomerangSplitRadiusPct);
+      const float splitSpeed = GetActiveStatusParam(
+          *statusComp, StatusFlags::BoomerangGalaxy, "split_speed_pct",
+          kBoomerangSplitSpeedPct);
+      const float spreadDeg = GetActiveStatusParam(
+          *statusComp, StatusFlags::BoomerangGalaxy, "split_spread_deg",
+          kBoomerangSplitSpreadDeg);
+      Vector2 baseDir = Vector2Normalize(
+          Vector2Subtract({ownerPos->x, ownerPos->y}, {srcPos->x, srcPos->y}));
+      if (Vector2LengthSqr(baseDir) <= 0.0f) {
+        baseDir = {1.0f, 0.0f};
+      }
+      for (int i = 0; i < splitCount; ++i) {
+        const float offsetDeg =
+            splitCount > 1
+                ? -spreadDeg * 0.5f + spreadDeg * static_cast<float>(i) /
+                                           static_cast<float>(splitCount - 1)
+                : 0.0f;
+        const Vector2 dir =
+            Vector2Rotate(baseDir, offsetDeg * DEG2RAD);
+        const float speed = srcProj->speed * splitSpeed;
+        const entt::entity mini = registry.create();
+        registry.emplace<LocalLevelTag>(mini);
+        registry.emplace<Position>(mini, srcPos->x, srcPos->y);
+        registry.emplace<Velocity>(mini, dir.x * speed, dir.y * speed);
+        Projectile p = *srcProj;
+        p.radius = srcProj->radius * splitRadius;
+        p.speed = speed;
+        p.lifeTime = kBoomerangSplitLifeTime;
+        p.ClearHits();
+        p.payload_context.reset();
+        for (auto &mult : p.snapshot.damage_multipliers) {
+          mult *= splitDamage;
+        }
+        registry.emplace<Projectile>(mini, p);
+        registry.emplace<CombatStats>(mini, p.snapshot);
+        registry.emplace<SkillComponent>(mini, kBladeBoomerangSkillId, b.owner);
+        if (const auto *srcSnap =
+                registry.try_get<damage::DamageSnapshotComponent>(e)) {
+          auto &snap = registry.emplace<damage::DamageSnapshotComponent>(mini);
+          snap = *srcSnap;
+          for (auto &dmg : snap.snapshot.base_damage) {
+            dmg *= splitDamage;
+          }
+        }
+        auto &miniBc = registry.emplace<BoomerangComponent>(mini);
+        miniBc.owner = b.owner;
+        miniBc.cast_id = b.cast_id;
+        miniBc.skill_id = kBladeBoomerangSkillId;
+        miniBc.phase = BoomerangPhase::Returning;
+        miniBc.returnTarget = entt::null;
+        miniBc.returnSpeed = speed;
+        miniBc.catch_by_owner = false;
+        miniBc.returning_damage_mult = 1.0f;
+        miniBc.hover_duration = 0.0f;
+      }
+    };
+    spawnSplitBlades();
   };
 
   for (size_t idx = 0; idx < boomerangCount; ++idx) {
