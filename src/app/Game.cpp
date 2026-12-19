@@ -28,6 +28,7 @@
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/foundation/registry/GroupRegistry.hpp"
 #include "game/application/states/GameplayState.hpp"
+#include "game/application/states/LeaderboardSystem.hpp"
 #include "game/application/states/MainMenuState.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/CombatHooks.hpp"
@@ -36,6 +37,9 @@
 #include "game/contracts/impl/StatsSystem.hpp"
 #include "game/systems/item/ItemFactory.hpp"
 #include "game/systems/item/MaterialRegistry.hpp"
+#include "game/systems/combat/EndgameModifierContract.hpp"
+#include "game/foundation/data/NemesisDataStore.hpp"
+#include "game/systems/nemesis/FactionAggroSystem.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/application/ui/UISystem.hpp"
@@ -258,6 +262,7 @@ void Game::init() {
 
   // 全局静态初始化
   NoMoreDay::CombatEventDispatcher::Init();
+  NoMoreDay::FactionAggroSystem::Init();
   NoMoreDay::RegisterCombatDomainHooks();
   NoMoreDay::RegisterSkillStatSourceContributor();
   NoMoreDay::RegisterModifierRuntimeWatchHooks();
@@ -305,8 +310,21 @@ void Game::init() {
     throw std::runtime_error("ModifierRuntimeV3 load failed");
   }
 
+  // 终局修正合同表为正式数据，缺失或解析失败必须阻断启动（D-3）。
+  if (!std::filesystem::exists("assets/data/endgame_modifier_contracts.json") ||
+      !NoMoreDay::systems::EndgameModifierRegistry::Get().LoadFromFile(
+          "assets/data/endgame_modifier_contracts.json")) {
+    LOG_CRITICAL("EndgameModifierRegistry load failed (assets/data/endgame_modifier_contracts.json)");
+    throw std::runtime_error("EndgameModifierRegistry load failed");
+  }
+
   // 初始化地图词缀注册表
   NoMoreDay::MapAffixRegistry::Initialize();
+
+  // 初始化宿敌异步持久化与加载存档
+  NoMoreDay::NemesisDataStore::Get().BindExecutor(&m_executor);
+  NoMoreDay::NemesisDataStore::Get().Load();
+  NoMoreDay::LeaderboardSystem::Get().load();
 
   // 初始化持久化管理器与共享存储
   m_sharedStash.initialize();
@@ -574,7 +592,11 @@ void Game::toggleFullScreen() {
 void Game::cleanup() {
   LOG_INFO("Cleaning up game systems...");
 
-  // 保存全局状态 (共享仓库)
+  // 保存全局状态 (共享仓库与宿敌持久化)
+  NoMoreDay::FactionAggroSystem::Shutdown();
+  NoMoreDay::NemesisDataStore::Get().FlushPendingSave();
+  NoMoreDay::NemesisDataStore::Get().BindExecutor(nullptr);
+  NoMoreDay::LeaderboardSystem::Get().save();
   m_saveManager.saveGlobalAsync(m_registry);
 
   m_executor.wait_for_all();

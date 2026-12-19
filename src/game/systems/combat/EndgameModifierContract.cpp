@@ -51,6 +51,7 @@ bool EndgameModifierRegistry::LoadFromFile(const std::string &path) {
   if (!file.is_open()) {
     LOG_WARN("EndgameModifierRegistry: failed to open {}, fallback to builtins.",
              path);
+    loaded_from_file_.store(false, std::memory_order_release);
     loaded_.store(true, std::memory_order_release);
     return false;
   }
@@ -60,6 +61,7 @@ bool EndgameModifierRegistry::LoadFromFile(const std::string &path) {
     file >> root;
   } catch (const std::exception &e) {
     LOG_ERROR("EndgameModifierRegistry: invalid json in {}: {}", path, e.what());
+    loaded_from_file_.store(false, std::memory_order_release);
     loaded_.store(true, std::memory_order_release);
     return false;
   }
@@ -68,6 +70,7 @@ bool EndgameModifierRegistry::LoadFromFile(const std::string &path) {
   if (modifiersIt == root.end() || !modifiersIt->is_array()) {
     LOG_WARN("EndgameModifierRegistry: {} missing modifiers array, keep builtins.",
              path);
+    loaded_from_file_.store(false, std::memory_order_release);
     loaded_.store(true, std::memory_order_release);
     return false;
   }
@@ -118,12 +121,14 @@ bool EndgameModifierRegistry::LoadFromFile(const std::string &path) {
     contracts_[contract.id] = contract;
   }
 
+  loaded_from_file_.store(true, std::memory_order_release);
   loaded_.store(true, std::memory_order_release);
   return true;
 }
 
 void EndgameModifierRegistry::ResetForTests() {
   contracts_.clear();
+  loaded_from_file_.store(false, std::memory_order_release);
   loaded_.store(false, std::memory_order_release);
 }
 
@@ -151,7 +156,7 @@ EndgameModifierResolution EndgameModifierRegistry::ResolveForEntities(
     if (!runtime) {
       return;
     }
-    for (const uint32_t modifierId : runtime->outgoing_modifier_ids) {
+    for (const uint32_t modifierId : runtime->Outgoing()) {
       const auto *contract = Find(modifierId);
       if (!contract) {
         continue;
@@ -180,7 +185,7 @@ EndgameModifierResolution EndgameModifierRegistry::ResolveForEntities(
     if (!runtime) {
       return;
     }
-    for (const uint32_t modifierId : runtime->incoming_modifier_ids) {
+    for (const uint32_t modifierId : runtime->Incoming()) {
       const auto *contract = Find(modifierId);
       if (!contract) {
         continue;

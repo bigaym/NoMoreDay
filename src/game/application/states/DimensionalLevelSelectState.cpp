@@ -2,6 +2,7 @@
 #include "game/application/states/DimensionalLevelSelectState.hpp"
 #include "game/application/scene/StateManager.hpp"
 #include "game/application/states/MosaicEditorState.hpp"
+#include "game/application/states/NightmareFloorState.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UIRenderer.hpp"
 #include "engine/resource/AssetLoadingSystem.hpp"
@@ -177,24 +178,38 @@ void DimensionalLevelSelectState::RenderButtons() {
     Texture2D rectTex = AssetLoadingSystem::GetTexture(assets::ui::textures::Button_Frost_Rect.id);
     Vector2 mouseLogic = UISystem::GetMousePositionLogic();
 
-    // Confirm Button
-    Rectangle confirmRect_Logic = {winX_Logic + WINDOW_WIDTH - 160.0f, btnY_Logic, 140.0f, 45.0f};
-    bool hoverConfirm = CheckCollisionPointRec(mouseLogic, confirmRect_Logic);
-    
-    UIRenderer::DrawButton(UISystem::GetFont(), rectTex, confirmRect_Logic, "进入维度", 20, WHITE, hoverConfirm ? GREEN : DARKGREEN, hoverConfirm, hoverConfirm && IsMouseButtonDown(MOUSE_LEFT_BUTTON), 1.0f);
-    
-    if (hoverConfirm && IsMouseButtonReleased(MOUSE_LEFT_BUTTON)) {
-        ConfirmSelection();
-    }
-
     // Cancel Button
-    Rectangle cancelRect_Logic = {winX_Logic + 20.0f, btnY_Logic, 120.0f, 45.0f};
+    Rectangle cancelRect_Logic = {winX_Logic + 20.0f, btnY_Logic, 100.0f, 45.0f};
     bool hoverCancel = CheckCollisionPointRec(mouseLogic, cancelRect_Logic);
     
     UIRenderer::DrawButton(UISystem::GetFont(), rectTex, cancelRect_Logic, "取消", 20, WHITE, WHITE, hoverCancel, hoverCancel && IsMouseButtonDown(MOUSE_LEFT_BUTTON), 1.0f);
 
     if (hoverCancel && IsMouseButtonReleased(MOUSE_LEFT_BUTTON)) {
         m_stateManager->PopState();
+        return;
+    }
+
+    // Nightmare Mode Entry Button
+    Rectangle nightmareRect_Logic = {winX_Logic + 130.0f, btnY_Logic, 120.0f, 45.0f};
+    bool hoverNightmare = CheckCollisionPointRec(mouseLogic, nightmareRect_Logic);
+
+    UIRenderer::DrawButton(UISystem::GetFont(), rectTex, nightmareRect_Logic, "无尽梦魇", 20, WHITE, hoverNightmare ? PURPLE : Color{110, 45, 150, 255}, hoverNightmare, hoverNightmare && IsMouseButtonDown(MOUSE_LEFT_BUTTON), 1.0f);
+
+    if (hoverNightmare && IsMouseButtonReleased(MOUSE_LEFT_BUTTON)) {
+        if (StartNightmareRun(*m_context->registry, m_context->sceneManager, 1u)) {
+            m_stateManager->PopState();
+        }
+        return;
+    }
+
+    // Confirm Button
+    Rectangle confirmRect_Logic = {winX_Logic + WINDOW_WIDTH - 140.0f, btnY_Logic, 120.0f, 45.0f};
+    bool hoverConfirm = CheckCollisionPointRec(mouseLogic, confirmRect_Logic);
+
+    UIRenderer::DrawButton(UISystem::GetFont(), rectTex, confirmRect_Logic, "进入维度", 20, WHITE, hoverConfirm ? GREEN : DARKGREEN, hoverConfirm, hoverConfirm && IsMouseButtonDown(MOUSE_LEFT_BUTTON), 1.0f);
+
+    if (hoverConfirm && IsMouseButtonReleased(MOUSE_LEFT_BUTTON)) {
+        ConfirmSelection();
     }
 }
 

@@ -102,6 +102,15 @@ void PortalSystem::UpdatePortalCollision(entt::registry &registry) {
 
         // Handle NextLevel portals
         if (portalComp.type == PortalType::NextLevel) {
+          // 梦魇模式优先通过只读快照触发层间模态界面，不反向依赖 States。
+          if (const auto *nm = registry.ctx().find<NightmareRuntimeSnapshot>();
+              nm && nm->isActive) {
+            LOG_INFO("Nightmare floor {} cleared, requesting NightmareFloorState.",
+                     nm->currentFloor);
+            registry.emplace_or_replace<PendingNightmareFloorTag>(player);
+            return;
+          }
+
           if (registry.ctx().contains<RiftCompletionPromptState>() &&
               registry.ctx().get<RiftCompletionPromptState>().isPending) {
               LOG_INFO("Rift completion prompt already pending. Ignoring NextLevel trigger.");

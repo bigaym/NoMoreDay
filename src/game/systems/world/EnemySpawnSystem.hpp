@@ -50,6 +50,7 @@ private:
   } m_resonanceMods;
   
   int m_areaLevel = 1; // 当前区域等级
+  bool m_forcedBossSpawned = false; // 梦魇首领层首怪强制 Boss 标记
 
 public:
   EnemySpawnSystem();
@@ -63,6 +64,10 @@ public:
   void initData(int width, int height, int level, const MapSystem &mapSystem,
                 NoMoreDay::BiomeID biome,
                 const NoMoreDay::ActiveDimensionalState *state = nullptr);
+  // 当前场景已生效的裂隙生命倍率（只读，用于 UI/回归校验）。
+  [[nodiscard]] float GetResonanceHpMultiplier() const noexcept {
+    return m_resonanceMods.hpMultiplier;
+  }
   void initTextures();
 
   // 更新生成/销毁逻辑

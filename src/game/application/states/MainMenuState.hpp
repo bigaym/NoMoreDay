@@ -6,6 +6,9 @@
 
 namespace NoMoreDay {
 
+// 新局/继续读档前复位跨会话的瞬态玩法状态（腐化、裂隙、结算/提示标记与延迟掉落队列）。
+void ResetTransientRunState(SharedContext &ctx, bool freshGame);
+
 class MainMenuState : public IState {
 public:
   MainMenuState(StateManager &manager, SharedContext &context);

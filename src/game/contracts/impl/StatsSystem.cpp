@@ -24,6 +24,7 @@
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/StatModifiers.hpp"
 #include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -611,9 +612,35 @@ void StatsSystem::update(entt::registry &registry) {
   // Phase 2 Optimization: Use Owning Group traversal
   // This iterates only entities with BOTH StatsDirty and CombatStats.
   // Since they are grouped, CombatStats are accessed linearly in memory.
+  const auto *nm = registry.ctx().find<NightmareRuntimeSnapshot>();
+  const bool syncNightmareEnemyHp = (nm != nullptr && nm->isActive);
   auto group = registry.group<StatsDirty, CombatStats>();
   for (auto entity : group) {
+    const bool isNightmareEnemy =
+        syncNightmareEnemyHp && registry.all_of<EnemyTag>(entity) &&
+        !registry.all_of<TrainingDummyTag>(entity) &&
+        registry.all_of<HealthComponent>(entity);
+    float oldMax = 0.0f;
+    float oldCurrent = 0.0f;
+    if (isNightmareEnemy) {
+      const auto &hp = registry.get<HealthComponent>(entity);
+      oldMax = hp.max;
+      oldCurrent = hp.current;
+    }
     Recalculate(registry, entity);
+    if (isNightmareEnemy && registry.all_of<HealthComponent>(entity)) {
+      const auto &stats = registry.get<CombatStats>(entity);
+      auto &hp = registry.get<HealthComponent>(entity);
+      const float newMax = stats.max_health;
+      if (oldMax > 0.0f && newMax > 0.0f) {
+        const float ratio = std::clamp(oldCurrent / oldMax, 0.0f, 1.0f);
+        hp.max = newMax;
+        hp.current = std::clamp(newMax * ratio, 0.0f, newMax);
+      } else {
+        hp.max = newMax;
+        hp.current = std::clamp(oldCurrent, 0.0f, std::max(0.0f, newMax));
+      }
+    }
   }
   registry.clear<StatsDirty>();
 }

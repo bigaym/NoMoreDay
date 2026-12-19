@@ -3,6 +3,8 @@
 #include "game/application/persistence/SaveManager.hpp"
 #include "game/application/scene/SceneManager.hpp"
 #include "game/foundation/components/SceneContext.hpp"
+#include "game/foundation/data/BiomeTypes.hpp"
+#include "game/foundation/data/NemesisDataStore.hpp"
 
 #include <vector>
 
@@ -63,6 +65,10 @@ SceneRequestProcessResult ProcessPendingSceneRequests(
     if (request->hasOrigin) {
       sceneManager->SetOriginInfo(request->originBiome, request->originLevel,
                                   request->originX, request->originY);
+    }
+    if (request->targetBiome == BiomeID::Town) {
+      // 回城时强制落盘宿敌数据，确保进度不丢失。
+      NemesisDataStore::Get().FlushPendingSave();
     }
     sceneManager->RequestTransition(request->targetBiome, request->targetLevel,
                                     request->targetEntranceId);

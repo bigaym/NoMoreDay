@@ -353,3 +353,140 @@
 
 - 本次仍为静态复核；未运行 `build.bat`、`run_prechecks.py --build-dir build-ninja --force` 与 CTest。实施从 W1-T0 基线采集开始，完成后按 `docs/workflows/review.md` 追加实施后跟进审查并附日志证据。
 - `ItemPersistenceCodec` v5 与 Section 3 布局变更需在 W1-T0/W2-T1 前补齐编码器/解码器单测（旧 v2–v4/v5 兼容与 fail-closed 原文件不变），避免实施期才发现版本兼容问题。
+
+---
+
+## 第四轮实施后审查（2026-12-19，Wave 1 代码变更复核）
+
+- **审查目标**：对 Wave 1（W1-T0~T5）已落地的 30 个修改文件 + 3 个新增文件做实施后审查，确认是否满足设计/计划、验收合同及代码规范，并识别回归风险。
+- **方式**：按宿敌/属性/掉落、玩法闭环/UI/状态生命周期、测试与性能、架构与模块边界分路并行复核；关键结论由审查者二次读取源码、diff、计划/设计原文及 `git status`/`git diff --stat` 核对。**本轮为代码复核，未重新运行构建、CTest 或预检脚本**；构建/测试结果引自 `docs/dev-log.md:98-115`（closure.Unit 9/9、closure.Performance 2/2、`run_prechecks.py --force` 通过），不替代本轮实跑证据。
+- **变更边界**：`git status --short` 显示 30 个 modified（含计划列出的 `EndgameModifierMounting.hpp`、`EndgameModifierContract.cpp`、`GameLoopClosureWave1Tests.cpp` 等）+ 3 个 untracked（`src/game/foundation/components/EndgameModifierMounting.hpp`、`tests/performance/GameLoopClosurePerformanceTests.cpp`、`tests/unit/GameLoopClosureWave1Tests.cpp`）；`git diff --stat HEAD` 为 30 files changed, 1411 insertions(+), 624 deletions(-)。未发现 Wave 2 文件（`LeaderboardSystem`/`HeirloomVault`/`SaveManager` 等）被改动。
+- **结论**：**修改**
+
+### Blocker
+
+#### B-5（Blocker）宿敌实体的定制战斗属性会在生成后首个 `StatsSystem::update` 被重算覆盖
+- 位置：`src/game/systems/nemesis/NemesisGenerator.cpp:311-387`（写入 `damage_multipliers[0]=2.5*stat_mult`、`resistances[*]=0.75`、`attack_speed=1.5`、`armor=200*stat_mult`、`max_health=5000*stat_mult`、`HealthComponent.max/current=combat.max_health`，末尾 `emplace<StatsDirty>`）；`src/game/systems/skill/StatSourceContributor.cpp:58-100`（`ResetCombatStats` 将 `damage_multipliers` 重置为 `1.0f`、`resistances` 重置为 `0.0f`、攻速重置为默认值并覆盖血量/护甲），`:1239-1249` 的 D-2 块仅处理梦魇倍率、无 `Nemesis` 分支，`:1295-1306` 写回 `HealthComponent.max/current`；`src/game/contracts/impl/StatsSystem.cpp:616` 起对 `StatsDirty` 实体重算。
+- 观察问题：`NemesisGenerator` 给宿敌挂载 `StatsDirty` 后，`StatsSystem` 下一帧会通过属性管线用等级/基础属性重新计算并覆盖上述宿敌专属值；`NemesisTag` 未被任何重算保护逻辑识别（`StatSourceContributor.cpp`/`StatsSystem.cpp` 中无宿敌分支）。此外，`StatsSystem` 当前只在梦魇激活时同步 `HealthComponent.max`（`StatsSystem.cpp` 相关分支），常规裂隙中宿敌重算后会留下 `HealthComponent.max` 与 `CombatStats.max_health` 不一致。
+- 测试缺口：`tests/unit/GameLoopClosureWave1Tests.cpp:419-493` 只断言组件/ID/落盘，没有“生成宿敌 → `StatsSystem::update` → 属性保留”的断言，无法证明设计 §3.3 与计划 W1-T3 的“重算不丢失宿敌基础战斗属性”。
+- 建议：在重算链路保护宿敌基础战斗属性（由 `NemesisComponent` 或生成时基准值恢复，注意与 D-2 梦魇乘区的先后顺序），并明确 `HealthComponent.max` 的同步策略；补充重算后伤害倍率/抗性/攻速/护甲/血量断言。
+
+#### B-6（Blocker）`DropSystem::update` 在 EnTT 视图遍历中移除被视图包含的组件
+- 位置：`src/game/systems/item/DropSystem.cpp:207` `registry.view<KilledTag, DropTableComponent, Position>()`，`:214` 遍历，`:281` `registry.remove<DropTableComponent>(entity)`（遍历体内还通过 `view.get<>` 解引用该实体）。
+- 观察问题：`DropTableComponent` 正是该视图的组件池；在遍历中移除会导致视图迭代器/组件引用失效（跳过后续实体、重复处理或未定义行为），违反 EnTT 安全约束（`conductor/code_standard.md:36-38`）。同帧多击杀时症状明显。`Dist` 需保留“入队即移除、避免重复入队”语义，但应改为“先收集待入队实体/快照，遍历结束后统一 `remove`”。
+- 建议：拆分为快照收集与遍历后移除两阶段，并补同帧多个可掉落击杀的回归测试。
+
+### High
+
+#### H-7（High）进行中常规裂隙的维度之门弹窗缺少「无尽梦魇」入口
+- 位置：`src/game/application/states/GameplayState_Rift.cpp:92-127`（仅 `resumeRect`/`startNewRect`/`cancelRect` 三按钮），`:191-203` 同样只渲染“继续/新开/取消”；`GameplayState.cpp:457-465` 在有进行中裂隙时固定进入该弹窗。
+- 偏离：设计 §3.2 要求四按钮「继续裂隙 / 新开裂隙 / 无尽梦魇 / 取消」。当前玩家在常规裂隙未结束时无法从维度之门转入无尽梦魇（只能放弃/打完），入口合同不完整。
+
+#### H-8（High）`StartNightmareRun` 未 `ClearRiftInstanceData`，且梦魇目标等级未加玩家等级
+- 位置：`src/game/application/states/NightmareFloorState.cpp:79-96`（`startRun(floor)` + `Sync` + `RequestTransition(..., floor, Start)`，无清裂隙数据、无玩家等级）；`:171-175`（推进时 `targetLevel = static_cast<int>(nextFloor)`）；`src/game/application/states/DimensionalLevelSelectState.cpp:198-202`（直接调用 `StartNightmareRun`，未预先清理）。
+- 观察问题：
+  1. 入口缺 `ClearRiftInstanceData`，残留 `ActiveDimensionalState` 字段可能被 `ItemFactory`/`DropSystem` 读取旧 `calculatedRarity` 等（读取处不检查 `isActive`），使梦魇继承旧裂隙奖励/词缀数据。
+  2. 进入和层间推进目标等级都应使用 `max(playerLevel,1)+currentFloor/nextFloor`，当前仅为层号，导致梦魇怪物等级与掉落 `areaLevel` 低于设计。
+- 建议：在统一的梦魇开局/层间推进函数中清理裂隙数据、读取玩家等级并计算目标等级，并补入口与推进测试。
+
+#### H-9（High）`NightmareFloorState` 下一层预览显示当前层数据，且缺少下一层 Boss 提示
+- 位置：`src/game/application/states/NightmareFloorState.cpp:345-381`（`calculate*` 全部基于当前层 `m_floor`，`:318-343` 展示当前腐化/峰值 DPS），`:309-315` 仅当前层为 Boss 层时显示“首领层已通关”。
+- 偏离：设计 §3.2 要求展示下一层 `currentFloor+1`、预计腐化 `(nextFloor-1)*kCorruptionPerFloor`、`nextFloor%10==0` 是否 Boss 层，以及下一层的血量/属性/掉率/经验/双 T7 几率。当前预览和 Boss 判断都是已通关的当前层，会误导玩家；建议抽出纯函数生成下一层预览并补单测。
+
+#### H-10（High）宿敌 HUD 提示与死亡结算通知未实现
+- 位置：`src/game/application/states/NightmareFloorState.cpp:122-137` 消费死亡结算后仅 `LOG_INFO`；`GameplayState.cpp:495-511` 生成宿敌后未写入 HUD 上下文；全仓 UI 未发现宿敌提示/死亡通知渲染（`MonsterHealthBar*` 仅有枚举颜色）。
+- 偏离：设计 §2.2/§2.3 及 W1-T4 明确要求“生成后同步 HUD 宿敌提示”和死亡结算通知。当前玩家无法看到宿敌的位置/存活/进化阶数及死亡结算信息。
+
+#### H-11（High）排行榜 W1 结算只 `save()` 不 `load()`，且写入非原子，会跨会话覆盖/损坏记录
+- 位置：`src/game/application/states/NightmareFloorState.cpp:98-120`（`addEntry` + `save()`）；`src/game/application/states/LeaderboardSystem.hpp:141-169`（`std::ofstream` 直接写目标文件）；全仓未发现 `LeaderboardSystem::Get().load()` 调用；`:83-84` 日志仍记录 `m_entries.back()`。
+- 观察问题：进程重启后 `m_entries` 为空，W1 首次结算会写出只含本次条目的 JSON 并覆盖旧记录；保存中途崩溃会留下截断文件；日志记录的条目与刚写入条目不一致。虽然设计与计划把“启动 load / 退出 save”安排到 W2-T4，但 W1 验收已要求死亡/ESC 结算在回城前 `addEntry+save`，因此数据覆盖已在 W1 实际生效，属于跨波次数据完整性风险。建议 W1 至少在 `Game::init` 调一次 `load()`，并改为临时文件 + rename 的原子写；日志记录本次 entry。
+
+#### H-12（High）NEW GAME / 返回主菜单未清理梦魇/裂隙上下文，旧局状态泄漏到新局
+- 位置：`src/game/application/states/MainMenuState.cpp:70-91`（NEW GAME 仅 `registry->clear()`，不会清 `registry.ctx()`；CONTINUE `:92-118` 同样无清理）；`src/game/application/states/GameplayState.cpp:241-287`（`OnExit` 无 `CorruptionSystem`/上下文重置）；`CorruptionSystem` 为进程级单例，全仓仅 `NightmareFloorState.cpp:118` 调用 `resetRun()`。
+- 观察问题：从暂停返回主菜单后开新游戏，`CorruptionSystem::isActive()` 仍为 true，ctx 中 `NightmareRuntimeSnapshot`、`ActiveDimensionalState`、`PendingDeathSettlement` 等残留；新角色在城镇会按“梦魇 active”逻辑阻塞入口/非城镇地图按梦魇倍率运行，构成状态泄漏。建议 NEW GAME/返回菜单流程统一重置 `CorruptionSystem`（至少 `resetRun`，按需 `reset`）并清理 ctx 梦魇/裂隙/结算 POD，补生命周期回归测试。
+
+### Medium / Low
+
+#### M-12（Medium）W1-T5 测试覆盖低于计划验收，若干关键条款无自动化证据
+- `tests/unit/GameLoopClosureWave1Tests.cpp` 共 9 个 `TEST_CASE`、`tests/performance/GameLoopClosurePerformanceTests.cpp` 2 个；未发现以下验收点的直接测试：宿敌 `StatsDirty` 重算属性保留（见 B-5）、`DropSystem` 遍历移除组件回归（B-6）、传送门唯一性与无生产 `PortalType::Dungeon`、梦魇入口/下一层预览/模态与 ESC 结算、死亡 `PendingDeathSettlement` 恰好消费一次并先于回城落盘、`NemesisDataStore` 异步写失败不丢 dirty、常规裂隙 `m_resonanceMods.hpMultiplier` 既有行为回归。
+- 性能测试覆盖了 Hot path 零分配子集（含 StatsDirty、DropSystem 固定缓冲等），但未覆盖完整宿敌生成/掉落实体流程；不能仅凭 2 个性能 case 宣称闭环热路径全部零分配。
+
+#### M-13（Medium）宿敌稀有度写成 `EnemyRarityComponent::BOSS` 而非 `NEMESIS`
+- 位置：`src/game/systems/nemesis/NemesisGenerator.cpp:333-334`（注释 `// Use BOSS for now`）；`EnemyComponent.hpp:197` 已定义 `NEMESIS=4`；`MonsterHealthBarSystem.cpp:174`/`MonsterHealthBarController.cpp:50` 对 `NEMESIS` 有专门红色显示；`DropSystem.cpp:265-266` 对 BOSS 额外 +3 rolls。
+- 结果：宿敌血条颜色按普通 Boss 显示，且掉落会额外获得 BOSS 掷骰；应改为 `NEMESIS` 并核对 `MonsterScaling`/`XPAwardingSystem`/掉落逻辑对 NEMESIS 的处理，补 UI/掉落断言。
+
+#### M-14（Medium）`NemesisDataStore` 异步写失败会丢 dirty，公共字段绕过锁
+- 位置：`src/game/foundation/data/NemesisDataStore.hpp:69-111`（`:94` 在异步写之前就 `m_dirty.store(false)`，写失败只返回 false 不恢复脏标记）；`:380-383`（`faction_aggro/kill_affix_history/active_nemesis`）及 `:488`（`next_nemesis_id`）仍为公开成员。
+- 结果：异步 `WriteFileAtomic` 失败后本次宿敌进度不再被重试落盘，进程退出即丢失；公共成员使生产代码可绕锁读写，违反设计 §3.3“所有字段访问经互斥锁保护方法”的约束。应只在写成功后清 dirty（失败重新置脏），并收紧公共成员访问。
+
+#### M-15（Medium）计划/设计与实现存在漂移，计划 W1 全部未勾选
+- `docs/plans/2026-12-19-game-loop-closure-plan.md:312-346` 所有 W1 任务仍为 `- [ ]`，DoD/验收状态未更新。
+- 实现与文档不一致：`recordHighestFloor` 实际在 `GameplayState::OnUpdate` 每帧调用而非设计 §3.2 的 `OnEnter` 只调用一次；`SyncNightmareContext` 每帧调用而非仅状态变化/峰值刷新时；`SpawnNemesisIfReady` 无生产调用，生产路径直接 `SpawnNemesis` + `ConsumeNemesisTrigger`；`CorruptionSystem` 用独立 `m_active` 而非 `currentFloor > 0`，`fromJson` 可产生两者不一致状态；DPS 峰值在每个样本立即更新而非按完成桶更新。
+- 建议：修复后同步文档与计划勾选，或明确修订设计口径，避免后续按旧合同验收。
+
+#### M-16（Medium）弹窗 ESC 输入判断错误
+- 位置：`src/game/application/states/GameplayState_Rift.cpp:83-84,121-122,161-162`：`mouseReleased && (CheckCollision... || IsKeyPressed(KEY_ESCAPE))`。仅按 ESC 时 `mouseReleased` 为假，无法关闭弹窗；应把 `IsKeyPressed(KEY_ESCAPE)` 从 `mouseReleased &&` 中拆出。
+
+#### L-6（Low）其他一致性项
+- `PortalSystem` 的 `m_lastTriggeredPortal` 在场景切换后未显式清空，新场景若复用旧实体 ID 可能造成首个传送门不触发（`PortalSystem.cpp` 相关成员）；建议切场景时重置。
+- `GameplayState.cpp:494` 无条件 `FactionAggroSystem::Update`，而生成宿敌分支仅非 Town 执行，建议合并条件避免城镇无效更新与语义误读。
+- `Game::init` 先 `loadGlobal` 后注入 `SharedContext` 属计划 W2-T1 调整项，本轮不计为 W1 缺陷，但应保留为已知未完成项。
+- 弹窗/预览使用原始像素布局并由字号反推缩放，建议与非模态 UI 统一逻辑分辨率/缩放接口，实机复核命中区域与文字居中。
+
+### 本轮已确认符合设计/计划的部分（静态核对）
+- W1-T1：终局修饰器固定容量去重与挂载纯函数、`WorldState` POD、`EndgameModifierContract` 接口迁移、`SceneManager` 删除重复 `STAIRS_DOWN` 传送门循环、未生成生产 `PortalType::Dungeon`。
+- W1-T2：腐化系统接口与生态轮换、DPS 环形桶固定容量、传送门在梦魇激活时优先写 `PendingNightmareFloorTag`、`CombatSystem` 死亡后写 `PendingDeathSettlement` 与回城请求且不直接触碰排行榜、`GameplayState` 最前端消费死亡结算（先于回城处理）。
+- W1-T3：Boss 层首怪强制 BOSS、D-2 梦魇倍率在属性终值单次应用、`StatsSystem` 梦魇下同步 `HealthComponent.max`、掉落难度/MF/经验倍率接入；但需修复 B-5 宿敌重算。
+- W1-T4：宿敌 ID 单次生成/复用、组件清单、落点有界搜索、阵营仇恨回调无 IO、固定 512 容量掉落环形缓冲、材料 2001 用 `ItemFactory::createMaterial` 独立发放且金币仅一次、异步原子写与主线程 Flush（仍需修复 M-14 及 B-6）。
+- W1-T5：两个 CTest 目标存在；dev-log 记录 9/9 单元测试、2/2 性能测试与预检通过；但覆盖缺口见 M-12，且本轮未重新执行验证。
+
+### 建议修复顺序
+1. 先修 B-5、B-6（正确性/迭代安全），补对应回归测试。
+2. 修 H-7~H-12（入口/预览/等级/清状态/HUD/排行榜/生命周期），并补入口、结算、预览、生命周期的单元测试。
+3. 修 M-13、M-14、M-16 及 M-15 文档同步，补异步写失败、普通裂隙回归与零分配覆盖。
+4. 重新执行 `build.bat novalidate` / `build.bat test novalidate` / `run_prechecks.py`，并在实机确认梦魇入口、HUD、弹窗缩放、倒计时与排行榜持久化；全部通过后再更新计划勾选与关闭本审查。
+
+### 剩余风险
+- 本轮仅静态复核；源码之外的行为（梦魇实时刷怪节奏、真实战斗手感、不同分辨率 UI 布局、宿敌异步落盘失败重试、跨进程排行榜恢复）需在修复后实机/测试验证。
+- 多路审查对同一缺陷的命名/层级略有差异，已由审查者合并为上述条目；B-6、H-11 等涉及 EnTT/持久化生命周期，修复时需避免引入新的结构性修改或跨波次范围扩张。
+
+## 第五轮复核（2026-12-20，审查问题修复验证与最终结论）
+
+- **审查轮次**：第五轮（最终）；前四轮记录保留。
+- **审查目标**：按用户要求核对第四轮提出的 Blocker/High/Medium/Low 问题是否已在 Wave 1 代码、测试、计划与日志中闭环，并重新运行构建/预检/测试门禁。
+- **输入**：设计 `docs/designs/2026-12-19-game-loop-closure-design.md`、实施计划 `docs/plans/2026-12-19-game-loop-closure-plan.md`、审查标准 `docs/workflows/review.md`、`docs/dev-log.md`、`docs/reviews/2026-12-19-game-loop-closure-review.md:359-451`（第四轮原文）、当前 `git diff HEAD` / `git status --short` 与构建/测试输出。
+- **变更文件边界**：`git status --short` 显示 37 个已跟踪修改 + 3 个新增文件（`src/game/foundation/components/EndgameModifierMounting.hpp`、`tests/performance/GameLoopClosurePerformanceTests.cpp`、`tests/unit/GameLoopClosureWave1Tests.cpp`）；`git diff --stat HEAD` 为 37 files changed, 2054 insertions(+), 696 deletions(-)（最后仅清理 `DimensionalLevelSelectState.cpp` 行尾空白，不改变语义）；已逐项复核 `src/app/Game.cpp`、`src/game/application/states/*`、`src/game/contracts/impl/StatsSystem.cpp`、`src/game/foundation/components/*`、`src/game/foundation/data/NemesisDataStore.hpp`、`src/game/systems/{combat,item,nemesis,skill,world}/*` 与测试/文档变更，未触碰 Wave 2 专属实现范围。
+- **方式**：代码实现/静态复核 + 实际执行 `build.bat all`、`run_prechecks.py --build-dir build-ninja --force`、closure Unit/Performance 与全量非性能 CTest；本轮仍无交互式 GUI 实机烟测，性能数字来自同机 3 次中位数。
+- **范围对齐**：W1-T0~T5 全部对齐设计与计划（契约/固定容量修饰器、梦魇状态机与入口、刷怪/掉落/XP、宿敌闭环与安全点生成、测试与性能门禁）；计划 W1-T0~T5 已勾选，设计 D-1 等 Wave 2 条目保持未实现。
+- **质量与风险评估**：对照 `conductor/code_standard.md`/`tech-stack.md` 复核了热路径零堆分配、EnTT 视图修改安全（`DropSystem` 延迟删除）、属性重算与梦魇倍率单次应用、异步持久化失败脏标记、原子排行榜写入、生命周期清理及 0 分配性能断言；未发现新增 Blocker/High 残留。
+- **结论**：**提交**（全部第四轮发现的 Blocker/High/Medium 已在代码中处理；M-12 的剩余已知测试限制与未实机烟测显式列为风险，不阻塞本次代码提交）。
+- **最佳实践建议**：本轮发现的修复已闭环，无需额外阻塞性修改；后续为 `PortalSystem::SpawnTownPortal` 增加 Raylib 窗口/资源注入集成测试，并将实机 UI 缩放与弹窗命中区域纳入最终烟测。
+
+### 关闭项与证据
+- **B-5 关闭**：`src/game/systems/skill/StatSourceContributor.cpp` 在敌方梦魇属性重算/终局修正后恢复基础战斗属性，保留梦魇加成并避免重算叠乘；`src/game/systems/combat/CombatSystem.cpp` 死亡只写待结算快照，由 `GameplayState` 统一消费。
+- **B-6 关闭**：`src/game/systems/item/DropSystem.hpp/.cpp` 改为固定容量 512 环形缓冲，`ProcessPendingDrops` 延迟删除，避免 EnTT 视图遍历中移除组件；空队列快路径保持零分配。
+- **H-7 关闭**：`src/game/application/states/GameplayState_Rift.cpp` 已分离 ESC 模态输入并补齐梦魇入口按钮。
+- **H-8 关闭**：`src/game/application/states/NightmareFloorState.cpp` 的 `StartNightmareRun`/`ResolveNightmareTargetLevel` 使用目标层并加玩家等级，进入前清理裂隙实例数据。
+- **H-9 关闭**：`NightmareFloorState.cpp` 预览基于 `currentFloor + 1`，下一层首领层（10 的倍数）显示“首领层/首位敌人强化为 Boss”提示；纯函数 `BuildNightmareFloorPreview` 可单测。
+- **H-10 关闭**：`GameplayState` 渲染并消费 `GameplayNoticeState`；`NemesisGenerator.cpp`、`FactionAggroSystem.cpp`、`NightmareFloorState.cpp` 在宿敌现身/击败/逃离及死亡结算时写入通知。
+- **H-11 关闭**：`src/game/application/states/LeaderboardSystem.hpp` 保存至临时文件后 rename 原子替换；`src/app/Game.cpp` 与 `NightmareFloorState` 接入启动 `load()` / 退出 `save()`。
+- **H-12 关闭**：`src/game/application/states/MainMenuState.cpp` 新增 `ResetTransientRunState`，NEW GAME/返回菜单清理梦魇、裂隙、掉落队列、DPS 窗口、宿敌上下文与通知；`PortalSystem::ResetTransientState()` 在场景切换清理 `m_lastTriggeredPortal`。
+- **M-12 部分关闭/已记录**：新增 `tests/unit/GameLoopClosureWave1Tests.cpp` 共 18 个用例、270 assertions，覆盖契约固定容量、梦魇目标层与预览、宿敌生成/击杀回调、掉落保底与环形队列、Catastrophe/终结局、元数据与存档等；`PortalSystem::SpawnTownPortal` 唯一性/类型测试因依赖私有 Raylib 资源且在纯单测中无法直接构造，未强行加入，保留为已知缺口。
+- **M-13 关闭**：`NemesisGenerator.cpp` 稀有度使用 `EnemyRarityComponent::NEMESIS`。
+- **M-14 关闭**：`NemesisDataStore.hpp` 将 `faction_aggro`/`kill_affix_history`/`active_nemesis` 移入私有锁保护区，异步写失败不清除脏标记并按生成号重试。
+- **M-15 关闭**：`docs/plans/2026-12-19-game-loop-closure-plan.md:312-343` W1-T0~T5 全部勾选；设计与实现漂移项在 `docs/dev-log.md` 记录。
+- **M-16 关闭**：`CorruptionSystem.hpp` 移除独立 `m_active`，仅以 `currentFloor > 0` 判定活跃；DPS 样本环形桶仅满桶时更新峰值，`fromJson`/`ToJson` 规范化。
+- **L-6 处理**：`GameplayState.cpp:236` 场景切换重置 `PortalSystem` 瞬态；`FactionAggroSystem::Update` 仅在非 Town 更新；`Game::init` 加载顺序与 UI 缩放/实机布局按计划保留为 Wave 2/实机风险。
+
+### 最终验证证据
+- `cmd /c build.bat all`（Ninja/`build-ninja`，RelWithDebInfo）EXIT=0。
+- `python scripts/run_prechecks.py --build-dir build-ninja --force` EXIT=0（全部 OK，含模块边界/资源/ modifier 契约等）。
+- `ctest --test-dir build-ninja -R "^nmd\.tests\.closure\.(Unit|Performance)$" --output-on-failure`：2/2 passed（Unit 1.71s、Performance 0.46s）。
+- `ctest --test-dir build-ninja -R "^nmd\.tests\.ci\.nonperf\." --output-on-failure`：4/4 passed（17.39s）。
+- 此前同提交下 VS 全量 `bin\NoMoreDayTests_Unit.exe`：1358/1358 passed、116504 assertions；closure Unit 18/18（270 assertions）；closure Performance 2/2（22 assertions），median `mean_ms=0.00706636`、`p95_ms=0.0071`、`p99_ms=0.0081`（基线 `0.0399137/0.0609/0.0714`）。
+- `git diff --check` 无空白错误（2026-12-20 复跑）。
+
+### 剩余风险与下一步
+- 仅完成自动化/无头门禁，仍缺交互式实机 GUI 烟测：梦魇进层弹窗文案排版、死亡回城排行榜落盘、宿敌实际刷出与提示显示、掉落拾取体验、不同分辨率命中区域。
+- `PortalSystem::SpawnTownPortal` 唯一性/类型自动化覆盖（M-12 剩余项）建议在具备 Raylib 窗口/资源注入的集成测试中补齐。
+- Wave 1 改动尚未提交；等待用户确认后按仓库提交流程提交，提交信息需涵盖设计 W1-T0~T5 与审查修复。

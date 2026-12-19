@@ -3,6 +3,7 @@
 #include "game/foundation/components/FactionComponent.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
+#include <array>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -37,6 +38,15 @@ struct NemesisComponent {
 
   /// Gold drop value (tier * 1000)
   uint32_t gold_value = 0;
+
+  /// 宿敌基准战斗属性：每次属性重算后恢复，避免专属数值被通用属性管线覆盖或反复累乘。
+  bool baseline_captured = false;
+  float base_max_health = 0.0f;
+  float base_armor = 0.0f;
+  float base_attack_speed = 0.0f;
+  float base_move_speed = 0.0f;
+  std::array<float, 6> base_damage_multipliers{};
+  std::array<float, 6> base_resistances{};
 
   NemesisComponent() = default;
 

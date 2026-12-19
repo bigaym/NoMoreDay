@@ -18,6 +18,7 @@
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/SceneContext.hpp"
+#include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/skill/DamagePool.hpp"
 #include "game/foundation/components/skill/BladeMasteryComponents.hpp"
@@ -882,6 +883,23 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
 
       if (auto *playerStats = registry.try_get<PlayerStats>(target)) {
         playerStats->deathCount++;
+      }
+
+      // 仅记录待结算快照，由 GameplayState 在场景切换前统一写入排行榜并重置局内状态。
+      if (const auto *nm =
+              registry.ctx().find<NoMoreDay::NightmareRuntimeSnapshot>();
+          nm && nm->isActive) {
+        NoMoreDay::PendingDeathSettlement settlement;
+        settlement.floorReached = nm->currentFloor;
+        settlement.corruption = nm->corruption;
+        settlement.peakDps = nm->peakDps;
+        settlement.wasNightmare = true;
+        if (auto *existing =
+                registry.ctx().find<NoMoreDay::PendingDeathSettlement>()) {
+          *existing = settlement;
+        } else {
+          registry.ctx().emplace<NoMoreDay::PendingDeathSettlement>(settlement);
+        }
       }
 
       // 写入死亡回城请求，由应用层消费场景切换并清除旧返回点

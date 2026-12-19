@@ -33,6 +33,7 @@ target_link_libraries(NoMoreDayGameStates
     NoMoreDayGameData
     NoMoreDayGameInput
     NoMoreDayGameItem
+    NoMoreDayGameNemesis
     NoMoreDayGamePersistence
     NoMoreDayGamePhysics
     NoMoreDayGameRender

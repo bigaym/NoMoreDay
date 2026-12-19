@@ -59,7 +59,7 @@ TEST_CASE("[Integration] CombatEndgameLinker - extra damage modifier increases o
   PrepareDeterministicStats(registry.emplace<CombatStats>(attacker));
   auto &attackerRuntime =
       registry.emplace<EndgameModifierRuntimeComponent>(attacker);
-  attackerRuntime.outgoing_modifier_ids = {systems::EndgameModifierIds::ExtraDamage};
+  attackerRuntime.AddOutgoing(systems::EndgameModifierIds::ExtraDamage);
 
   const auto defender = registry.create();
   PrepareDeterministicStats(registry.emplace<CombatStats>(defender));
@@ -78,8 +78,7 @@ TEST_CASE("[Integration] CombatEndgameLinker - resistance reduction modifier pen
   PrepareDeterministicStats(registry.emplace<CombatStats>(attacker));
   auto &attackerRuntime =
       registry.emplace<EndgameModifierRuntimeComponent>(attacker);
-  attackerRuntime.outgoing_modifier_ids = {
-      systems::EndgameModifierIds::ResistanceRend};
+  attackerRuntime.AddOutgoing(systems::EndgameModifierIds::ResistanceRend);
 
   const auto defender = registry.create();
   auto &defenderStats = registry.emplace<CombatStats>(defender);
@@ -100,8 +99,7 @@ TEST_CASE("[Integration] CombatEndgameLinker - armor breaker modifier shifts phy
   PrepareDeterministicStats(registry.emplace<CombatStats>(attacker));
   auto &attackerRuntime =
       registry.emplace<EndgameModifierRuntimeComponent>(attacker);
-  attackerRuntime.outgoing_modifier_ids = {
-      systems::EndgameModifierIds::ArmorBreaker};
+  attackerRuntime.AddOutgoing(systems::EndgameModifierIds::ArmorBreaker);
 
   const auto defender = registry.create();
   auto &defenderStats = registry.emplace<CombatStats>(defender);
@@ -129,8 +127,7 @@ TEST_CASE("[Integration] CombatEndgameLinker - defensive modifier reinforces res
   defenderStats.damage_reduction = 0.10f;
   auto &defenderRuntime =
       registry.emplace<EndgameModifierRuntimeComponent>(defender);
-  defenderRuntime.incoming_modifier_ids = {
-      systems::EndgameModifierIds::EnduringWard};
+  defenderRuntime.AddIncoming(systems::EndgameModifierIds::EnduringWard);
 
   const float damage =
       SimulateDamage(registry, attacker, defender, Tag::Fire, 100.0f, 991004u);
@@ -150,8 +147,7 @@ TEST_CASE("[Integration] CombatEndgameLinker - ailment amplification modifier sc
   PrepareDeterministicStats(registry.emplace<CombatStats>(attacker));
   auto &attackerRuntime =
       registry.emplace<EndgameModifierRuntimeComponent>(attacker);
-  attackerRuntime.outgoing_modifier_ids = {
-      systems::EndgameModifierIds::AilmentAmplification};
+  attackerRuntime.AddOutgoing(systems::EndgameModifierIds::AilmentAmplification);
 
   const auto target = registry.create();
   registry.emplace<ActiveEffectsComponent>(target);
@@ -185,13 +181,11 @@ TEST_CASE("[Integration] CombatEndgameLinker - regression traceability maps sour
 
   auto &attackerRuntime =
       registry.emplace<EndgameModifierRuntimeComponent>(attacker);
-  attackerRuntime.outgoing_modifier_ids = {
-      systems::EndgameModifierIds::ExtraDamage,
-      systems::EndgameModifierIds::ResistanceRend};
+  attackerRuntime.AddOutgoing(systems::EndgameModifierIds::ExtraDamage);
+  attackerRuntime.AddOutgoing(systems::EndgameModifierIds::ResistanceRend);
   auto &defenderRuntime =
       registry.emplace<EndgameModifierRuntimeComponent>(defender);
-  defenderRuntime.incoming_modifier_ids = {
-      systems::EndgameModifierIds::EnduringWard};
+  defenderRuntime.AddIncoming(systems::EndgameModifierIds::EnduringWard);
 
   const auto resolution =
       systems::EndgameModifierRegistry::Get().ResolveForEntities(registry, attacker,

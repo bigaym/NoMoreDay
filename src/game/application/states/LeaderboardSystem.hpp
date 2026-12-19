@@ -72,6 +72,8 @@ public:
                             .count();
     }
 
+    const uint32_t addedFloor = entry.highest_floor;
+    const float addedDps = entry.peak_dps;
     m_entries.push_back(std::move(entry));
 
     // 排序并保持最大数量
@@ -80,8 +82,9 @@ public:
       m_entries.resize(kMaxEntries);
     }
 
+    // 记录实际加入的条目，而非排序截断后的末位。
     LOG_INFO("[Leaderboard] Added entry: Floor {}, DPS {:.0f}",
-             m_entries.back().highest_floor, m_entries.back().peak_dps);
+             addedFloor, addedDps);
   }
 
   /// 获取按层数排序的前N名
@@ -141,28 +144,59 @@ public:
   bool save(std::string_view path = kDefaultPath) const {
     const std::filesystem::path filepath{path};
 
-    // 确保目录存在
-    if (filepath.has_parent_path()) {
-      std::filesystem::create_directories(filepath.parent_path());
-    }
-
+    const std::filesystem::path tmpPath = filepath.string() + ".tmp";
     try {
+      // 将目录创建纳入异常保护：当父目录由同名文件占位时返回 false 而非抛出。
+      if (filepath.has_parent_path()) {
+        std::filesystem::create_directories(filepath.parent_path());
+      }
       nlohmann::json j;
       j["version"] = 1;
       j["entries"] = m_entries;
+      const std::string payload = j.dump(2);
 
-      std::ofstream file(filepath);
-      if (!file.is_open()) {
-        LOG_ERROR("[Leaderboard] Failed to create file: {}", path);
+      // 与 NemesisDataStore 一致：写临时文件 -> flush 校验 -> rename，避免半写损坏排行榜。
+      {
+        std::ofstream file(tmpPath,
+                           std::ios::out | std::ios::trunc | std::ios::binary);
+        if (!file.is_open()) {
+          LOG_ERROR("[Leaderboard] Failed to create temp file: {}",
+                    tmpPath.string());
+          return false;
+        }
+        file.write(payload.data(),
+                   static_cast<std::streamsize>(payload.size()));
+        file.flush();
+        if (!file.good()) {
+          LOG_ERROR("[Leaderboard] Failed to write temp file: {}",
+                    tmpPath.string());
+          return false;
+        }
+      }
+
+      std::error_code ec;
+      std::filesystem::rename(tmpPath, filepath, ec);
+      if (ec) {
+        std::error_code removeEc;
+        std::filesystem::remove(filepath, removeEc);
+        ec.clear();
+        std::filesystem::rename(tmpPath, filepath, ec);
+      }
+      if (ec) {
+        std::error_code cleanupEc;
+        std::filesystem::remove(tmpPath, cleanupEc);
+        LOG_ERROR("[Leaderboard] Atomic rename failed {} -> {}: {}",
+                  tmpPath.string(), filepath.string(), ec.message());
         return false;
       }
 
-      file << j.dump(2);
-      LOG_INFO("[Leaderboard] Saved {} entries to '{}'", m_entries.size(),
-               path);
+      LOG_INFO("[Leaderboard] Saved {} entries atomically to '{}'",
+               m_entries.size(), path);
       return true;
 
     } catch (const std::exception &e) {
+      std::error_code cleanupEc;
+      std::filesystem::remove(tmpPath, cleanupEc);
       LOG_ERROR("[Leaderboard] Save failed: {}", e.what());
       return false;
     }
@@ -197,6 +231,9 @@ public:
 
       // 确保有序
       std::sort(m_entries.begin(), m_entries.end());
+      if (m_entries.size() > kMaxEntries) {
+        m_entries.resize(kMaxEntries);
+      }
 
       LOG_INFO("[Leaderboard] Loaded {} entries from '{}'", m_entries.size(),
                path);

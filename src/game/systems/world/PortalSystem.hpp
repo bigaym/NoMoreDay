@@ -16,6 +16,8 @@ public:
     
     void Update(entt::registry& registry, float dt);
     void Render(entt::registry& registry, const Camera2D& camera);
+    // 场景切换/重建时清空跨场景触发追踪，避免旧实体 ID 影响新场景传送门。
+    void ResetTransientState() noexcept { m_lastTriggeredPortal = entt::null; }
     
     // Town Portal API
     static void StartTownPortalCast(entt::registry& registry, entt::entity caster);

@@ -24,6 +24,7 @@
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/DamageType.hpp"
 #include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/NemesisComponent.hpp"
 #include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
@@ -677,13 +678,25 @@ static void ContributeAttributeStats(entt::registry &registry,
   for (int i = 0; i < 6; ++i)
     calcs[static_cast<size_t>(StatType::PhysicalDamage) + i].base = 100.0f;
 
-  ModifierDelta mapEnemyDelta;
+  // 按需构造地图词缀增量，避免无活跃裂隙时触发 ModifierDelta 内 23 个哈希容器的堆分配。
+  std::optional<ModifierDelta> mapEnemyDelta;
   if (isEnemy) {
     if (const auto *ms = registry.ctx().find<ActiveDimensionalState>();
-        ms != nullptr) {
-      mapEnemyDelta = MapModifierAdapter::EvaluateEnemyAffixDelta(*ms);
+        ms != nullptr && ms->isActive) {
+      mapEnemyDelta.emplace(MapModifierAdapter::EvaluateEnemyAffixDelta(*ms));
     }
   }
+  const auto applyMapEnemyStat = [&](float base, StatType statType) -> float {
+    return mapEnemyDelta.has_value()
+               ? ModifierEvaluator::ApplyStat(
+                     base, static_cast<uint32_t>(statType), *mapEnemyDelta)
+               : base;
+  };
+  const auto mapEnemyPointsBonus = [&](StatType statType) -> float {
+    return mapEnemyDelta.has_value()
+               ? MapPercentPointsBonus(*mapEnemyDelta, statType)
+               : 0.0f;
+  };
 
   if (registry.all_of<TrainingDummyTag>(entity)) {
     // 训练木桩：跳过怪物成长与地图词缀，保留生成时指定的厚血量；
@@ -697,9 +710,7 @@ static void ContributeAttributeStats(entt::registry &registry,
                       : EnemyRarityComponent::NORMAL;
     auto scaled = MonsterScaling::Calculate(enemy->raceType, enemy->level, rarity);
     calcs[static_cast<size_t>(StatType::MaxHealth)].base =
-        ModifierEvaluator::ApplyStat(
-            scaled.maxHealth, static_cast<uint32_t>(StatType::MaxHealth),
-            mapEnemyDelta);
+        applyMapEnemyStat(scaled.maxHealth, StatType::MaxHealth);
     calcs[static_cast<size_t>(StatType::Armor)].base = scaled.armor;
     const auto &raceData = kRaceData[static_cast<size_t>(enemy->raceType)];
     constexpr float NATIVE_RES = 50.0f;
@@ -710,13 +721,13 @@ static void ContributeAttributeStats(entt::registry &registry,
     // 注意：同一属性多次出现的 percent_mult 会被折算成单份 (m-1)*100 累加，
     // 与“多次滚值连乘”的 delta 语义不同；对 ×100 刻度属性这是刻意的归一化。
     calcs[static_cast<size_t>(StatType::CritChance)].base +=
-        MapPercentPointsBonus(mapEnemyDelta, StatType::CritChance);
+        mapEnemyPointsBonus(StatType::CritChance);
     calcs[static_cast<size_t>(StatType::ResistAll)].base +=
-        MapPercentPointsBonus(mapEnemyDelta, StatType::ResistAll);
+        mapEnemyPointsBonus(StatType::ResistAll);
 
     auto applyRes = [&](Tag tag, StatType t) {
       float val = bonus + (HasTag(raceData.resistances, tag) ? NATIVE_RES : 0.0f) +
-                  MapPercentPointsBonus(mapEnemyDelta, t);
+                  mapEnemyPointsBonus(t);
       if (val > 0.0f) ApplyStatModifier(calcs, t, ModifierMode::Flat, val);
     };
     applyRes(Tag::Physical, StatType::ResistPhysical);
@@ -726,9 +737,7 @@ static void ContributeAttributeStats(entt::registry &registry,
     applyRes(Tag::Poison, StatType::ResistPoison);
     applyRes(Tag::Shadow, StatType::ResistShadow);
     calcs[static_cast<size_t>(StatType::MoveSpeed)].base =
-        ModifierEvaluator::ApplyStat(
-            raceData.baseSpeed, static_cast<uint32_t>(StatType::MoveSpeed),
-            mapEnemyDelta);
+        applyMapEnemyStat(raceData.baseSpeed, StatType::MoveSpeed);
   }
 
   if (auto *primary = std::get<4>(components)) {
@@ -853,12 +862,10 @@ static void ContributeAttributeStats(entt::registry &registry,
   } else if (auto *en = registry.try_get<EnemyStateComponent>(entity)) {
     float bd = kRaceData[static_cast<size_t>(en->raceType)].baseDamage *
                (1.0f + en->level * 0.1f);
-    stats.min_weapon_damage = ModifierEvaluator::ApplyStat(
-        bd * 0.9f, static_cast<uint32_t>(StatType::PhysicalDamage),
-        mapEnemyDelta);
-    stats.max_weapon_damage = ModifierEvaluator::ApplyStat(
-        bd * 1.1f, static_cast<uint32_t>(StatType::PhysicalDamage),
-        mapEnemyDelta);
+    stats.min_weapon_damage =
+        applyMapEnemyStat(bd * 0.9f, StatType::PhysicalDamage);
+    stats.max_weapon_damage =
+        applyMapEnemyStat(bd * 1.1f, StatType::PhysicalDamage);
   }
 
   if (auto *se = registry.try_get<SoulEaterComponent>(entity)) {
@@ -1230,6 +1237,30 @@ static void ContributeAttributeStats(entt::registry &registry,
   stats.max_health = calcs[static_cast<size_t>(StatType::MaxHealth)].Result();
   stats.max_mana = calcs[static_cast<size_t>(StatType::MaxMana)].Result();
   stats.armor = calcs[static_cast<size_t>(StatType::Armor)].Result();
+  // D-2 单点腐化倍率：仅梦魇模式激活且非木桩敌人时在终值写入前应用一次，防止重算累乘。
+  float nightmareHealthMultiplier = 1.0f;
+  float nightmareStatMultiplier = 1.0f;
+  if (registry.all_of<EnemyTag>(entity) &&
+      !registry.all_of<TrainingDummyTag>(entity)) {
+    if (const auto *nm = registry.ctx().find<NightmareRuntimeSnapshot>();
+        nm != nullptr && nm->isActive) {
+      nightmareHealthMultiplier = nm->healthMultiplier;
+      nightmareStatMultiplier = nm->statMultiplier;
+      stats.max_health *= nightmareHealthMultiplier;
+      stats.armor *= nightmareStatMultiplier;
+      stats.min_weapon_damage *= nightmareStatMultiplier;
+      stats.max_weapon_damage *= nightmareStatMultiplier;
+    }
+  }
+  // 宿敌基准属性保护：保留生成时写入的生命与护甲，并仅叠加一次梦魇倍率。
+  auto *nemesisBaseline = registry.try_get<NemesisComponent>(entity);
+  const bool protectNemesisBaseline =
+      nemesisBaseline != nullptr && nemesisBaseline->baseline_captured;
+  if (protectNemesisBaseline) {
+    stats.max_health =
+        nemesisBaseline->base_max_health * nightmareHealthMultiplier;
+    stats.armor = nemesisBaseline->base_armor * nightmareStatMultiplier;
+  }
   stats.max_barrier +=
       calcs[static_cast<size_t>(StatType::MaxBarrier)].Result();
   stats.barrier_regen +=
@@ -1339,6 +1370,18 @@ static void ContributeAttributeStats(entt::registry &registry,
         100.0f;
     stats.raw_resistances[i] = fr;
     stats.resistances[i] = std::min(fr, Cap::RESISTANCE);
+  }
+  // 宿敌基准属性保护：攻速/移速/伤害倍率/抗性同样保留生成时的显式数值，防止重算丢失或重复叠乘。
+  if (protectNemesisBaseline) {
+    stats.attack_speed = nemesisBaseline->base_attack_speed;
+    stats.move_speed = nemesisBaseline->base_move_speed;
+    stats.raw_move_speed = nemesisBaseline->base_move_speed;
+    stats.damage_multipliers = nemesisBaseline->base_damage_multipliers;
+    stats.raw_resistances = nemesisBaseline->base_resistances;
+    for (int i = 0; i < 6; ++i) {
+      stats.resistances[i] =
+          std::min(nemesisBaseline->base_resistances[i], Cap::RESISTANCE);
+    }
   }
 
   if (registry.any_of<ActiveSkillsComponent>(entity)) {

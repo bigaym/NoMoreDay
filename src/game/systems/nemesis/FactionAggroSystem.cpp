@@ -2,16 +2,19 @@
 #include "game/systems/nemesis/FactionAggroSystem.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/data/NemesisDataStore.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
-
+#include <vector>
 
 namespace NoMoreDay {
 
 uint32_t FactionAggroSystem::s_handler_id = 0;
 
 void FactionAggroSystem::Init() {
-  // Register OnKill handler with high priority
+  if (s_handler_id != 0) {
+    return;
+  }
   s_handler_id = CombatEventDispatcher::Register(
       CombatEventType::OnKill, &FactionAggroSystem::OnKillHandler,
       100 // High priority to ensure we capture kills early
@@ -29,21 +32,22 @@ void FactionAggroSystem::Shutdown() {
 }
 
 void FactionAggroSystem::Update(entt::registry &registry) {
-  // Sync persistent data store with player component (if needed)
-  auto view = registry.view<PlayerTag, PlayerFactionAggro>();
-  if (view.size_hint() == 0) {
-    // Ensure player has the aggro component
-    for (auto [entity] : registry.view<PlayerTag>().each()) {
-      if (!registry.any_of<PlayerFactionAggro>(entity)) {
-        auto &aggro = registry.emplace<PlayerFactionAggro>(entity);
-        // Load from persistent store
-        auto &store = NemesisDataStore::Get();
-        for (size_t i = 0; i < aggro.aggro.size(); ++i) {
-          aggro.aggro[i] = store.faction_aggro[i];
-        }
-        LOG_DEBUG("FactionAggroSystem: Initialized player aggro from store");
-      }
+  // 先收集缺失 PlayerFactionAggro 的玩家实体，避免遍历 view 时结构性修改。
+  std::vector<entt::entity> missingPlayers;
+  for (auto [entity] : registry.view<PlayerTag>().each()) {
+    if (!registry.any_of<PlayerFactionAggro>(entity)) {
+      missingPlayers.push_back(entity);
     }
+  }
+  if (missingPlayers.empty()) {
+    return;
+  }
+
+  const auto snapshot = NemesisDataStore::Get().GetFactionAggroSnapshot();
+  for (auto entity : missingPlayers) {
+    auto &aggro = registry.emplace<PlayerFactionAggro>(entity);
+    aggro.aggro = snapshot;
+    LOG_DEBUG("FactionAggroSystem: Initialized player aggro from store");
   }
 }
 
@@ -63,11 +67,8 @@ void FactionAggroSystem::ConsumeNemesisTrigger(entt::registry &registry,
   auto view = registry.view<PlayerTag, PlayerFactionAggro>();
   for (auto [entity, aggro] : view.each()) {
     aggro.ResetAggro(faction);
-
-    // Also reset in persistent store
-    auto &store = NemesisDataStore::Get();
-    store.faction_aggro[static_cast<size_t>(faction)] = 0.0f;
   }
+  NemesisDataStore::Get().SetFactionAggro(faction, 0.0f);
 
   LOG_INFO("FactionAggroSystem: Consumed Nemesis trigger for faction {}",
            FactionTypeName(faction));
@@ -75,34 +76,46 @@ void FactionAggroSystem::ConsumeNemesisTrigger(entt::registry &registry,
 
 void FactionAggroSystem::OnKillHandler(entt::registry &registry,
                                        const CombatEvent &evt) {
-  // Check if the source is the player
   if (!registry.valid(evt.source) || !registry.any_of<PlayerTag>(evt.source)) {
     return;
   }
+  if (!registry.valid(evt.target)) {
+    return;
+  }
 
-  // Check if the target is a Nemesis
+  // 击杀宿敌：仅在内存锁内更新进化阶数并标记脏，不执行任何磁盘 IO。
   if (registry.all_of<NemesisComponent, NemesisTag>(evt.target)) {
+    std::string defeated_name = "未知宿敌";
+    if (const auto *nemesis_comp =
+            registry.try_get<NemesisComponent>(evt.target);
+        nemesis_comp != nullptr && !nemesis_comp->display_name.empty()) {
+      defeated_name = nemesis_comp->display_name;
+    }
     NemesisDataStore::Get().EvolveActiveNemesis();
+    const std::string notice_text = "宿敌已被击败：" + defeated_name;
+    if (auto *notice = registry.ctx().find<GameplayNoticeState>()) {
+      notice->text = notice_text;
+      notice->remaining = 4.0f;
+    } else {
+      auto &emplaceNotice = registry.ctx().emplace<GameplayNoticeState>();
+      emplaceNotice.text = notice_text;
+      emplaceNotice.remaining = 4.0f;
+    }
     LOG_INFO("FactionAggroSystem: Player defeated a Nemesis! Evolution tier increased.");
   }
 
-  // Check if the target has a faction
-  if (!registry.valid(evt.target) ||
-      !registry.any_of<FactionComponent>(evt.target)) {
+  if (!registry.any_of<FactionComponent>(evt.target)) {
     return;
   }
 
   const auto &faction_comp = registry.get<FactionComponent>(evt.target);
-  FactionType faction = faction_comp.faction;
+  const FactionType faction = faction_comp.faction;
 
-  // Determine aggro amount based on enemy rarity
   float aggro_amount = PlayerFactionAggro::AGGRO_NORMAL;
-
   if (auto *rarity = registry.try_get<EnemyRarityComponent>(evt.target)) {
     switch (rarity->rarity) {
     case EnemyRarityComponent::ELITE:
       aggro_amount = PlayerFactionAggro::AGGRO_ELITE;
-      // Record elite affixes for Nemesis synthesis
       for (const auto &affix : rarity->affixes) {
         NemesisDataStore::Get().RecordKillAffix(affix);
       }
@@ -115,18 +128,13 @@ void FactionAggroSystem::OnKillHandler(entt::registry &registry,
     }
   }
 
-  // Add aggro to player component
   if (auto *player_aggro = registry.try_get<PlayerFactionAggro>(evt.source)) {
-    bool triggered = player_aggro->AddAggro(faction, aggro_amount);
-
-    // Sync to persistent store
-    auto &store = NemesisDataStore::Get();
-    store.faction_aggro[static_cast<size_t>(faction)] =
-        player_aggro->GetAggro(faction);
+    const bool triggered = player_aggro->AddAggro(faction, aggro_amount);
+    const float totalAggro = player_aggro->GetAggro(faction);
+    NemesisDataStore::Get().SetFactionAggro(faction, totalAggro);
 
     LOG_DEBUG("FactionAggroSystem: Added {:.1f} aggro to {} (total: {:.1f})",
-              aggro_amount, FactionTypeName(faction),
-              player_aggro->GetAggro(faction));
+              aggro_amount, FactionTypeName(faction), totalAggro);
 
     if (triggered) {
       LOG_INFO("FactionAggroSystem: Nemesis threshold reached for {}!",

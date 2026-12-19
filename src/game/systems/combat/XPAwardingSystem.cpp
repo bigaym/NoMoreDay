@@ -68,6 +68,10 @@ void XPAwardingSystem::update(entt::registry& registry) {
         if (totalXP > 0.0f && playerKiller != entt::null) {
             float xpMult = 1.0f;
             if (auto* cs = registry.try_get<CombatStats>(playerKiller)) xpMult = 1.0f + cs->experience_gain_mult;
+            if (const auto* nm = registry.ctx().find<NightmareRuntimeSnapshot>();
+                nm != nullptr && nm->isActive) {
+                xpMult *= nm->xpMultiplier;
+            }
             ProgressionSystem::AddExperience(registry, playerKiller, totalXP * xpMult);
         }
 

@@ -2,14 +2,23 @@
 #include "game/systems/nemesis/NemesisGenerator.hpp"
 #include "core/logging/Logger.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
+#include "core/math/UUID.hpp"
 #include "game/foundation/components/AIComponent.hpp"
+#include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/EndgameModifiers.hpp"
+#include "game/foundation/components/EndgameModifierMounting.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
+#include "game/foundation/components/EnemyConstants.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/Combat.hpp"
 #include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/NemesisDataStore.hpp"
 #include "game/foundation/data/PlayerCombatHistory.hpp"
@@ -69,30 +78,42 @@ entt::entity NemesisGenerator::SpawnNemesis(entt::registry &registry,
   auto affixes = SelectAffixes(registry);
   auto resistances = DetermineCounterResistances(registry);
 
-  // Get evolution tier from data store
+  // Get evolution tier from data store (thread-safe snapshot)
   int evolution_tier = 1;
   auto &store = NemesisDataStore::Get();
-  if (store.active_nemesis.has_value() &&
-      store.active_nemesis->faction == faction) {
-    evolution_tier = store.active_nemesis->evolution_tier;
+  if (const auto active = store.GetActiveNemesisSnapshot();
+      active.has_value() && active->faction == faction) {
+    evolution_tier = active->evolution_tier;
   }
 
   auto entity = CreateNemesisEntity(registry, faction, affixes, resistances,
                                     spawnPos, evolution_tier);
 
-  // Update data store
+  // 复用 CreateNemesisEntity 生成的唯一 ID 与展示名，避免双重递增 ID。
+  const auto &nemComp = registry.get<NemesisComponent>(entity);
   NemesisData data;
-  data.nemesis_id = store.GenerateNemesisId();
+  data.nemesis_id = nemComp.nemesis_id;
   data.faction = faction;
   data.affixes = affixes;
   data.resistances = resistances;
   data.evolution_tier = evolution_tier;
-  data.display_name = GenerateDisplayName(faction, affixes);
+  data.display_name = nemComp.display_name;
   data.is_active = true;
-  store.active_nemesis = data;
+  store.SetActiveNemesis(data);
 
-  LOG_INFO("NemesisGenerator: Spawned '{}' (Tier {}) at ({:.0f}, {:.0f})",
-           data.display_name, evolution_tier, spawnPos.x, spawnPos.y);
+  LOG_INFO("NemesisGenerator: Spawned '{}' (ID {}, Tier {}) at ({:.0f}, {:.0f})",
+           data.display_name, data.nemesis_id, evolution_tier, spawnPos.x,
+           spawnPos.y);
+
+  // 宿敌生成后写入短时通知，由 HUD 渲染。
+  if (auto *notice = registry.ctx().find<GameplayNoticeState>()) {
+    notice->text = "宿敌现身：" + data.display_name;
+    notice->remaining = 3.0f;
+  } else {
+    auto &emplaceNotice = registry.ctx().emplace<GameplayNoticeState>();
+    emplaceNotice.text = "宿敌现身：" + data.display_name;
+    emplaceNotice.remaining = 3.0f;
+  }
 
   return entity;
 }
@@ -279,9 +300,17 @@ entt::entity NemesisGenerator::CreateNemesisEntity(
 
   auto entity = registry.create();
 
-  // Position
+  // Position & lifecycle/render baseline components required by active world systems
   registry.emplace<Position>(entity, pos.x, pos.y);
   registry.emplace<Velocity>(entity);
+  registry.emplace<Radius>(
+      entity, Constants::Enemy::DEFAULT_COLLISION_RADIUS * 2.0f);
+  registry.emplace<GPUIndex>(entity, -1);
+  registry.emplace<IDComponent>(entity, NoMoreDay::Utils::UUID::generate());
+  registry.emplace<LocalLevelTag>(entity);
+  auto &attackState = registry.emplace<AttackState>(entity);
+  attackState.baseAttackInterval = 1.2f;
+  registry.emplace<ActiveEffectsComponent>(entity);
 
   // Nemesis components
   auto &nemesis_comp =
@@ -293,8 +322,14 @@ entt::entity NemesisGenerator::CreateNemesisEntity(
   nemesis_comp.gold_value = evolution_tier * 1000;
   registry.emplace<NemesisTag>(entity);
 
-  // Faction
+  // Faction & DropTable (drives DropSystem::update live path + guaranteed Nemesis reward)
   registry.emplace<FactionComponent>(entity, faction);
+  registry.emplace<DropTableComponent>(entity, 0u, 1.0f, 2, 4);
+
+  // 宿敌终局修正 ID（固定容量零堆分配）
+  EndgameModifierRuntimeComponent endgameMods;
+  MountNemesisEndgameModifiers(endgameMods, evolution_tier);
+  registry.emplace<EndgameModifierRuntimeComponent>(entity, endgameMods);
 
   // Enemy state with Nemesis-specific settings
   auto &enemy_state = registry.emplace<EnemyStateComponent>(entity);
@@ -305,9 +340,9 @@ entt::entity NemesisGenerator::CreateNemesisEntity(
   enemy_state.speed = 120.0f;                        // Fast
   enemy_state.level = 20 + (evolution_tier - 1) * 5; // Scale with tier
 
-  // Rarity = NEMESIS (we'll add this enum value)
+  // Rarity = NEMESIS
   auto &rarity = registry.emplace<EnemyRarityComponent>(entity);
-  rarity.rarity = EnemyRarityComponent::BOSS; // Use BOSS for now
+  rarity.rarity = EnemyRarityComponent::NEMESIS;
   rarity.affixes = affixes;
 
   // MonsterAffixComponent (Critical for logic)
@@ -353,13 +388,23 @@ entt::entity NemesisGenerator::CreateNemesisEntity(
     combat.armor = 500.0f * stat_mult; // Extra armor vs physical
   }
 
+  // 记录最终基准值，属性重算时恢复并仅叠加一次梦魇倍率。
+  nemesis_comp.base_max_health = combat.max_health;
+  nemesis_comp.base_armor = combat.armor;
+  nemesis_comp.base_attack_speed = combat.attack_speed;
+  nemesis_comp.base_move_speed = combat.move_speed;
+  nemesis_comp.base_damage_multipliers = combat.damage_multipliers;
+  nemesis_comp.base_resistances = combat.resistances;
+  nemesis_comp.baseline_captured = true;
+
   // Health component
   auto &health = registry.emplace<HealthComponent>(entity);
   health.max = combat.max_health;
   health.current = combat.max_health;
 
-  // Enemy tag for general enemy systems
+  // Enemy tag & dirty marker so StatsSystem computes final stats cleanly
   registry.emplace<EnemyTag>(entity);
+  registry.emplace<StatsDirty>(entity);
 
   // Sprite (placeholder - should be loaded from texture)
   auto &sprite = registry.emplace<ColorComponent>(entity);

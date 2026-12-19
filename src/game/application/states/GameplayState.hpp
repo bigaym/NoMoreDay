@@ -44,6 +44,7 @@ private:
   void ClearActiveRiftForNewRun(entt::registry& registry);
   bool HandleRiftDialogs(entt::registry& registry);
   void RenderRiftDialogs();
+  void RenderNightmareHud();
   void UpdateSceneRT();
 
   Camera2D m_camera = {0};
@@ -81,6 +82,7 @@ private:
   bool m_showGateStartNewConfirmDialog = false;
   bool m_showRiftCompletedDialog = false;
   entt::entity m_gateDialogPlayer = entt::null;
+  uint32_t m_nightmareDpsHandlerId = 0;
 };
 
 } // namespace NoMoreDay

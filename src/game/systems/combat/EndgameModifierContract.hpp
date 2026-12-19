@@ -12,13 +12,7 @@
 
 namespace NoMoreDay::systems {
 
-namespace EndgameModifierIds {
-inline constexpr uint32_t ExtraDamage = 1001u;
-inline constexpr uint32_t ResistanceRend = 1002u;
-inline constexpr uint32_t AilmentAmplification = 1003u;
-inline constexpr uint32_t ArmorBreaker = 1004u;
-inline constexpr uint32_t EnduringWard = 1005u;
-} // namespace EndgameModifierIds
+namespace EndgameModifierIds = NoMoreDay::EndgameModifierIds;
 
 struct EndgameModifierContract {
   uint32_t id = 0;
@@ -77,6 +71,9 @@ public:
   [[nodiscard]] bool EnsureLoaded();
   [[nodiscard]] bool LoadFromFile(
       const std::string &path = "assets/data/endgame_modifier_contracts.json");
+  [[nodiscard]] bool IsLoadedFromFile() const noexcept {
+    return loaded_from_file_.load(std::memory_order_acquire);
+  }
   void ResetForTests();
 
   [[nodiscard]] const EndgameModifierContract *Find(uint32_t id) const;
@@ -94,6 +91,7 @@ private:
   // 首次加载由 load_mutex_ 串行化，避免并发写 contracts_。
   // 注意：LoadFromFile/ResetForTests 仍为非并发管理接口，不得与结算并发调用。
   std::atomic<bool> loaded_{false};
+  std::atomic<bool> loaded_from_file_{false};
   std::mutex load_mutex_;
 };
 

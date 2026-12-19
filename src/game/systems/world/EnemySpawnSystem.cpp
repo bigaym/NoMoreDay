@@ -21,6 +21,8 @@
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/MosaicData.hpp"
 #include "game/foundation/components/WorldState.hpp"
+#include "game/foundation/components/EndgameModifiers.hpp"
+#include "game/foundation/components/EndgameModifierMounting.hpp"
 #include "game/foundation/utils/MonsterScaling.hpp"
 #include "game/foundation/utils/EntityUtils.hpp"
 #include <algorithm>
@@ -84,6 +86,7 @@ void EnemySpawnSystem::initData(int width, int height, int level,
   m_mapHeight = height;
   m_areaLevel = level;
   m_spawnData.clear();
+  m_forcedBossSpawned = false;
 
   // Reset modifiers
   m_resonanceMods = {1.0f, 0, 0.0f, 0, 1.0f, 1.0f, 1.0f};
@@ -408,6 +411,16 @@ void EnemySpawnSystem::spawnEnemy(entt::registry &registry,
     rarityColor = SKYBLUE;
   }
 
+  const auto *nmSnapshot =
+      registry.ctx().find<NoMoreDay::NightmareRuntimeSnapshot>();
+  const bool isNightmareActive = (nmSnapshot != nullptr && nmSnapshot->isActive);
+  if (isNightmareActive && nmSnapshot->isBossFloor && !m_forcedBossSpawned) {
+    rarity = EnemyRarityComponent::BOSS;
+    rarityScale = 2.0f;
+    rarityColor = ORANGE;
+    m_forcedBossSpawned = true;
+  }
+
   registry.emplace<EnemyRarityComponent>(entity, rarity);
 
   // === Sprite and Texture Array Setup ===
@@ -586,6 +599,27 @@ void EnemySpawnSystem::spawnEnemy(entt::registry &registry,
     }
 
     registry.emplace<NoMoreDay::ActiveEffectsComponent>(entity);
+  }
+
+  // 所有常规生成敌人（不含训练木桩）按种族挂载阵营，驱动宿敌仇恨闭环。
+  registry.emplace_or_replace<NoMoreDay::FactionComponent>(
+      entity, NoMoreDay::MapRaceToFaction(raceType));
+
+  // 挂载维度裂隙/梦魇终局修正 ID（固定容量零堆分配）。
+  NoMoreDay::EndgameModifierRuntimeComponent endgameMods;
+  if (const auto *riftState =
+          registry.ctx().find<NoMoreDay::ActiveDimensionalState>();
+      riftState != nullptr && riftState->isActive) {
+    NoMoreDay::MountRiftEndgameModifiers(endgameMods, riftState->explicitAffixes,
+                                         riftState->difficultyScore, rarity);
+  }
+  if (isNightmareActive) {
+    NoMoreDay::MountNightmareEndgameModifiers(
+        endgameMods, nmSnapshot->corruption, nmSnapshot->currentFloor, rarity);
+  }
+  if (endgameMods.outgoing_count > 0u || endgameMods.incoming_count > 0u) {
+    registry.emplace_or_replace<NoMoreDay::EndgameModifierRuntimeComponent>(
+        entity, endgameMods);
   }
 
   data.entityId = entity;

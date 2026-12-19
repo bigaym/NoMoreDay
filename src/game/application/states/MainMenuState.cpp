@@ -4,8 +4,14 @@
 #include "game/application/scene/StateManager.hpp"
 #include "game/application/states/GameplayState.hpp"
 #include "game/application/states/LoadingState.hpp"
+#include "game/application/states/NightmareFloorState.hpp"
 #include "game/application/ui/UISystem.hpp"
+#include "game/foundation/components/MapComponent.hpp"
+#include "game/foundation/components/SceneContext.hpp"
 #include "game/foundation/components/WorldLayoutConstants.hpp"
+#include "game/foundation/components/WorldState.hpp"
+#include "game/systems/item/DropSystem.hpp"
+#include "game/systems/world/CorruptionSystem.hpp"
 #include "game/systems/world/LevelManager.hpp"
 #include "game/systems/world/PortalSystem.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
@@ -17,6 +23,41 @@
 #include <raylib.h>
 
 namespace NoMoreDay {
+
+// 新局/继续读档前复位跨会话的瞬态玩法状态，防止上一局梦魇、裂隙或结算标记泄漏。
+void ResetTransientRunState(SharedContext &ctx, bool freshGame) {
+  if (!ctx.registry) {
+    return;
+  }
+  auto &registry = *ctx.registry;
+
+  if (freshGame) {
+    CorruptionSystem::Get().reset();
+  } else {
+    CorruptionSystem::Get().resetRun();
+  }
+
+  auto &rift = registry.ctx().contains<ActiveDimensionalState>()
+                   ? registry.ctx().get<ActiveDimensionalState>()
+                   : registry.ctx().emplace<ActiveDimensionalState>();
+  const int selectedBaseLevel = freshGame ? 1 : rift.selectedBaseLevel;
+  ClearRiftInstanceData(rift);
+  rift.selectedBaseLevel = selectedBaseLevel;
+
+  if (!registry.ctx().contains<RiftCompletionPromptState>()) {
+    registry.ctx().emplace<RiftCompletionPromptState>();
+  }
+  registry.ctx().get<RiftCompletionPromptState>().isPending = false;
+
+  registry.ctx().erase<PendingDeathSettlement>();
+  registry.ctx().erase<GameplayNoticeState>();
+  registry.clear<PendingNightmareFloorTag>();
+  registry.clear<PendingDimensionalGateTag>();
+  registry.clear<PendingSceneTransition>();
+
+  SyncNightmareContext(registry);
+  DropSystem::ResetPendingDrops();
+}
 
 MainMenuState::MainMenuState(StateManager &manager, SharedContext &context)
     : IState(manager, context) {
@@ -86,6 +127,7 @@ bool MainMenuState::OnUpdate(float dt) {
         },
         [levelMgr, levelData, ctx](StateManager &mgr) {
           ctx->registry->clear();
+          ResetTransientRunState(*ctx, true);
           levelMgr->activateLevel(std::move(*levelData));
           mgr.ChangeState<GameplayState>(*ctx->renderContext);
         });
@@ -106,6 +148,7 @@ bool MainMenuState::OnUpdate(float dt) {
               LevelManager::DEFAULT_MAP_HEIGHT, 1);
         },
         [ctx, levelMgr, levelData](StateManager &mgr) {
+          ResetTransientRunState(*ctx, false);
           // 1. Restore save data into the world first
           if (ctx && ctx->saveManager) {
             ctx->saveManager->loadCharacter(*ctx->registry, 0);

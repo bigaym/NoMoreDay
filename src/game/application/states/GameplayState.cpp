@@ -16,10 +16,61 @@
 #include "game/systems/skill/ElementPathSystem.hpp" // 技能8 元素路径
 #include "game/systems/skill/CapabilityAssembler.hpp"
 #include "game/systems/item/DropSystem.hpp"
+#include "game/systems/combat/EndgameModifierContract.hpp"
+#include "game/systems/nemesis/FactionAggroSystem.hpp"
+#include "game/systems/nemesis/NemesisGenerator.hpp"
+#include "game/systems/world/CorruptionSystem.hpp"
+#include "game/application/states/NightmareFloorState.hpp"
+#include "game/foundation/data/NemesisDataStore.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include "game/systems/skill/SkillTrialService.hpp" // 装备/星盘能力装配
 #include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include <array>
+#include <cmath>
 
 namespace NoMoreDay {
+
+namespace {
+
+// 在玩家周围有界采样可通行安全点（先 12 方向×5 半径共 60 候选，失败再扩至 600px）。
+bool FindSafeNemesisSpawnPos(const MapSystem &map, const Position &origin,
+                             Position &outPos) {
+  constexpr int kAngleSteps = 12;
+  constexpr float kTwoPi = 6.28318530718f;
+  constexpr std::array<float, 5> kPrimaryRadii = {260.0f, 300.0f, 340.0f,
+                                                  380.0f, 420.0f};
+  constexpr std::array<float, 3> kFallbackRadii = {480.0f, 540.0f, 600.0f};
+  const float tileSize = Constants::World::GRID_TILE_SIZE;
+
+  auto tryRing = [&](const auto &radii) -> bool {
+    for (float radius : radii) {
+      for (int i = 0; i < kAngleSteps; ++i) {
+        const float angle = (kTwoPi * static_cast<float>(i)) /
+                            static_cast<float>(kAngleSteps);
+        const float cx = origin.x + std::cos(angle) * radius;
+        const float cy = origin.y + std::sin(angle) * radius;
+        if (cx < 0.0f || cy < 0.0f) {
+          continue;
+        }
+        const int gx = static_cast<int>(std::floor(cx / tileSize));
+        const int gy = static_cast<int>(std::floor(cy / tileSize));
+        if (gx < 0 || gy < 0 || gx >= map.getWidth() ||
+            gy >= map.getHeight()) {
+          continue;
+        }
+        if (map.isWalkable(gx, gy)) {
+          outPos = Position{cx, cy};
+          return true;
+        }
+      }
+    }
+    return false;
+  };
+
+  return tryRing(kPrimaryRadii) || tryRing(kFallbackRadii);
+}
+
+} // namespace
 
 
 GameplayState::GameplayState(StateManager &stateManager, SharedContext &context,
@@ -28,6 +79,14 @@ GameplayState::GameplayState(StateManager &stateManager, SharedContext &context,
 
 void GameplayState::OnEnter() {
   LOG_INFO("Entering GameplayState...");
+  m_showGateResumeOrNewDialog = false;
+  m_showGateStartNewConfirmDialog = false;
+  m_showRiftCompletedDialog = false;
+  m_gateDialogPlayer = entt::null;
+  m_nightmareDpsHandlerId = 0;
+  if (m_context && m_context->registry) {
+    m_context->registry->ctx().erase<GameplayNoticeState>();
+  }
   
   const auto sceneExtent = RenderSystem::GetRenderTargetExtent(
       GetScreenWidth(), GetScreenHeight());
@@ -60,7 +119,25 @@ void GameplayState::OnEnter() {
   }
 
   // Initialize Elite Modifiers (SoulLink, Avenger)
-  // Initialize Elite Modifiers (SoulLink, Avenger)
+  (void)systems::EndgameModifierRegistry::Get().EnsureLoaded();
+  FactionAggroSystem::Init();
+  if (m_nightmareDpsHandlerId == 0) {
+    m_nightmareDpsHandlerId = CombatEventDispatcher::Register(
+        CombatEventType::OnDealDamage,
+        [](entt::registry &reg, const CombatEvent &evt) {
+          if (!CorruptionSystem::Get().isActive()) {
+            return;
+          }
+          if (!reg.valid(evt.source) || !reg.any_of<PlayerTag>(evt.source)) {
+            return;
+          }
+          const float dmg = evt.final_applied_damage > 0.0f
+                                ? evt.final_applied_damage
+                                : evt.value;
+          CorruptionSystem::Get().recordDamageSample(dmg);
+        },
+        50);
+  }
   EliteModifierSystem::Init();
   MonsterAffixSystem::Init();
   CombatHistorySystem::Init();
@@ -155,12 +232,20 @@ void GameplayState::OnEnter() {
   // 5. Initialize Portal System
   if (m_context->sceneManager) {
     m_portalSystem = std::make_unique<PortalSystem>();
+    // 新场景必须清空上一场景残留的传送门触发追踪，防止实体 ID 复用导致漏触发。
+    m_portalSystem->ResetTransientState();
     if (auto *adapter = dynamic_cast<GameplayRenderAdapter*>(m_context->gameplayRenderHooks)) {
       adapter->SetPortalSystem(m_portalSystem.get());
     }
   }
 
-  // 6. Borrow the UI composition root and scope the gameplay UI session.
+  // 6. 若当前处于梦魇局内，进入场景后同步一次最高层数与快照（之后只在推进窗口刷新峰值）。
+  if (CorruptionSystem::Get().isActive()) {
+    CorruptionSystem::Get().recordHighestFloor();
+    SyncNightmareContext(*m_context->registry);
+  }
+
+  // 7. Borrow the UI composition root and scope the gameplay UI session.
   m_uiHost = m_context->uiHost;
   if (m_uiHost) {
     m_uiHost->EnterGameplay();
@@ -187,6 +272,13 @@ void GameplayState::OnExit() {
     m_filterLocPlayer = -1;
     m_filterLocVision = -1;
   }
+
+  if (m_nightmareDpsHandlerId != 0) {
+    CombatEventDispatcher::Unregister(CombatEventType::OnDealDamage,
+                                      m_nightmareDpsHandlerId);
+    m_nightmareDpsHandlerId = 0;
+  }
+  FactionAggroSystem::Shutdown();
 
   NoMoreDay::XPAwardingSystem::Reset(); // Cleanup static GC queue
   EliteModifierSystem::Shutdown();
@@ -254,7 +346,8 @@ bool GameplayState::OnUpdate(float dt) {
     m_filterLocVision = -1;
   }
 
-  // 0. 消费本帧场景切换与存档请求，再推进 SceneManager
+  // 0. 先消费死亡结算，再消费场景切换请求与推进 SceneManager（确保排行榜结算早于回城过渡）。
+  ConsumePendingDeathSettlement(registry);
   if (m_context->sceneManager) {
     ProcessPendingSceneRequests(registry, m_context->sceneManager,
                                 m_context->saveManager);
@@ -263,6 +356,19 @@ bool GameplayState::OnUpdate(float dt) {
       return false; // Skip logic during transition (loading/fade)
     }
   }
+  if (CorruptionSystem::Get().isActive() &&
+      CorruptionSystem::Get().advanceDpsWindow(dt)) {
+    SyncNightmareContext(registry);
+  }
+
+  // 消费短时玩法通知倒计时（HUD 在 RenderNightmareHud 中绘制）。
+  if (auto *notice = registry.ctx().find<GameplayNoticeState>()) {
+    notice->remaining -= dt;
+    if (notice->remaining <= 0.0f) {
+      registry.ctx().erase<GameplayNoticeState>();
+    }
+  }
+  NemesisDataStore::Get().MaybeFlushAsync();
 
   // 0. State Transition Input
   // U8 inventory takeover: KEY_I toggles the hosted inventory controller
@@ -346,6 +452,21 @@ bool GameplayState::OnUpdate(float dt) {
       LOG_INFO("Pushed MosaicEditorState");
     }
 
+    // 检查是否触发无尽梦魇楼层结算弹窗
+    auto pendingNightmareView =
+        registry.view<PendingNightmareFloorTag, PlayerTag>();
+    entt::entity nightmareEntity = entt::null;
+    for (auto entity : pendingNightmareView) {
+      nightmareEntity = entity;
+      break;
+    }
+    if (nightmareEntity != entt::null) {
+      registry.remove<PendingNightmareFloorTag>(nightmareEntity);
+      m_stateManager->PushState<NightmareFloorState>();
+      LOG_INFO("Pushed NightmareFloorState");
+      return false;
+    }
+
     // Handle Dimensional Gate (Town Hub)
     auto pendingGateView = registry.view<PendingDimensionalGateTag, PlayerTag>();
     for (auto entity : pendingGateView) {
@@ -393,6 +514,22 @@ bool GameplayState::OnUpdate(float dt) {
     NoMoreDay::systems::LootGridSystem::update(registry); // Phase 4: Loot Spatial Grid
     FragmentDropSystem::Update(registry); // 处理碎片的延迟创建请求
     XPAwardingSystem::update(registry);
+    if (m_context->levelManager && m_context->levelManager->isInitialized() &&
+        m_context->levelManager->getCurrentBiomeID() != BiomeID::Town) {
+      FactionAggroSystem::Update(registry);
+      if (registry.view<NemesisTag>().empty()) {
+        auto pView = registry.view<PlayerTag, Position>();
+        if (pView.begin() != pView.end()) {
+          const auto &pPos = pView.get<Position>(pView.front());
+          Position spawnPos = pPos;
+          if (FindSafeNemesisSpawnPos(m_context->levelManager->getMapSystem(),
+                                      pPos, spawnPos)) {
+            // 统一通过出生条件入口生成宿敌并消费对应阵营触发。
+            NemesisGenerator::SpawnNemesisIfReady(registry, spawnPos);
+          }
+        }
+      }
+    }
     InventorySystem::update(registry, dt);
     SkillTrialService::Update(registry);
     // Update Skill System
@@ -1066,6 +1203,7 @@ void GameplayState::OnRender() {
     m_context->sceneManager->RenderOverlay();
   }
 
+  RenderNightmareHud();
   RenderRiftDialogs();
 
   // --- Map Affix Overlay (Tab Menu) ---

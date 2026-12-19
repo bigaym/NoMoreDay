@@ -314,26 +314,8 @@ void SceneManager::ApplyLoadedLevel() {
   for (int y = 0; y < h; ++y) {
     for (int x = 0; x < w; ++x) {
       Tile::Type type = mapSystem.getTileType(x, y);
-      if (type == Tile::Type::STAIRS_DOWN) {
-        auto portal = m_registry.create();
-        m_registry.emplace<LocalLevelTag>(portal);
-        m_registry.emplace<Position>(portal, x * 10.0f + 5.0f,
-                                     y * 10.0f + 5.0f);
-
-        PortalComponent pc;
-        if (m_targetBiome == NoMoreDay::BiomeID::Town) {
-          // Town exit: direct transition to dungeon
-          pc.type = PortalType::Dungeon;
-          pc.targetBiome = NoMoreDay::BiomeID::Cave;
-          pc.targetLevel = 1;
-        } else {
-          // Dungeon exit: trigger Mosaic Editor for next level
-          pc.type = PortalType::NextLevel;
-          pc.targetLevel = m_targetLevel + 1;
-        }
-        pc.radius = 35.0f;
-        m_registry.emplace<PortalComponent>(portal, pc);
-      } else if (type == Tile::Type::STAIRS_UP && !spawnFound) {
+      // 传送门实体统一由 LevelManager::spawnLevelEntities() 生成，此处仅解析玩家出生点。
+      if (type == Tile::Type::STAIRS_UP && !spawnFound) {
         spawnX = x * 10.0f + 5.0f;
         spawnY = y * 10.0f + 5.0f;
         spawnFound = true;

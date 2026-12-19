@@ -94,3 +94,40 @@ R2 清理（死代码/兼容回退）：
 - 压测提升到 500 只怪物（`kStressMonsterCount=500`）：`frames=1800 casts=900 vfx_submits=360 events=1800 peak_vfx=10/64 steady_entities=[632,644] transient_alive=97 entities=644 status_storage=1 execution_storage=5 vfx_storage=9 working_set_delta_kb=3412 peak_working_set_delta_kb=3412`，249 条断言通过，末段容量/工作集稳定。
 - 复测：`round_median_ratio=1.115`、CI95 [1.111,1.119]；框架 `mean=0.0046ms p95=0.0110ms p99=0.0227ms`；全量非性能 1954/1954、134060 条断言、98 skipped、exit 0。
 - 仪表化二进制曾覆盖 `bin/NoMoreDayTests.exe`，已用 `build/`（OFF）重建恢复（38,964,736 字节，19:54）。
+
+### 游戏闭环完善 Wave 1（契约、梦魇、刷怪/掉落、宿敌闭环）
+
+- 范围：按 `docs/designs/2026-12-19-game-loop-closure-design.md` 与 `docs/plans/2026-12-19-game-loop-closure-plan.md` 完成 W1-T0~W1-T5（文档前置提交 `f500ae3f`；D-1 成就系统等属 Wave 2 未动）。
+- 关键改动：
+  - 基础契约与场景清理（W1-T1）：`src/game/foundation/components/EndgameModifiers.hpp` 固定容量 `std::array<uint32_t, 8>` + 去重 `AddOutgoing`/`AddIncoming` + span；新增 `src/game/foundation/components/EndgameModifierMounting.hpp` 纯函数；`EndgameModifierRegistry` 新增 `IsLoadedFromFile()`；`WorldState.hpp` 新增 `PendingNightmareFloorTag`/`PendingDeathSettlement`/`NightmareRuntimeSnapshot`；`SceneManager.cpp` 移除重复 `STAIRS_DOWN` 传送门生成；`GameplayState_Rift.cpp` 修复乱码文案。
+  - 无尽梦魇闭环（W1-T2）：`CorruptionSystem.hpp` 补齐 `startRun`/`resetRun`/`isActive`/8×0.25s 零分配 DPS 环形桶并保留 `highestFloor`；`PortalSystem.cpp` 梦魇激活时挂 `PendingNightmareFloorTag`；`NightmareFloorState.hpp/.cpp` 重构为模态 + `UISystem::GetFont()`/`UIRenderer` + `SyncNightmareContext`/`StartNightmareRun`/`SettleNightmareRunToLeaderboard`/`ConsumePendingDeathSettlement`；`DimensionalLevelSelectState.cpp` 与 `GameplayState_Rift.cpp` 增加梦魇入口；`CombatSystem.cpp` 死亡只写待结算快照，由 `GameplayState::OnUpdate` 消费。
+  - 刷怪缩放、掉落、XP 与启动加载（W1-T3）：`EnemySpawnSystem` 挂阵营与终局修饰器并实现 Boss 层首怪必为 Boss；`StatSourceContributor.cpp` 实现 D-2 单点腐化倍率、`StatsSystem.cpp` 梦魇同步 `HealthComponent.max` 并按比例夹取 `current`；`XPAwardingSystem.cpp` 乘 `xpMultiplier`；`DropSystem` 改为 512 固定环形缓冲、删死代码 `GenerateDrops`、快照梦魇加成、新增独立宿敌保底分支（直建材料 2001 恰 1 枚绕过碎片特判，金币仅受 `goldBonus`）；`Game::init()` 显式加载 `assets/data/endgame_modifier_contracts.json` 失败即 `LOG_CRITICAL` + `throw`。
+  - 宿敌闭环与异步持久化（W1-T4）：`NoMoreDayGameStates` 链接 `NoMoreDayGameNemesis`；`NemesisGenerator.cpp` 修复双重 ID 递增并补齐运行组件；`FactionAggroSystem.cpp` 幂等 `Init/Shutdown`、先收集再 `emplace`、回调零 IO；`NemesisDataStore.hpp` 全字段加锁 + Taskflow 1s 去抖单飞原子写 `.tmp` + rename（回城与 `Game::cleanup` 强制 flush）；`GameplayState::OnUpdate` 安全点有界搜索（12 角度×5 半径最多 60 候选，失败扩至 600px，不消费触发）。
+- 性能门禁顺手修复（D-4 零堆分配断言捕获）：
+  - `src/game/systems/skill/StatSourceContributor.cpp`：`ModifierDelta` 内含 23 个哈希容器（17 `unordered_map` + 6 `unordered_set`），无活跃裂隙时仍无条件构造导致每次敌方重算产生 46 次堆分配；改为 `std::optional<ModifierDelta>` 按需构造后降至 0 次。
+  - `src/game/systems/item/DropSystem.cpp`：`ProcessPendingSkillScrollDrops` 每次空队列仍默认构造 `std::queue`（`std::deque` 代理堆分配 1 次）；改为 `std::optional` 空队列零分配快路径后降至 0 次。
+- 实测对比（`build-ninja`，`RelWithDebInfo`，`nmd.tests.closure.Performance`，200 敌人 / 180 预热 / 3600 帧 × 3 次中位数）：
+  - W1-T0 基线：`mean_ms=0.0399137`，`p95_ms=0.0609`，`p99_ms=0.0714`。
+  - W1-T5 终测：`mean_ms=0.00806036`（-79.8%，约 4.95× 提速），`p95_ms=0.0121`（-80.1%），`p99_ms=0.0137`（-80.8%）。
+  - D-4 绝对天花板：`P95 <= 4.0ms`、`P99 <= 6.0ms`（均大幅通过）。
+  - D-4 零堆分配检测：使用 `tests/performance/GameLoopClosurePerformanceTests.cpp` 线程局部全局 `operator new/delete` 钩子；梦魇敌方重算、终局合同解析、`DropSystem` 固定环形入队/处理（隔离实体创建与名称字符串）、仇恨击杀回调、DPS 环形桶均实测 0 次分配。排除项：`SpawnBiomeMaterialBonus`/`FragmentDropSystem` 实体生成与名称字符串（需创建实体/文案）；成就进度更新（属 Wave 2）。
+- 验证：`build.bat test novalidate` EXIT=0；`build.bat novalidate` EXIT=0；`python scripts/run_prechecks.py --build-dir build-ninja --force` EXIT=0（含模块边界检查）；`nmd.tests.closure.Unit` 9/9（123 assertions）通过；`nmd.tests.closure.Performance` 2/2（22 assertions）通过；`ctest --test-dir build-ninja -R "^nmd\.tests\.ci\.nonperf\." --output-on-failure` 4/4 通过（17.03s）。
+- 风险与待办：仅完成自动化/无头门禁，尚未进行交互式实机 GUI 烟测（无尽梦魇进层弹窗文案排版、死亡回城排行榜落盘、宿敌实际刷出与掉落拾取体验）；Wave 1 代码改动尚未提交（待用户确认后提交）。
+
+### Wave 1 多子代理审查与修复（2026-12-19 ~ 2026-12-20）
+
+- 审查方式：按 `docs/workflows/review.md` 由 C++ reviewer、工程代码 reviewer、架构 auditor、测试 reviewer 分批审查 `Wave 1` 改动与设计/计划契约；第四轮结论为“修改”，发现 Blocker 2 项、High 6 项、Medium/Low 若干，报告见 `docs/reviews/2026-12-19-game-loop-closure-review.md`。
+- 已修复并验证：
+  - B-5/M-12/M-13：`StatSourceContributor.cpp` 梦魇敌方重算后保留基础 HP/护甲/攻击/移速/攻速等属性，避免递归重算叠加；`NemesisGenerator.cpp` 稀有度改 `EnemyRarityComponent::NEMESIS`；恢复/同步伤害闪避与属性修正。
+  - B-6：`DropSystem` 待处理掉落改为 512 固定环形队列，`ProcessPendingDrops` 延迟删除，处理中安全移除；掉落/击杀回调及重算零堆分配复测通过。
+  - H-7/H-8/H-9/H-10：`GameplayState_Rift.cpp` ESC/模态分离、确认按钮与梦魇入口；`NightmareFloorState` 使用 Boss/宿敌层上下文、目标层与下一层难度预览（纯函数 `BuildNightmareFloorPreview`/`ResolveNightmareTargetLevel`）及宿敌现身/击败/逃离提示 `GameplayNoticeState`。
+  - H-11/H-12：`NemesisDataStore` 保存至临时文件后原子替换并补全字段锁；`LeaderboardSystem` 启动加载、回城/关闭保存；`MainMenuState` 新游戏清理瞬态、DPS、掉落与宿敌状态；`GameplayState` OnEnter 同步最高层并推进污染 DPS 窗口。
+  - M-14/M-15/M-16：`NemesisDataStore` 失败保留脏标记与重试；宿敌生成/击杀回调在安全点触发并避免重复；`CorruptionSystem` 移除独立 `m_active`、样本环形桶仅满桶更新峰值、`fromJson`/`ToJson` 规范化。
+  - 文档/计划：`docs/plans/2026-12-19-game-loop-closure-plan.md` W1-T0~T5 全部勾选；新增 `tests/unit/GameLoopClosureWave1Tests.cpp` 18 个用例（270 assertions），并修复 `tests/performance/GameLoopClosurePerformanceTests.cpp` 门禁。
+- 最终验证证据（2026-12-20）：
+  - `cmd /c build.bat all` EXIT=0（Ninja/`build-ninja`，`RelWithDebInfo`）。
+  - `python scripts/run_prechecks.py --build-dir build-ninja --force` EXIT=0。
+  - `ctest --test-dir build-ninja -R "^nmd\.tests\.closure\.(Unit|Performance)$"` 2/2 通过（Unit 1.71s / Performance 0.46s）；此前 VS 全量单元 1358/1358、116504 assertions 通过。
+  - `ctest --test-dir build-ninja -R "^nmd\.tests\.ci\.nonperf\."` 4/4 通过（17.39s）。
+  - 性能复测：`mean_ms=0.00706636`，`p95_ms=0.0071`，`p99_ms=0.0081`（200 敌人/3600 帧，3 次中位数；均低于 D-4 天花板并优于基线 `0.0399137/0.0609/0.0714`）。
+- 已知限制与待办：`PortalSystem::SpawnTownPortal` 唯一性/类型测试因私有构造依赖 Raylib 无法在纯单测直接覆盖（M-12 剩余已知缺口记录在审查报告）；尚未进行交互式 GUI 实机烟测；Wave 1 改动尚未提交，等待用户确认提交。

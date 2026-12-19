@@ -30,6 +30,7 @@
 #include <cmath>
 #include <fstream>
 #include <nlohmann/json.hpp>
+#include <queue>
 #include <random>
 #include <unordered_map>
 
@@ -195,17 +196,31 @@ void ApplyLegendaryAffixForDrop(entt::registry &registry, entt::entity item,
 
 } // namespace
 
-// Static member initialization
-std::queue<PendingDrop> DropSystem::s_pendingDrops;
+// Static member initialization（固定容量环形缓冲，入队/处理零堆分配）
+std::array<PendingDrop, DropSystem::kPendingDropCapacity>
+    DropSystem::s_pendingDrops{};
+size_t DropSystem::s_pendingDropHead = 0;
+size_t DropSystem::s_pendingDropTail = 0;
+size_t DropSystem::s_pendingDropCount = 0;
 
 void DropSystem::update(entt::registry &registry, int areaLevel) {
   auto view = registry.view<KilledTag, DropTableComponent, Position>();
   const BiomeID currentBiome = ResolveCurrentBiome(registry);
   const auto &biomeModifier = GetBiomeLootModifier(currentBiome);
+  const auto *nightmare = registry.ctx().find<NightmareRuntimeSnapshot>();
+  const bool isNightmareActive = (nightmare != nullptr && nightmare->isActive);
 
-  // 1. Move killed entities into the pending queue and remove the tags so they
-  // don't get processed twice
+  // 1. 将击杀实体快照入队到固定环形缓冲并移除 DropTableComponent 防止重复入队
+  // 遍历视图期间仅记录待移除实体，遍历结束后统一移除，避免 EnTT view 迭代中修改组件池。
+  std::array<entt::entity, kPendingDropCapacity> queuedEntities{};
+  size_t queuedCount = 0;
   for (auto entity : view) {
+    if (s_pendingDropCount >= kPendingDropCapacity) {
+      LOG_WARN("DropSystem: Pending drop ring buffer full ({}), retrying next frame.",
+               kPendingDropCapacity);
+      break;
+    }
+
     const auto &killedTag = view.get<KilledTag>(entity);
     const auto &table = view.get<DropTableComponent>(entity);
     const auto &pos = view.get<Position>(entity);
@@ -220,7 +235,7 @@ void DropSystem::update(entt::registry &registry, int areaLevel) {
     pending.dropChance = table.dropChance;
     pending.areaLevel = areaLevel;
 
-    // Snapshot killer's bonuses
+    // 快照击杀者加成
     if (registry.valid(killedTag.killer) &&
         registry.all_of<PlayerTag>(killedTag.killer)) {
       if (auto *combat = registry.try_get<CombatStats>(killedTag.killer)) {
@@ -238,8 +253,14 @@ void DropSystem::update(entt::registry &registry, int areaLevel) {
         pending.tableMinRolls, pending.tableMaxRolls + biomeModifier.bonusRolls);
     pending.magicFind += biomeModifier.magicFindBonus;
 
-    // If victim has extra rarity, we should ideally snapshot it too.
-    // For simplicity, we add rarity bonus rolls if it's an elite/boss here.
+    // 梦魇掉率修正：先钳制 dropChance，再叠加 magicFind（不影响宿敌保底分支）。
+    if (isNightmareActive) {
+      pending.dropChance =
+          std::clamp(pending.dropChance + nightmare->dropRateBonus, 0.0f, 1.0f);
+      pending.magicFind += nightmare->dropRateBonus;
+    }
+
+    // 精英/首领额外掉落掷骰
     if (auto *rarityComp = registry.try_get<EnemyRarityComponent>(entity)) {
       if (rarityComp->rarity == EnemyRarityComponent::ELITE)
         pending.tableMaxRolls += 1;
@@ -247,16 +268,30 @@ void DropSystem::update(entt::registry &registry, int areaLevel) {
         pending.tableMaxRolls += 3;
     }
 
-    s_pendingDrops.push(pending);
+    // 快照宿敌信息供出队时走独立保底分支
+    if (const auto *nemesis = registry.try_get<NemesisComponent>(entity)) {
+      pending.isNemesis = true;
+      pending.nemesisGoldValue = nemesis->gold_value;
+    } else if (registry.all_of<NemesisTag>(entity)) {
+      pending.isNemesis = true;
+      pending.nemesisGoldValue = 0u;
+    }
 
-    // Remove the DropTableComponent so we don't enqueue it again next frame
-    registry.remove<DropTableComponent>(entity);
+    s_pendingDrops[s_pendingDropTail] = pending;
+    s_pendingDropTail = (s_pendingDropTail + 1u) % kPendingDropCapacity;
+    ++s_pendingDropCount;
+    queuedEntities[queuedCount++] = entity;
+  }
+  for (size_t i = 0; i < queuedCount; ++i) {
+    registry.remove<DropTableComponent>(queuedEntities[i]);
   }
 
-  // 2. Process a limited number of drops from the queue
+  // 2. 分帧处理待掉落请求（每帧最多 MAX_DROPS_PER_FRAME 条）
   int processedCount = 0;
-  while (!s_pendingDrops.empty() && processedCount < MAX_DROPS_PER_FRAME) {
-    const auto &pending = s_pendingDrops.front();
+  while (s_pendingDropCount > 0 && processedCount < MAX_DROPS_PER_FRAME) {
+    const PendingDrop pending = s_pendingDrops[s_pendingDropHead];
+    s_pendingDropHead = (s_pendingDropHead + 1u) % kPendingDropCapacity;
+    --s_pendingDropCount;
 
     // Find pool
     const LootPool *pool = ItemFactory::getLootPool(pending.poolId);
@@ -264,7 +299,6 @@ void DropSystem::update(entt::registry &registry, int areaLevel) {
       pool = ItemFactory::getLootPool(0);
 
     if (pool && !pool->entries.empty()) {
-      // Roll on the pool (simplified GenerateDrops logic)
       std::uniform_int_distribution<int> rollDist(pending.tableMinRolls,
                                                   std::max(pending.tableMinRolls, pending.tableMaxRolls));
       int rolls = rollDist(g_drop_rng);
@@ -358,244 +392,57 @@ void DropSystem::update(entt::registry &registry, int areaLevel) {
     }
 
     SpawnBiomeMaterialBonus(registry, pending);
-    s_pendingDrops.pop();
+
+    // 独立宿敌保底分支（每次击杀仅触发一次，不受 dropChance / magicFind / dropRateBonus 影响）
+    if (pending.isNemesis) {
+      // 直接创建可入库材料 2001，绕过 SpawnBiomeMaterialBonus 的 2001->随机碎片特判。
+      constexpr uint32_t kNemesisGuaranteedMaterialId = 2001u;
+      auto material = ItemFactory::createMaterial(
+          registry, kNemesisGuaranteedMaterialId, 1);
+      if (material != entt::null) {
+        registry.emplace_or_replace<Position>(material, pending.pos.x,
+                                              pending.pos.y);
+        registry.emplace<Radius>(material, 15.0f);
+        registry.emplace<LocalLevelTag>(material);
+        registry.emplace<LootTag>(material);
+        registry.emplace_or_replace<LabelCacheComponent>(material);
+        systems::LootGridSystem::MarkDirty();
+      }
+
+      if (pending.nemesisGoldValue > 0u) {
+        const uint32_t amount = static_cast<uint32_t>(
+            static_cast<float>(pending.nemesisGoldValue) *
+            (1.0f + pending.goldBonus));
+        if (amount > 0u) {
+          auto gold = registry.create();
+          registry.emplace<Position>(gold, pending.pos.x, pending.pos.y);
+          registry.emplace<GoldComponent>(gold, amount);
+          registry.emplace<ColorComponent>(gold, GOLD);
+          registry.emplace<Radius>(gold, 10.0f);
+          registry.emplace<LocalLevelTag>(gold);
+          registry.emplace<LootTag>(gold);
+          registry.emplace_or_replace<LabelCacheComponent>(gold);
+          systems::LootGridSystem::MarkDirty();
+
+          auto effect = registry.create();
+          registry.emplace<Position>(effect, pending.pos.x, pending.pos.y);
+          VisualEffect vEffect;
+          vEffect.type = VisualEffectType::GoldSparkle;
+          vEffect.lifeTime = 0.8f;
+          vEffect.color = GOLD;
+          vEffect.endScale = 2.0f;
+          registry.emplace<VisualEffect>(effect, vEffect);
+
+          LOG_INFO("DropSystem: Nemesis dropped bonus {} gold", amount);
+        }
+      }
+    }
+
     processedCount++;
   }
 
   // 3. 精英/首领学习卷轴：主线程统一生成可拾取卷轴实体。
   ProcessPendingSkillScrollDrops(registry);
-}
-
-void DropSystem::GenerateDrops(entt::registry &registry, entt::entity killer,
-                               entt::entity victim, int areaLevel) {
-  if (!registry.all_of<DropTableComponent, Position>(victim))
-    return;
-
-  const auto &table = registry.get<DropTableComponent>(victim);
-  const auto &pos = registry.get<Position>(victim);
-  const BiomeID currentBiome = ResolveCurrentBiome(registry);
-  const auto &biomeModifier = GetBiomeLootModifier(currentBiome);
-
-  // 获取玩家的魔法寻宝率和金币加成
-  float mf = 0.0f;
-  float goldBonus = 0.0f;
-  int dropLevel = areaLevel;
-  float dropChance = std::clamp(table.dropChance * biomeModifier.dropChanceMultiplier,
-                                0.0f, 1.0f);
-  int minRolls = std::max(0, table.minRolls + biomeModifier.bonusRolls);
-  int maxRolls = std::max(minRolls, table.maxRolls + biomeModifier.bonusRolls);
-
-  // 1. 获取基础掉落等级 (如果敌人等级更高，则使用敌人等级)
-  if (registry.all_of<EnemyStateComponent>(victim)) {
-    int enemyLevel = registry.get<EnemyStateComponent>(victim).level;
-    if (enemyLevel > dropLevel)
-      dropLevel = enemyLevel;
-  }
-
-  // 2. 获取玩家加成 (MF, 金币)
-  if (registry.valid(killer) && registry.all_of<PlayerTag>(killer)) {
-    if (registry.all_of<CombatStats>(killer)) {
-      const auto &combat = registry.get<CombatStats>(killer);
-      mf = combat.magic_find;
-      goldBonus = combat.gold_bonus;
-    }
-  }
-  mf += biomeModifier.magicFindBonus;
-
-  // 3. 稀有度对掉落质量的额外影响
-  float rarityMFBoost = 0.0f;
-  int extraRolls = 0;
-  if (registry.all_of<EnemyRarityComponent>(victim)) {
-    auto rarity = registry.get<EnemyRarityComponent>(victim).rarity;
-    if (rarity == EnemyRarityComponent::ELITE) {
-      rarityMFBoost = 50.0f; // +50 MF
-      extraRolls = 1;
-    } else if (rarity == EnemyRarityComponent::BOSS) {
-      rarityMFBoost = 200.0f; // +200 MF
-      extraRolls = 3;
-    }
-  }
-
-  const LootPool *pool = ItemFactory::getLootPool(table.poolId);
-  if (!pool) {
-    // 如果未找到特定掉落池，则回退到全局掉落池
-    pool = ItemFactory::getLootPool(0);
-  }
-
-  if (!pool || pool->entries.empty())
-    return;
-
-  // Determine roll count
-  std::uniform_int_distribution<int> rollDist(minRolls, maxRolls + extraRolls);
-  int rolls = rollDist(g_drop_rng);
-
-  // Apply Dimensional Quantity
-  if (registry.ctx().contains<NoMoreDay::ActiveDimensionalState>()) {
-      float quantMult = 1.0f + registry.ctx().get<NoMoreDay::ActiveDimensionalState>().calculatedQuantity;
-      int oldRolls = rolls;
-      rolls = static_cast<int>(rolls * quantMult);
-      // Ensure at least 1 roll if original was > 0 and mult > 0? Standard truncation is fine.
-      if (oldRolls > 0 && rolls == 0) rolls = 1;
-      
-      LOG_DEBUG("DropSystem: Quantity Bonus {:.1f}% ({} -> {} rolls)", 
-          (quantMult-1.0f)*100.0f, oldRolls, rolls);
-  }
-
-  for (int i = 0; i < rolls; ++i) {
-    // 检查掉落几率
-    std::uniform_real_distribution<float> chanceDist(0.0f, 1.0f);
-    if (chanceDist(g_drop_rng) > dropChance)
-      continue;
-
-    // Roll on the pool
-    std::uniform_real_distribution<float> weightDist(0.0f, pool->totalWeight);
-    float roll = weightDist(g_drop_rng);
-    float currentWeight = 0.0f;
-
-    for (const auto &entry : pool->entries) {
-      currentWeight += entry.weight;
-      if (roll <= currentWeight) {
-        // 生成掉落物
-        if (entry.type == LootEntryType::Item) {
-          auto item = ItemFactory::createRandomLoot(registry, dropLevel,
-                                                    mf + rarityMFBoost);
-          // 传奇掉落出口: 与 update 路径保持一致, 品质判定后补传奇词缀
-          ApplyLegendaryAffixForDrop(registry, item, killer);
-          registry.emplace_or_replace<Position>(item, pos.x, pos.y);
-          registry.emplace<Radius>(item, 15.0f);
-          registry.emplace<LocalLevelTag>(item);
-          registry.emplace<LootTag>(item); // Optimization for spatial grid
-
-          // Spawn Visual Effect
-          auto effect = registry.create();
-          registry.emplace<Position>(effect, pos.x, pos.y);
-          registry.emplace<LocalLevelTag>(effect);
-          VisualEffect vEffect;
-          vEffect.type = VisualEffectType::DropPillar;
-          vEffect.lifeTime = 0.5f;
-          vEffect.startScale = 0.2f;
-          vEffect.endScale = 1.0f;
-          vEffect.color = WHITE;
-
-          if (registry.all_of<ItemComponent>(item)) {
-            const auto &ic = registry.get<ItemComponent>(item);
-            switch (ic.rarity) {
-            case Rarity::Magic:
-              vEffect.color = SKYBLUE;
-              break;
-            case Rarity::Rare:
-              vEffect.color = YELLOW;
-              break;
-            case Rarity::Legendary:
-              vEffect.color = ORANGE;
-              vEffect.lifeTime = 1.0f;
-              vEffect.endScale = 1.5f;
-              break;
-            default:
-              vEffect.color = WHITE;
-              break;
-            }
-          }
-          registry.emplace<VisualEffect>(effect, vEffect);
-          registry.emplace<LabelCacheComponent>(item); // Pre-attach for rendering
-          systems::LootGridSystem::MarkDirty();
-
-          // Apply Loot Filter
-          if (registry.all_of<ItemComponent>(item)) {
-            const auto &itemComp = registry.get<ItemComponent>(item);
-            auto action = LootFilter::evaluate(itemComp, dropLevel);
-
-            auto &result = registry.emplace<LootFilterResultComponent>(item);
-
-            if (action.type == FilterActionType::HIDE) {
-              result.visible = false;
-            } else if (action.type == FilterActionType::EMPHASIZE) {
-              if (action.colorOverride.has_value()) {
-                result.color = action.colorOverride.value();
-              } else {
-                result.color = RED;
-              }
-              result.scale = action.scale;
-              result.showOnMinimap = action.minimapIcon;
-
-              // 过滤器高亮时，特效颜色也跟随
-              registry.get<VisualEffect>(effect).color = result.color;
-              registry.get<VisualEffect>(effect).lifeTime = 1.2f; // 更持久
-            }
-          }
-
-          LOG_DEBUG("DropSystem: Dropped item level {} at ({}, {})", dropLevel,
-                    pos.x, pos.y);
-        } else if (entry.type == LootEntryType::Gold) {
-          std::uniform_int_distribution<uint32_t> amountDist(entry.minAmount,
-                                                             entry.maxAmount);
-          uint32_t amount = amountDist(g_drop_rng); // 随机金币数量
-          amount =
-              (uint32_t)((float)amount * (1.0f + goldBonus)); // 应用金币加成
-
-          if (amount > 0) {
-            auto gold = registry.create();
-            registry.emplace<Position>(gold, pos.x, pos.y);
-            registry.emplace<GoldComponent>(gold, amount);
-            registry.emplace<ColorComponent>(gold, GOLD);
-            registry.emplace<Radius>(gold, 10.0f);
-            registry.emplace<LocalLevelTag>(
-                gold); // Ensure gold is cleaned up on scene change
-            registry.emplace<LootTag>(gold); // Optimization for spatial grid
-            registry.emplace<LabelCacheComponent>(gold); // Pre-attach for rendering
-            systems::LootGridSystem::MarkDirty();
-
-            // Spawn Gold Effect
-            auto effect = registry.create();
-            registry.emplace<Position>(effect, pos.x, pos.y);
-            VisualEffect vEffect;
-            vEffect.type = VisualEffectType::GoldSparkle;
-            vEffect.lifeTime = 0.4f;
-            vEffect.color = GOLD;
-            registry.emplace<VisualEffect>(effect, vEffect);
-
-            LOG_DEBUG("DropSystem: Dropped {} gold at ({}, {})", amount, pos.x,
-                      pos.y);
-          }
-        }
-        break;
-      }
-    }
-
-    // 4. 特殊掉落：Nemesis 金币掉落
-    if (auto *nemesis = registry.try_get<NemesisComponent>(victim)) {
-      if (nemesis->gold_value > 0) {
-        uint32_t amount =
-            (uint32_t)((float)nemesis->gold_value * (1.0f + goldBonus));
-        auto gold = registry.create();
-        registry.emplace<Position>(gold, pos.x, pos.y);
-        registry.emplace<GoldComponent>(gold, amount);
-        registry.emplace<LocalLevelTag>(gold);
-        registry.emplace<LootTag>(gold); // Optimization for spatial grid
-        registry.emplace<LabelCacheComponent>(gold); // Pre-attach for rendering
-        systems::LootGridSystem::MarkDirty();
-
-        // Spawn Gold Effect
-        auto effect = registry.create();
-        registry.emplace<Position>(effect, pos.x, pos.y);
-        VisualEffect vEffect;
-        vEffect.type = VisualEffectType::GoldSparkle;
-        vEffect.lifeTime = 0.8f; // 更持久的闪烁
-        vEffect.color = GOLD;
-        vEffect.endScale = 2.0f;
-        registry.emplace<VisualEffect>(effect, vEffect);
-
-        LOG_INFO("DropSystem: Nemesis dropped bonus {} gold", amount);
-      }
-    }
-  }
-
-  PendingDrop pending{};
-  pending.pos = {pos.x, pos.y};
-  pending.biome = currentBiome;
-  pending.areaLevel = dropLevel;
-  pending.magicFind = mf + rarityMFBoost;
-  SpawnBiomeMaterialBonus(registry, pending);
 }
 
 namespace {
@@ -869,11 +716,16 @@ void DropSystem::OnEnemyKilled(entt::registry &registry, entt::entity killer,
 }
 
 void DropSystem::ProcessPendingSkillScrollDrops(entt::registry &registry) {
-  std::queue<PendingSkillScrollDrop> pending;
+  std::optional<std::queue<PendingSkillScrollDrop>> pendingOpt;
   {
     std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
-    g_scroll_drop_queue.swap(pending);
+    if (g_scroll_drop_queue.empty()) {
+      return;
+    }
+    pendingOpt.emplace();
+    g_scroll_drop_queue.swap(*pendingOpt);
   }
+  auto &pending = *pendingOpt;
 
   static constexpr float kOffsets[4][2] = {
       {0.0f, 0.0f}, {18.0f, 8.0f}, {-16.0f, 12.0f}, {10.0f, -18.0f}};
@@ -914,6 +766,17 @@ void DropSystem::ResetPityForTests() {
   std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);
   g_scroll_pity.clear();
 }
+
+void DropSystem::ResetPendingDrops() {
+  s_pendingDropHead = 0;
+  s_pendingDropTail = 0;
+  s_pendingDropCount = 0;
+  for (auto &pending : s_pendingDrops) {
+    pending = PendingDrop{};
+  }
+}
+
+void DropSystem::ClearPendingDropsForTests() { ResetPendingDrops(); }
 
 void DropSystem::SetRngForTests(std::function<double()> rng) {
   std::lock_guard<std::mutex> lock(g_scroll_drop_mutex);

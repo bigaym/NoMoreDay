@@ -372,4 +372,25 @@ if(BUILD_TESTING AND NMD_ENABLE_CTEST_INTEGRATION)
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         TIMEOUT 900
     )
+
+    # 游戏闭环完善 Wave 1：直注册到对应可执行文件，避免复制到无关测试矩阵。
+    add_test(NAME nmd.tests.closure.Unit
+        COMMAND NoMoreDayTests_Unit --test-case=[Unit]*GameLoopClosure*
+    )
+    set_tests_properties(nmd.tests.closure.Unit PROPERTIES
+        LABELS "unit;closure"
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        TIMEOUT 600
+    )
+
+    if(NMD_BUILD_PERF_TESTS)
+        add_test(NAME nmd.tests.closure.Performance
+            COMMAND NoMoreDayTests_Perf --test-case=[Performance]*GameLoopClosure*
+        )
+        set_tests_properties(nmd.tests.closure.Performance PROPERTIES
+            LABELS "performance;closure"
+            WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+            TIMEOUT 600
+        )
+    endif()
 endif()

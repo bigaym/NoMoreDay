@@ -309,17 +309,17 @@ if (const auto* hc = registry.try_get<HeirloomComponent>(eItem);
 
 ### Wave 1：战斗与终局闭环
 
-- [ ] **W1-T0 性能基线与测试命名约定（D-4 两层门禁）**
+- [x] **W1-T0 性能基线与测试命名约定（D-4 两层门禁）**
   - 在 W1 代码改动前，按 D-4 场景（200 敌人、3600 逻辑帧等效 60s@60fps、无 sleep，同机预热后取 3 次中位数）采集改动前基线并记录到 `docs/dev-log.md`。
   - 明确 0 堆分配断言的检测方式（全局 new/delete 计数或分配钩子）与覆盖边界：覆盖敌方重算、掉落入队/处理、仇恨击杀回调、终局合同解析、DPS 环形桶、成就进度更新；`SpawnBiomeMaterialBonus`/`FragmentDropSystem` 等实体生成与名称字符串排除并记录原因；W1-T4 替换后的 `DropSystem` 固定环形队列纳入覆盖。
   - 在 `tests/CMakeLists.txt` 按现有 `nmd.tests.*` 约定新增命名 CTest：`nmd.tests.closure.Unit`（`[Unit]*GameLoopClosure*`）与 `nmd.tests.closure.Performance`（`[Performance]*GameLoopClosure*` 或独立性能可执行文件，沿用现有 perf 测试注册方式）。
   - 确认 `build-ninja` 为统一构建目录；保留 W1/W2 测试文件命名约定。
-- [ ] **W1-T1 Foundation 契约与传送门/文案修复**
+- [x] **W1-T1 Foundation 契约与传送门/文案修复**
   - `src/game/foundation/components/EndgameModifiers.hpp`：固定容量 `EndgameModifierRuntimeComponent`（`std::array<uint32_t,8>` + 计数 + 去重添加/span 访问）；在 `src/game/foundation/components/EndgameModifiers.hpp` 定义 `EndgameModifierIds`（`src/game/systems/combat/EndgameModifierContract.hpp` 保留兼容别名）。
   - 新增 `src/game/foundation/components/EndgameModifierMounting.hpp` 纯函数规则；新增 `src/game/foundation/components/WorldState.hpp` 中 `PendingNightmareFloorTag`、`PendingDeathSettlement`、`NightmareRuntimeSnapshot`。
   - `src/game/systems/combat/EndgameModifierContract.cpp` 与 `tests/integration/CombatEndgameLinkerIntegrationTests.cpp` 迁移到固定容量接口。
   - `src/game/application/scene/SceneManager.cpp` 移除重复 `PortalComponent` 生成；核查 `PortalSystem` 注册无重复；修复 `GameplayState_Rift.cpp` 乱码文案。
-- [ ] **W1-T2 无尽梦魇状态机、入口与层间/死亡结算**
+- [x] **W1-T2 无尽梦魇状态机、入口与层间/死亡结算**
   - 增强 `CorruptionSystem.hpp`：`isActive()`、`startRun(uint32_t=1)`、`resetRun()`、`advanceFloor()` 不更新最高层、保留 `reset()` 测试语义；`PickNightmareBiome` 使用 §2.3 的 8 个现有 `BiomeID`。
   - 新增 `SyncNightmareContext(registry)`（状态层）与在状态变化点调用：入局、推进、`resetRun`、`GameplayState::OnEnter` 加载成功（含 `recordHighestFloor()`）。
   - `GameplayState_Rift.cpp` / `GameplayState.cpp`：城镇维度之门与裂隙通关弹窗支持 `StartNightmareRun`；消费 `PendingNightmareFloorTag` 压入 `NightmareFloorState`；`GameplayState::OnUpdate` 最前端 `ConsumePendingDeathSettlement`（早于场景切换消费）。
@@ -327,20 +327,20 @@ if (const auto* hc = registry.try_get<HeirloomComponent>(eItem);
   - 重构 `NightmareFloorState.hpp/.cpp`：模态 `OnUpdate` 返回 `false`；全文本 `UISystem::GetFont()` + `UIRenderer`；下一层预览；继续 -> `advanceFloor` + `Sync` + `PendingSceneTransition` + `PopState`；ESC/按钮 -> 统一结算（`addEntry` + `save` + `resetRun` + `Sync` + 回城 + `PopState`）。
   - `CombatSystem.cpp` 玩家死亡分支改为只写 `PendingDeathSettlement` + 既有回满血蓝/回城过渡，删除对排行榜的直接调用（满足模块边界）。
   - 峰值 DPS：在 `GameplayState`/`CombatHistorySystem` 内实现 8×0.25s 固定环形缓冲并更新 `CorruptionSystem::recordPeakDPS`，开局/重置清零。
-- [ ] **W1-T3 腐化倍率单点应用、终局挂载与收益接入**
+- [x] **W1-T3 腐化倍率单点应用、终局挂载与收益接入**
   - `EnemySpawnSystem.cpp`：为所有非木桩敌人按 `EnemyRace` 映射挂载 `FactionComponent`；接入 `MountDimensionalModifiers`/`MountNightmareModifiers` 挂载 `EndgameModifierRuntimeComponent`；Boss 层首怪强制 `BOSS` 且层内仅一次（`m_forcedBossSpawned`，切层重置）；**不新增**腐化 HP/伤害/护甲乘法（现状仅 `m_resonanceMods`，保持其初始化与生成时应用不变；D-2 延后至技能框架专题）。
   - `StatSourceContributor.cpp`：在 `ContributeAttributeStats(entt::registry&, entt::entity)`（`src/game/systems/skill/StatSourceContributor.cpp:616`，注册于 `:1350`）敌方分支**仅在 `NightmareRuntimeSnapshot.isActive == true` 时**，于终值写入 `CombatStats` 前从 ctx 的 `NightmareRuntimeSnapshot` 应用腐化倍率一次：`MaxHealth` 乘 `healthMultiplier`，`min_weapon_damage`/`max_weapon_damage` 与 `Armor` 乘 `statMultiplier`；不得同时改 `EnemySpawnSystem` 生成值造成双重相乘。
   - `StatsSystem.cpp`：`Recalculate` 后**仅在 `NightmareRuntimeSnapshot.isActive == true` 时**对 `EnemyTag + CombatStats + HealthComponent` 实体同步 `health.max = stats.max_health` 并按当前比例夹取 `health.current`（常规裂隙不回写，防止覆盖 `m_resonanceMods.hpMultiplier`）。
   - `XPAwardingSystem.cpp`：快照激活时乘以 `xpMultiplier`；`DropSystem.cpp`：快照激活时 `dropChance = clamp(dropChance + dropRateBonus, 0, 1)` 后 `magicFind += dropRateBonus`。
   - `Game.cpp` / `EndgameModifierContract.hpp/.cpp` / `GameplayState.cpp`：`Game::init()` 显式调用 `EndgameModifierRegistry::Get().LoadFromFile("assets/data/endgame_modifier_contracts.json")`，失败则 `LOG_CRITICAL` + 抛异常阻断启动；`EnsureLoaded()` 保留 `LoadBuiltins()` 回退并新增 `IsLoadedFromFile()` 供纯单元测试（D-3）；`GameplayState::OnEnter()` 幂等调用 `EnsureLoaded()` 预热；核对 `NoMoreDayGameWorld`/`Item`/`Skill` 未引入 Combat/States 头依赖。
-- [ ] **W1-T4 宿敌全链路、并发安全与持久化**
+- [x] **W1-T4 宿敌全链路、并发安全与持久化**
   - `src/game/application/states/CMakeLists.txt` 链接 `NoMoreDayGameNemesis`。
   - `NemesisGenerator.cpp`：修复双重 `GenerateNemesisId()`（`CreateNemesisEntity` 生成一次，`SpawnNemesis` 复用 `NemesisComponent` 的 `nemesis_id`/`display_name`）；补齐宿敌实体组件清单（`FactionComponent`、`LocalLevelTag`、`Radius`、`GPUIndex(-1)`、`IDComponent`、`AttackState`、`ActiveEffectsComponent`、`DropTableComponent`、`StatsDirty`、`EndgameModifierRuntimeComponent` 等，保留现有 `EnemyTag`/`CombatStats`/`HealthComponent`/`ColorComponent`）。
   - `FactionAggroSystem.cpp`：`Update` 改为“先收集后挂载”不触发遍历中 emplace；`OnKillHandler` 无 IO，通过 `NemesisDataStore` 互斥锁方法更新仇恨/进化/ID 生成并置 dirty；`Init/Shutdown` 幂等，`GameplayState::OnEnter/OnExit` 接入，`Game::cleanup` 在 dispatcher 销毁前兜底 `Shutdown`（`Init` 须在 `Game.cpp:260` `CombatEventDispatcher::Init` 之后）。
   - `GameplayState::OnUpdate` 安全点：无活跃宿敌且 `ShouldSpawnNemesis` 为真时，有界环形/扩展搜索可行走点（260–420px 优先，最远 600px），`SpawnNemesisIfReady` 成功才 `ConsumeNemesisTrigger`；失败保留触发下帧重试；生成后同步 HUD 宿敌提示。
   - `NemesisDataStore`：全部字段经锁访问；新增异步单飞保存（Taskflow executor、1s 去抖、锁内快照/锁外原子写 `saves/nemesis.json.tmp` -> rename）；回城与 `Game::shutdown()` 强制 flush；`Game::init()` 加载 `saves/nemesis.json`。
   - `DropSystem.hpp/.cpp`：`PendingDrop` 入队时快照 `isNemesis` 与 `nemesisGoldValue`（入队即移除 `DropTableComponent` 且每帧最多处理 8 条，不延后查实体）；`s_pendingDrops` 由 `std::queue` 改为固定容量环形缓冲（入队/处理零堆分配，满足 D-4）；宿敌实体带 `DropTableComponent` 走既有 `KilledTag` 活路径，对 `isNemesis` 走独立分支：① 经 `ItemFactory::createMaterial(registry, 2001, 1)` 固定保底 1 枚可入库材料 2001（不经 `SpawnBiomeMaterialBonus`，其 2001 特判会转 `FragmentDropSystem::CreateRandomFragment` 随机地图碎片），不受 `magicFind`/`dropRateBonus` 放大，每次击杀仅一次；② 金币 `nemesisGoldValue * (1.0f + goldBonus)` 仅受 `goldBonus` 影响、不受 `dropChance` 过滤，每次击杀仅一次（不得置于随机 roll 循环内）；③ 删除无调用者的 `DropSystem::GenerateDrops` 声明与实现（D-5）。
-- [ ] **W1-T5 Wave 1 测试、性能与门禁**
+- [x] **W1-T5 Wave 1 测试、性能与门禁**
   - 新增 `tests/unit/GameLoopClosureWave1Tests.cpp`（`[Unit]` 标签，名称含 `GameLoopClosure`），覆盖：传送门唯一性与类型、梦魇状态机/快照/生态轮换/Boss 保底、双模式属性护栏（梦魇下腐化单次应用 + `HealthComponent` 同步 + 多次重算不叠加；常规裂隙下不破坏既有 `m_resonanceMods` 血量表现）、XP/掉落加成与 clamp、峰值 DPS 定窗、死亡 `PendingDeathSettlement` 幂等与排行榜写入、宿敌阵营映射/唯一 ID/组件完整/安全触发、`PendingDrop` 入队快照与跨帧处理、保底材料 2001 经 `ItemFactory::createMaterial` 进入 MaterialBank（非 MapFragment）且金币/碎片每次击杀仅一次（不在随机 roll 循环内）、`GenerateDrops` 已移除、固定环形队列入队/处理 0 堆分配、存储加锁与异步刷新、终局挂载规则与解析、`EnsureLoaded()` 的 `IsLoadedFromFile()` 与回退分支（D-3）。
   - 新增/扩展 `tests/performance/GameLoopClosurePerformanceTests.cpp`（`[Performance]` + `GameLoopClosure`）：200 敌人 3600 逻辑帧（等效 60s@60fps，无 sleep），校验热路径 0 堆分配断言（含 `DropSystem` 环形队列入队/处理；实体生成/名称字符串按 W1-T0 边界排除）与绝对 P95/P99 天花板（参考 P95 ≤ 4.0ms、P99 ≤ 6.0ms，按 W1-T0 实测定标），并与 W1-T0 基线做 3 次中位数对比（平均 ≤ +10%、P99 ≤ +15%）（D-4）。
   - 执行 `build.bat`、`python scripts/run_prechecks.py --build-dir build-ninja --force`、`nmd.tests.closure.Unit`、`nmd.tests.closure.Performance`、全量非性能 CI 测试，结果记录到 `docs/dev-log.md`。
