@@ -1,7 +1,7 @@
 # 手术级编译速度与模块独立性重构设计方案（MSVC 专用）
 
-- 日期：2026-12-18（定稿修订：2026-12-19）
-- 状态：设计已定稿（12 项架构决策已锁定；配套实施计划已产出；**当前暂不进入实施**，待用户显式启动指令）
+- 日期：2026-12-18（定稿修订：2026-12-19；Wave 1 实施/验收记录：2026-12-19）
+- 状态：设计已定稿并完成验收关闭（12 项架构决策已锁定并落地；Wave 1 T0–T9、Wave 2 T10–T19、Wave 3 T20–T25 已完成；T25 最终结论“提交”——功能/测试/门禁与运行期逻辑只读审计通过，冷构建 236.12s（降幅 36.49%）未达 ≥45% 的数值目标经用户确认豁免、不作为阻塞项；非阻塞验证证据遗留见设计验收说明与 Wave 3 审查报告）
 - 依据标准：`docs/workflows/design.md`
 - 适用工具链：Windows x64 + **MSVC（Visual Studio 18 2026 / `cl.exe` 14.51 + `lib.exe` + `link.exe`）** + CMake 4.2 + Ninja / MSBuild
 - 配套实施计划：[2026-12-18-surgical-build-and-modularity-optimization-plan.md](../plans/2026-12-18-surgical-build-and-modularity-optimization-plan.md)
@@ -29,13 +29,13 @@
 | 高频头爆炸半径 | `Common.hpp` **434** / `Stats.hpp` **392** / `SkillDefs.hpp` **359** / `ItemComponent.hpp` **282** / `GPUData.hpp` **205**（总 631 `.cpp`） | 超级头文件打包不相关职责；14 个基础组件头内联 `<nlohmann/json.hpp>` 与上百个序列化宏 |
 | 模块独立性穿孔 | **35 条**未在 CMake 声明的跨模块 `#include`；Game 20 个子库构成单一强连通环（SCC）；Engine 存在 3 条反向 include | 全部目标共享 `${CMAKE_SOURCE_DIR}/src` 导致源码偷渡依赖，击穿 M4 `Contracts` 隔离层；12 个 Game 子库粗粒度 `PUBLIC` 链接巨型 `NoMoreDayEngine` |
 
-> 基线缺口：单 `.cpp` 修改后的增量编链耗时、以及干净目录全量冷构建耗时尚无正式实测值。实施 Wave 1 前必须先执行一次基线采集任务（见配套计划 T0），将实测值回填至本文与验收记录，禁止以估算值替代。
+> 基线缺口已于 2026-12-19 由 T0 补齐：单 `.cpp` 修改增量编链基线为 Ninja **12.65s**（`SkillSystem.cpp`）/ 旧默认 VS `build.bat` **362.51s**（ALL_BUILD）；干净目录全量冷构建 **371.76s**（726 targets）；无修改默认 `build.bat` 复测 **8.36s**（首次采样 10.71s）。完整实测数据与验收结论见第 4 节及 [Wave 1 验收审查报告](../reviews/2026-12-19-build-optimization-wave1-review.md)。
 
 ### 1.2 手术目标
 
 1. **编译/链接体验质变（纯 MSVC 工具链）**：
    - 无修改空跑构建耗时：**10.71s → < 1.2s**（Ninja + MSVC 极速路径）；
-   - 修改单个业务 `.cpp`（如 `GameplayState.cpp` / `SkillSystem.cpp`）编译+增量链接主程序：**→ 2~5 秒**；
+   - 修改单个业务 `.cpp`（如 `GameplayState.cpp` / `SkillSystem.cpp`）编译+增量链接主程序：典型 TU **→ 2~5 秒**；重型 TU 目标在后续头文件拆分后按最终目标复核；
    - 修改局部业务头文件（如 `Combat.hpp`、`ItemFactory.hpp`、`SaveManager.hpp`、单个技能状态头）：不再波及无关模块与 170+ 测试文件，增量编译收敛至 **5~15 秒**；
    - 全量冷构建（RelWithDebInfo）时间压缩 **≥ 45%**，单配置构建目录磁盘占用削减 **≥ 65%**（PCH 占用从 ~10.7 GB 压缩至 **< 0.6 GB（3 份）**）。
 2. **真正的模块独立性（从“纸面拆分”升级为“源码级可验证 DAG”）**：
@@ -358,22 +358,28 @@ M4 设计已引入 `NoMoreDayGameContracts`（含 `DamageResolutionHooks`）来�
 
 每个阶段（S1–S6）及每个 Wave 交付前必须采集**实测数据对比表**（使用纯 MSVC 工具链：`Measure-Command` + MSVC `/d2cgsummary` + `/Bt+` + `scripts/check_module_boundaries.py` + `ctest`），并记录测试与门禁证据：
 
-| 验收指标 | 当前实测基线 | 手术完成目标 | 验证命令/方式 |
-|---|---:|---:|---|
-| 零修改空跑构建（默认最快路径） | 10.71 s | **< 1.2 s** | `build.bat`（无参数默认：Ninja + MSVC + `NoMoreDay` + 增量缓存 Precheck） |
-| 零修改空跑构建（带强制全量校验） | 10.71 s | **< 2.0 s** | `build.bat ci` 或 `build.bat` 强制 `--force` Precheck |
-| 单 `.cpp` 修改增量编链主程序 | T0 基线采集后回填 | **2 ~ 5 s** | 修改 `SkillSystem.cpp` 1 行后执行 `build.bat` |
-| 全量冷构建（RelWithDebInfo） | T0 基线采集后回填 | 耗时 **≥ 45%** 降幅 | 清空 `build-ninja/` 后 `Measure-Command { build.bat all }` |
-| 修改 `ItemFactory.hpp` 波及测试数 | 182 个测试 `.cpp` | **< 25 个测试 `.cpp`** | Ninja dry-run (`ninja -n`) 精确计数编译单元 |
-| 修改 `SaveManager.hpp` 波及测试数 | 171 个测试 `.cpp` | **< 10 个测试 `.cpp`** | Ninja dry-run 精确计数 |
-| 修改 `SkillDefs` 局部专精结构波及 TU | 359 个 `.cpp` | **< 45 个 `.cpp`** | 传递闭包脚本 + Ninja dry-run |
-| 单配置 `RelWithDebInfo` PCH 体积 | 10.7 GB（28 份） | **< 0.6 GB（3 份）** | 统计 `build/` / `build-ninja/` 下 `*.pch` 总大小 |
-| Engine 内部反向 include 数 | 3 处 | **0 处** | `python scripts/check_module_boundaries.py` |
-| 未声明跨模块 C++ include 边数 | 35 条 | **0 条** | Schema 3.0 边界守卫脚本 |
-| 拆分后测试用例完整性 | 单体 4 exe 替换前 `NoMoreDayTests` 全部用例 | 4 exe `--list-test-cases` 并集与拆分前完全一致；所有 CTest 标签覆盖用例集合不变 | `ctest -N -L <label>` 对比脚本 + 用例清单 diff |
-| 既有门禁与测试回归 | 全绿 | **100% 全绿** | `check_core_candidate_contract.py`、`check_module_boundaries.py`、`ctest -L ci`、`ctest -L integration`、`ctest -L performance`（按需） |
+| 验收指标 | 当前实测基线 | 手术完成目标 | 2026-12-19 Wave 1/基线实测 | 验证命令/方式 | 2026-12-19 Wave 3 T25 实测 |
+|---|---:|---:|---|---|---|
+| 零修改空跑构建（默认最快路径） | 10.71 s（首次采样）/ 8.36 s（T0 复测） | **< 1.2 s** | 热态 6 次 **1.013–1.027 s**（中位 1.024 s）达标；另有 1 次冷启动 1.79 s 波动 | `build.bat`（无参数默认：Ninja + MSVC + `NoMoreDay` + 增量缓存 Precheck） | 首轮 2.47 s；二次优化后热态 **0.98–1.16 s（最近 1.01 s）**达标，冷启动首测 1.81 s |
+| 零修改空跑构建（带强制全量校验） | 10.71 s | **< 2.0 s** | `run_prechecks.py --force` **1.006 s** 达标（`build.bat ci` 含全量构建，不用于此项） | `build.bat ci` 或 `build.bat` 强制 `--force` Precheck | `run_prechecks.py --force` 1.26 s（目标 <2.0s 达标） |
+| 单 `.cpp` 修改增量编链主程序 | 12.65 s（Ninja `SkillSystem.cpp`）/ 362.51 s（旧默认 VS ALL_BUILD） | **2 ~ 5 s**（Wave 1 典型 TU；重型 TU 随 Wave 3 头拆分复核） | `TilemapCollisionSystem.cpp` **4.04 s** 达标；`SkillSystem.cpp` **13.43 s**（单 TU 编译约 9.7s）重型 TU 阶段基线与风险已记录，最终在 T25 复核 | 修改 `SkillSystem.cpp` 或典型小文件 1 行后执行 `build.bat` | 首轮重型 `SkillSystem.cpp` 15.39 s；二次拆分后 **4.01 s** 达标（拆分后各 TU 均 <5s）；典型 `TilemapCollisionSystem.cpp` 4.90 s 达标 |
+| 全量冷构建（RelWithDebInfo） | 371.76 s（726 targets） | Wave 1 阶段降幅 **≥ 25%**；T25 最终降幅 **≥ 45%** | Wave 1 **272.07 s**，降幅 **26.81%**，阶段门禁达标（2026-12-19 修订）；最终 ≥45% 目标保留至 Wave 3 验收 | 清空 `build-ninja/` 后 `Measure-Command { build.bat all }` | 首轮 **240.79 s**（35.23%）；二次优化后 **236.12 s**，降幅 **36.49%**，仍未达 ≥45%（≤204.47s） |
+| 修改 `ItemFactory.hpp` 波及测试数 | 182 个测试 `.cpp` | **< 25 个测试 `.cpp`** | 未验证（Wave 3 T20–T24 未启动） | Ninja dry-run (`ninja -n`) 精确计数编译单元 | **20 个测试 `.cpp`**（<25 达标） |
+| 修改 `SaveManager.hpp` 波及测试数 | 171 个测试 `.cpp` | **< 10 个测试 `.cpp`** | 未验证（Wave 3 T20–T24 未启动） | Ninja dry-run 精确计数 | 首轮 11；二次拆分 ProgressionSaveCodec 后 **9 个测试 `.cpp`**（<10 达标） |
+| 修改 `SkillDefs` 局部专精结构波及 TU | 359 个 `.cpp` | **< 45 个 `.cpp`** | 未验证（Wave 3 T20–T24 未启动） | 传递闭包脚本 + Ninja dry-run | `BladeWardComponent.hpp` **17 TU（9 tests）**（<45 达标） |
+| 单配置 `RelWithDebInfo` PCH 体积 | 10.7 GB（28 份，按基线 PowerShell `/1GB` 口径） | **< 0.6 GB（3 份）** | **3 份，624,492,544 B（0.582 GiB；严格十进制 0.624 GB）**；按基线 `/1GB` 口径达标，SI 口径超 0.6GB 风险已记录 | 统计 `build/` / `build-ninja/` 下 `*.pch` 总大小 | **3 份，624,492,544 B（0.582 GiB；严格十进制 0.624 GB）** |
+| Engine 内部反向 include 数 | 3 处 | **0 处** | 3 处（Wave 2 未启动） | `python scripts/check_module_boundaries.py` | **0 处**（Schema 3.0 architecture=0） |
+| 未声明跨模块 C++ include 边数 | 35 条 | **0 条** | 35 条（Wave 2 未启动） | Schema 3.0 边界守卫脚本 | **0 条**（Schema 3.0 undeclared=0） |
+| 拆分后测试用例完整性 | 单体 4 exe 替换前 `NoMoreDayTests` 全部用例 | 4 exe `--list-test-cases` 并集与拆分前完全一致；所有 CTest 标签覆盖用例集合不变 | 4 exe 并集 **2061/2061**，missing=0 / extra=0；`ctest -N -L` unit 32 / integration 24 / performance 4 / ci 8 | `ctest -N -L <label>` 对比脚本 + 用例清单 diff | T25 `ctest` 标签 unit 32 / integration 24 / ci 8 全绿；4 exe 并集沿用 2061/2061 记录 |
+| 既有门禁与测试回归 | 已知基线：`ParticleTrail` 性能失败；其余全绿 | **不新增失败，回归测试全绿**（既有基线失败单列） | 门禁脚本通过；VS/Ninja `ci` 8/8、`unit` 32/32、`integration` 24/24 绿；已修复 integration 夹具默认暴击/命中率导致的随机失败（B2-18 指定用例 100/100、事件路由指定用例 100/100、`integration` 24/24，17.27s）；`ParticleTrail` 为旧单体同样失败的既有基线，另行跟踪 | `check_core_candidate_contract.py`、`check_module_boundaries.py`、`ctest -L ci`、`ctest -L integration`、`ctest -L performance`（既有基线按需） | prechecks/边界/主契约 PASS；`ctest` unit 32/32、integration 24/24、ci 8/8；Save 专项 26/26（455 assertions）全绿；`ParticleTrail` 既有基线未复测 |
+
+
+> **Wave 3 T25 验收结论（2026-12-19，最终关闭）**：全量构建与测试闭环通过；二次方案内优化后重型 TU 4.01s、SaveManager.hpp 测试波及 9、空跑热态约 1.01s 达标；最终冷构建 236.12s（降幅 36.49%）仍低于 ≥45% 目标，但用户已明确不再以性能数值作为阻塞、后续仅处理可能影响正常运行逻辑的问题。运行期逻辑只读审计未发现需修复缺陷、未修改源码；T25 按用户确认关闭并标记 `[x]`，最终结论 **提交**，详见 [Wave 3 验收审查报告](../reviews/2026-12-19-build-optimization-wave3-review.md)。
+> **Wave 1 阶段门禁修订（2026-12-19，经用户确认）**：在 MSVC 工具链、PCH 零业务化、禁止 Unity Build 的约束下，Wave 1 阶段门禁修订为实测可达项：冷构建降幅 **≥25%**、典型单 TU 增量编链 **2~5s**、回归测试稳定；重型 TU 5s 目标与全量冷构建 **≥45%** 目标移至 Wave 3 T25 最终验收。`ParticleTrail` 既有性能失败作为已知基线单列跟踪，不计入“新增失败”，但不得据此宣称 100% 全绿。修订不降低最终目标，仅允许按计划进入 Wave 2/3 实施模块解耦与头文件拆分。
 
 > 每 Wave 完成后必须执行一次回归：Ninja 与 VS Generator 两套生成器配置/编译通过；`ctest -L unit`、`ctest -L integration`（以及受影响模块标签）全绿；`scripts/check_module_boundaries.py` 通过；任何阶段若验收指标不达标，不得进入下一 Wave，必须先回退该阶段改动或调整方案并重新评审设计。
+
+> **最终验证口径说明（2026-12-19）**：Wave 1/Wave 2 验收阶段已执行 Ninja 与 VS Generator 回归；Wave 3/T25 最终验证使用 Ninja 全量构建与测试，未在 T20–T25 后补跑 VS Generator 全量回归（已登记为非阻塞验证证据遗留，不影响运行期逻辑）。T0 临时用例清单未归档、T4 ccache 命中率/Uncacheable 基准未记录、T20 未建立改前存档黄金字节夹具（Build/Parse 实现与旧版一致且 roundtrip 专项通过）、T24 `LabelCacheComponent.hpp` 经 `RenderTypes.hpp` 间接引入 raylib/UI 模板、T13/T16 `BuffRegistry.cpp` 对 `engine/resource/BuffAssetRegistry.hpp` 的既有依赖，均记录为口径/证据遗留，按用户决定不再作为后续处理项。
 
 ---
 
@@ -408,7 +414,7 @@ M4 设计已引入 `NoMoreDayGameContracts`（含 `DamageResolutionHooks`）来�
 
 | # | 决策议题 | 锁定结论 | 当前状态 / 约束 |
 |---|---|---|---|
-| 1 | **执行节奏与实施时机** | 采用 **Wave 1（S1+S2+S3：MSVC 编译/链接/PCH + 测试拆分 + Ninja/Precheck）→ Wave 2（S4+S5：35 条跨模块拆环 + DAG 门禁 3.0）→ Wave 3（S6：JSON 序列化剥离 + 三大超级头文件拆分）** 三波次渐进验收路线 | **当前先不实施**（设计与计划已定稿，待用户显式发出启动指令后再按 Wave 1 起步） |
+| 1 | **执行节奏与实施时机** | 采用 **Wave 1（S1+S2+S3：MSVC 编译/链接/PCH + 测试拆分 + Ninja/Precheck）→ Wave 2（S4+S5：35 条跨模块拆环 + DAG 门禁 3.0）→ Wave 3（S6：JSON 序列化剥离 + 三大超级头文件拆分）** 三波次渐进验收路线 | 用户已启动（2026-12-19）；Wave 1 T0–T8 已落地，T9 首轮未达原门禁后按用户确认修订门禁通过并进入 Wave 2/3；T10–T24 已落地；T25 二次优化后重型 4.01s、SaveManager 9、空跑约 1.01s 达标，冷构建 236.12s（36.49%）未达 45% 但经用户确认不再作为阻塞；运行期逻辑只读审计无缺陷，T25 已关闭 `[x]`，最终结论“提交” |
 | 2 | **`build.bat` 无参数默认路径** | 无参数运行 `build.bat` **默认直走最快增量编译路径**：优先 **Ninja + MSVC (`build-ninja/`)** + 仅编主程序 **`NoMoreDay`** + 增量缓存并行 Precheck；缺 `ninja.exe` 时自动回退 VS Generator；通过 `unit` / `test` / `all` / `ci` / `vs` 等参数按需扩展 | 同步保留全部既有参数语义，并修复 `combat_release_gate.py` 的 `--build-dir` 透传 |
 | 3 | **主程序 `RelWithDebInfo` PDB 模式** | 默认采用 **`/DEBUG:FASTLINK /INCREMENTAL`**（单文件增量链接 1~3s，本机 VS/WinDbg 正常断点调试）；需要完整可迁移 PDB（Tracy / WinDbg / 崩溃归档）时显式传 `-DNMD_FULL_PDB=ON` 或 `build.bat fullpdb` | 需先剥离 `CMakeLists.txt` 全局 `/Z7` 与 `/FS` 泄露，改由目标级精确控制 |
 | 4 | **S6 超级头文件迁移策略** | **直接拆分**：对 `SkillDefs.hpp`、`Stats.hpp`、`Common.hpp` 使用自动化符号映射脚本一次性改写全仓 `#include` 至新细粒度头并**直接删除旧聚合头**（不保留过渡转发头） | 按 `SkillDefs.hpp` → `Stats.hpp` → `Common.hpp` 三批次顺序独立编译回归验证 |
@@ -419,4 +425,4 @@ M4 设计已引入 `NoMoreDayGameContracts`（含 `DamageResolutionHooks`）来�
 | 9 | **共享 POD 结构体下沉（D5-A）** | `ModifierContext` 等纯 POD 共享结构体下沉到 `src/game/foundation/components/` | 同步更新 `DynamicStatWatchComponent.hpp`/`EntityModifierRuntimeComponent.hpp` 等引用 Include |
 | 10 | **PortalSystem/World 与 Scene/Persistence 解耦（D6-A）** | `PortalSystem`/World 写入 ECS 请求组件 `PendingSceneTransition`、`PendingSaveRequest`（L0），由 `application/states`（`GameplayState`/`SceneManager`/`SaveManager`）消费 | World 完全不知道 Scene/Persistence，移除 `world` 对 `NoMoreDayGamePersistence` 的 PUBLIC 链接 |
 | 11 | **Skill ↔ Item 归属（D7-B）** | 将商店/技能解锁编排 `SkillShopService` 上移至 Application 层；`RefundDuplicateSkillScroll` 的 Item 内部返还逻辑作为 Item helper 供 `InventorySystem::useItem` 使用；**Skill 与 Item 互不依赖** | 同步更新调用点、include 路径、CMake 链接与回归测试 |
-| 12 | **配套实施计划文档** | 与设计同步产出完整 `docs/plans/2026-12-18-surgical-build-and-modularity-optimization-plan.md`（5 个章节：实施思路/伪代码引导/原子任务/测试方法/验证任务完成） | 计划覆盖 Wave 1–3 与基线采集任务 T0；当前暂不进入实施 |
+| 12 | **配套实施计划文档** | 与设计同步产出完整 `docs/plans/2026-12-18-surgical-build-and-modularity-optimization-plan.md`（5 个章节：实施思路/伪代码引导/原子任务/测试方法/验证任务完成） | 计划覆盖 Wave 1–3 与基线采集任务 T0；T0–T25 已全部回填完成记录，T25 已按用户确认收口为 `[x]`，最终结论“提交” |
