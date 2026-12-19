@@ -4,9 +4,12 @@
 #include "TestCommon.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/HazardComponents.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/HazardSystem.hpp"
 #include <random>
 #include <vector>

@@ -6,7 +6,6 @@
 #include "game/application/ui/UiRuntime.hpp"
 #include "game/application/ui/UiViewport.hpp"
 #include "game/application/ui/GameUiSnapshot.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/systems/world/LevelManager.hpp"
 
 #include <entt/entt.hpp>

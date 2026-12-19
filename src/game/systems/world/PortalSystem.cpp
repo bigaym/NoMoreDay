@@ -1,15 +1,17 @@
 #include "game/systems/world/PortalSystem.hpp"
-#include "game/foundation/SharedContext.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "core/logging/Logger.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
   #include "engine/render/GPUUtils.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/MapComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/SceneContext.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/systems/world/MapAffixCalculator.hpp"
-#include "game/systems/world/MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 #include "raymath.h"
 #include <cmath>
 #include <algorithm>
@@ -17,8 +19,7 @@
 
 namespace NoMoreDay {
 
-PortalSystem::PortalSystem(SceneManager &sceneManager)
-    : m_sceneManager(sceneManager) {
+PortalSystem::PortalSystem() {
     // Load VFX Resources
     m_vortexShader = NoMoreDay::utils::GPUUtils::LoadShaderLabeled(
         "assets/shaders/vfx/portal_vortex.vs", "assets/shaders/vfx/portal_vortex.fs");
@@ -59,7 +60,11 @@ void PortalSystem::Update(entt::registry &registry, float dt) {
   UpdatePortalAnimations(registry, dt);
 
   // 3. Check portal collisions (only if not transitioning)
-  if (!m_sceneManager.IsTransitioning()) {
+  bool transitioning = false;
+  if (registry.ctx().contains<ActiveSceneContext>()) {
+    transitioning = registry.ctx().get<ActiveSceneContext>().isTransitioning;
+  }
+  if (!transitioning) {
     UpdatePortalCollision(registry);
   }
 }
@@ -139,22 +144,25 @@ void PortalSystem::UpdatePortalCollision(entt::registry &registry) {
           }
 
           LOG_INFO("Entering Town - triggering auto-save");
-          if (registry.ctx().contains<NoMoreDay::SharedContext*>()) {
-            auto* ctx = registry.ctx().get<NoMoreDay::SharedContext*>();
-            if (ctx && ctx->requestSave) {
-              ctx->requestSave(0);
-            }
-          }
+          registry.emplace_or_replace<PendingSaveRequest>(player, PendingSaveRequest{0});
         }
 
-        // Store origin info for return portal
-        m_sceneManager.SetOriginInfo(m_sceneManager.GetCurrentBiome(),
-                                     m_sceneManager.GetCurrentLevel(), pPos.x,
-                                     pPos.y);
-
-        m_sceneManager.RequestTransition(portalComp.targetBiome,
-                                         portalComp.targetLevel,
-                                         portalComp.targetEntranceId);
+        // 写入实体级场景切换请求，由应用层消费并同步返回点信息
+        PendingSceneTransition request;
+        request.targetBiome = portalComp.targetBiome;
+        request.targetLevel = portalComp.targetLevel;
+        request.targetEntranceId = portalComp.targetEntranceId;
+        request.hasOrigin = true;
+        request.originBiome = BiomeID::Cave;
+        request.originLevel = 1;
+        if (registry.ctx().contains<ActiveSceneContext>()) {
+          const auto &active = registry.ctx().get<ActiveSceneContext>();
+          request.originBiome = active.currentBiome;
+          request.originLevel = active.currentLevel;
+        }
+        request.originX = pPos.x;
+        request.originY = pPos.y;
+        registry.emplace_or_replace<PendingSceneTransition>(player, request);
         return;
       }
     }
@@ -224,7 +232,11 @@ void PortalSystem::AdvanceRiftLayer(entt::registry &registry, entt::entity playe
     // 5. Normal Progression - New Seed for New Level
     state.seed = (uint32_t)GetTime() + state.currentDepth;
     LOG_INFO("Transitioning to Depth {}", state.currentDepth);
-    m_sceneManager.RequestTransition(state.biome, state.currentDepth, EntranceId::Start);
+    PendingSceneTransition request;
+    request.targetBiome = state.biome;
+    request.targetLevel = state.currentDepth;
+    request.targetEntranceId = EntranceId::Start;
+    registry.emplace_or_replace<PendingSceneTransition>(player, request);
 }
 
 void PortalSystem::UpdateTownPortalCasting(entt::registry &registry, float dt) {
@@ -315,8 +327,13 @@ void PortalSystem::SpawnTownPortal(entt::registry &registry,
   pc.radius = 35.0f;
 
   // Store origin for return portal
-  pc.originBiome = m_sceneManager.GetCurrentBiome();
-  pc.originLevel = m_sceneManager.GetCurrentLevel();
+  pc.originBiome = BiomeID::Cave;
+  pc.originLevel = 1;
+  if (registry.ctx().contains<ActiveSceneContext>()) {
+    const auto &active = registry.ctx().get<ActiveSceneContext>();
+    pc.originBiome = active.currentBiome;
+    pc.originLevel = active.currentLevel;
+  }
   pc.originX = pos->x;
   pc.originY = pos->y;
 

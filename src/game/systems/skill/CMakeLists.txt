@@ -31,10 +31,33 @@ add_library(NoMoreDayGameSkill STATIC
     SkillCastConstraintService.cpp
     SkillDisplayPreviewService.cpp
     SkillProfileResolve.cpp
-    SkillShopService.cpp
+    SkillBehaviorRegistry.cpp
     SkillSpecializationBaker.cpp
     SkillStatusService.cpp
     SkillSystem.cpp
+    SkillSystemCast.cpp
+    SkillSystemInput.cpp
+    SkillSystemCastCost.cpp
+    SkillSystemCastFinalize.cpp
+    SkillSystemShadow.cpp
+    SkillSystemShadowSetup.cpp
+    SkillSystemBladeUtils.cpp
+    SkillSystemCastHelpers.cpp
+    SkillSystemShadowEcho.cpp
+    SkillSystemShadowClone.cpp
+    SkillSystemHooks.cpp
+    SkillSystemHitHook.cpp
+    SkillSystemHitTrigger.cpp
+    SkillSystemHitTriggerDispatch.cpp
+    SkillSystemProcHooks.cpp
+    SkillSystemState.cpp
+    SkillSystemCooldown.cpp
+    SkillSystemWhirlwind.cpp
+    SkillSystemTalents.cpp
+    SkillSystemUpdate.cpp
+    SkillSystemUpdateFormation.cpp
+    SkillSystemUpdateDelivery.cpp
+    StatSourceContributor.cpp
     SkillTrialService.cpp
     SummonAISystem.cpp
     SummonCombatBridge.cpp
@@ -42,21 +65,14 @@ add_library(NoMoreDayGameSkill STATIC
     SummonSystem.cpp
 )
 
-target_include_directories(NoMoreDayGameSkill PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(NoMoreDayGameSkill SYSTEM PUBLIC
-    ${CMAKE_SOURCE_DIR}/third_party/json/include
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external/glfw/include
-)
-
 target_link_libraries(NoMoreDayGameSkill
     PUBLIC
-    NoMoreDayGameContractsCore
     NoMoreDayGameContracts
+    NoMoreDayGameContractsCore
     NoMoreDayGameData
-    NoMoreDayGameModifier
-    NoMoreDayEngine
+    NoMoreDayGamePhysics
+    NoMoreDayEngineRenderCore
+    NoMoreDayEngineSystems
     NoMoreDayCore
     raylib
     glfw
@@ -65,40 +81,16 @@ target_link_libraries(NoMoreDayGameSkill
     Taskflow
     xsimd
     Tracy
+    PRIVATE
+    NoMoreDayGameModifier
+    NoMoreDayGameStats
+    NoMoreDayGameUtils
+    NoMoreDayGameWorld
 )
 target_link_libraries(NoMoreDayGameSkill PRIVATE NoMoreDayAnalyzeFlags)
 
-if(WIN32)
-    target_compile_definitions(NoMoreDayGameSkill PUBLIC GRAPHICS_API_OPENGL_43)
+target_link_libraries(NoMoreDayGameSkill PUBLIC NoMoreDayCommonCompileOptions)
 
-    if(MSVC)
-        # RelWithDebInfo defaults to /Ob1; upgrade to /Ob2 to avoid D9025 warnings.
-        target_compile_options(NoMoreDayGameSkill PUBLIC
-            $<$<CONFIG:Release>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-            $<$<CONFIG:RelWithDebInfo>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-        )
-        if(ENABLE_RUNTIME_OPT)
-            target_compile_options(NoMoreDayGameSkill PUBLIC
-                $<$<CONFIG:Release>:/Gw /Gy>
-            )
-        endif()
-    endif()
-
-    target_compile_definitions(NoMoreDayGameSkill PUBLIC WIN32_LEAN_AND_MEAN NOGDI NOUSER NOMINMAX)
-endif()
-
-if(COMBAT_DEFENSE_DEBUG)
-    target_compile_definitions(NoMoreDayGameSkill PUBLIC COMBAT_DEFENSE_DEBUG=1)
-else()
-    target_compile_definitions(NoMoreDayGameSkill PUBLIC COMBAT_DEFENSE_DEBUG=0)
-endif()
-
-if(COMBAT_TELEMETRY_ENABLED)
-    target_compile_definitions(NoMoreDayGameSkill PUBLIC COMBAT_TELEMETRY_ENABLED=1)
-else()
-    target_compile_definitions(NoMoreDayGameSkill PUBLIC COMBAT_TELEMETRY_ENABLED=0)
-endif()
-
-target_precompile_headers(NoMoreDayGameSkill PRIVATE ${CMAKE_SOURCE_DIR}/src/game/pch.hpp)
-
+target_precompile_headers(NoMoreDayGameSkill REUSE_FROM NoMoreDayGamePch)
+nmd_enable_source_debug_info(NoMoreDayGameSkill)
 add_dependencies(NoMoreDayGameSkill GenerateTags)

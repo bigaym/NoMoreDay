@@ -1,15 +1,24 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "TestCommon.hpp"
+#include <nlohmann/json.hpp>
+
 #include "game/foundation/components/AstrolabeUIComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
 #include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/MaterialBankComponent.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/MapComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
@@ -274,22 +283,22 @@ TEST_CASE("[Integration] Skill Nodes - IDs must exist in specialization data tab
 
   const std::array<std::filesystem::path, 12> behaviorFiles = {
       // 技能 1/7/9 的节点常量随 A-01 Phase 4c 信封化迁移至生成头，改为校验生成头。
-      "src/game/systems/skill/behaviors/generated/FlowingThrustSpecState.gen.hpp",
-      "src/game/systems/skill/behaviors/generated/MindBladeSpecState.gen.hpp",
-      "src/game/systems/skill/behaviors/generated/PhantomTranceSpecState.gen.hpp",
+      "src/game/systems/skill/generated/FlowingThrustSpecState.gen.hpp",
+      "src/game/systems/skill/generated/MindBladeSpecState.gen.hpp",
+      "src/game/systems/skill/generated/PhantomTranceSpecState.gen.hpp",
       // 技能 2/3/4 的节点常量随 A-01 Phase 4b 信封化迁移至生成头，改为校验生成头。
-      "src/game/systems/skill/behaviors/generated/RendingWaveSpecState.gen.hpp",
-      "src/game/systems/skill/behaviors/generated/BladeFormationSpecState.gen.hpp",
-      "src/game/systems/skill/behaviors/generated/BladeWardSpecState.gen.hpp",
+      "src/game/systems/skill/generated/RendingWaveSpecState.gen.hpp",
+      "src/game/systems/skill/generated/BladeFormationSpecState.gen.hpp",
+      "src/game/systems/skill/generated/BladeWardSpecState.gen.hpp",
       // 技能 5/6 的节点常量随 A-01 Phase 4a 信封化迁移至生成头，改为校验生成头。
-      "src/game/systems/skill/behaviors/generated/InfiniteBladesSpecState.gen.hpp",
-      "src/game/systems/skill/behaviors/generated/SwordArraySpecState.gen.hpp",
+      "src/game/systems/skill/generated/InfiniteBladesSpecState.gen.hpp",
+      "src/game/systems/skill/generated/SwordArraySpecState.gen.hpp",
       // 技能 8 的节点常量随 A-01 信封化迁移至生成头，改为校验生成头。
-      "src/game/systems/skill/behaviors/generated/BladeBoomerangSpecState.gen.hpp",
+      "src/game/systems/skill/generated/BladeBoomerangSpecState.gen.hpp",
       // 技能 10/11/12 的节点常量随 A2 信封化迁移至生成头，改为校验生成头。
-      "src/game/systems/skill/behaviors/generated/SevenStarSlashSpecState.gen.hpp",
-      "src/game/systems/skill/behaviors/generated/HeavenlySwordDescentSpecState.gen.hpp",
-      "src/game/systems/skill/behaviors/generated/BloodSeaSpecState.gen.hpp"};
+      "src/game/systems/skill/generated/SevenStarSlashSpecState.gen.hpp",
+      "src/game/systems/skill/generated/HeavenlySwordDescentSpecState.gen.hpp",
+      "src/game/systems/skill/generated/BloodSeaSpecState.gen.hpp"};
 
   for (const auto &relativeFile : behaviorFiles) {
     const auto fullPath = root / relativeFile;

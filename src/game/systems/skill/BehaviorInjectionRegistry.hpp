@@ -2,8 +2,7 @@
 #include <array>
 #include <functional>
 #include <entt/entt.hpp>
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 namespace NoMoreDay {
 

@@ -1,14 +1,10 @@
 #pragma once
 #include <entt/entt.hpp>
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 
 // Fwd decl
 namespace tf { class Executor; }
-
-// Forward declaration
-// Forward declaration
-class MapSystem;
 
 class PhysicsSystem {
 public:
@@ -26,7 +22,4 @@ public:
 
     // Update all entities sequentially (fallback or simple usage)
     static void updateAll(entt::registry& registry, float dt, int screenWidth, int screenHeight, NoMoreDay::systems::SpatialHashGrid& grid, tf::Executor* executor = nullptr);
-
-    // Handle Dash Movement with CCD (Continuous Collision Detection)
-    static void performDashStep(entt::registry& registry, entt::entity entity, struct DashComponent& dash, Position& pos, Velocity& vel, float dt, const NoMoreDay::systems::SpatialHashGrid& grid, const MapSystem* map = nullptr);
 };

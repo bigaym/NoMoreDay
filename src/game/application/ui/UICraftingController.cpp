@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/application/ui/UICraftingController.hpp"
 
 #include "game/application/ui/GameUiHost.hpp"

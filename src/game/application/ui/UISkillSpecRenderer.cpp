@@ -1,7 +1,10 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/application/ui/UISkillSpecRenderer.hpp"
 
 #include "engine/resource/AssetLoadingSystem.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp" // 统一技能节点读点 helper
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/application/ui/BladeMasteryUITheme.hpp"

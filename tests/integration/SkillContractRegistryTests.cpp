@@ -1,5 +1,7 @@
-#include "TestCommon.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "doctest.h"
+#include <nlohmann/json.hpp>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillContract.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"

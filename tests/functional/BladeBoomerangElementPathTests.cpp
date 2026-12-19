@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 // 技能8 御剑·回旋 — 元素路径系统功能测试（审查整改回归）
 // 覆盖：路径几何/生命周期（Spawn/IsInside/衰减）、871 燎原之势增伤、
 //       875 灵根破壁元素穿透、876 元素护体绝对减伤、872/873 电弧与电磁爆发。
@@ -6,13 +7,17 @@
 //       伤害数值差异验证，避免依赖尚未烘焙的 skill_mechanics 技能8数据。
 
 #include "TestCommon.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
@@ -21,7 +26,7 @@
 #include "game/systems/combat/DamagePipeline.hpp"
 #include "game/systems/skill/ElementPathSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <string>
 #include <unordered_map>

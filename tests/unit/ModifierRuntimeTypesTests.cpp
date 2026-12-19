@@ -1,6 +1,6 @@
 #include "doctest.h"
 
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeTypes.hpp"
 
 #include <cstddef>

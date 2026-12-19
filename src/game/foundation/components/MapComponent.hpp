@@ -1,12 +1,10 @@
 #pragma once
 
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include <array>
 #include <cstdint>
 #include <string_view>
 #include <vector>
-
 
 // 地图瓦片类型
 struct Tile {
@@ -96,13 +94,6 @@ enum class EntranceId : uint8_t {
 }
 
 // JSON boundary: keep the string form used by old saves.
-inline void to_json(nlohmann::json &j, const EntranceId &id) {
-  j = ToString(id);
-}
-
-inline void from_json(const nlohmann::json &j, EntranceId &id) {
-  id = FromString(j.get<std::string>());
-}
 
 // 待处理的维度传送门 UI 请求
 struct PendingDimensionalGateTag {};
@@ -141,16 +132,3 @@ struct TownPortalCastingComponent {
 struct PendingMosaicEditorTag {};
 
 // JSON Serialization
-NLOHMANN_JSON_SERIALIZE_ENUM(PortalType, {
-    {PortalType::Dungeon, "Dungeon"},
-    {PortalType::Town, "Town"},
-    {PortalType::Boss, "Boss"},
-    {PortalType::Return, "Return"},
-    {PortalType::NextLevel, "NextLevel"},
-    {PortalType::DimensionalGate, "DimensionalGate"}
-})
-
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PortalComponent, 
-    type, targetBiome, targetLevel, targetEntranceId, isOneWay, isActive,
-    originBiome, originLevel, originX, originY,
-    radius)

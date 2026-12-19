@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/systems/physics/SpatialGrid.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/DestructibleTileComponent.hpp"
 #include "game/foundation/components/MapComponent.hpp"
 #include "game/foundation/components/SpawnerWallComponent.hpp"

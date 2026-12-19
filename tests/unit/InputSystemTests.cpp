@@ -1,5 +1,6 @@
-#include "TestCommon.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "doctest.h"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/application/input/InputSystem.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
 

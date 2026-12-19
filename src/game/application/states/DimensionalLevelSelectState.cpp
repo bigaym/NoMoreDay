@@ -1,3 +1,4 @@
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/application/states/DimensionalLevelSelectState.hpp"
 #include "game/application/scene/StateManager.hpp"
 #include "game/application/states/MosaicEditorState.hpp"

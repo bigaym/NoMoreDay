@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 
 #include <unordered_set>

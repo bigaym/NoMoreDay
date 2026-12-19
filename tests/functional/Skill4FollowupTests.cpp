@@ -1,7 +1,10 @@
+#include "game/foundation/data/TagRegistry.hpp"
 // 技能4 剑气护体 追补实现回归测试（计划 §5 C2 / B1-02/03/04）。
 // 覆盖：节点数值烘焙、476 元素曝光、472/473 雷电法环、435 暴击加成、
 // 470 反击剑气实体、474/475 霜铠冰霜风暴。
 #include "TestCommon.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
+#include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 
 #include <cmath>
 #include <cstddef>
@@ -10,15 +13,19 @@
 #include <string_view>
 #include <unordered_map>
 
+#include "game/contracts/CombatHooks.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/FactionComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
@@ -26,8 +33,8 @@
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/BladeWardRuntime.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/foundation/components/skill/BladeWardRuntime.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 namespace NoMoreDay {
 namespace {
@@ -46,16 +53,8 @@ void EnsureSkillMechanics() {
 
 // 注册与生产语义一致的结算钩子：让 472 雷电法环脉冲经真实伤害管线落地。
 void RegisterTestResolutionHooks() {
-  DamageResolutionHooks hooks;
-  hooks.execute = [](entt::registry &registry, const DamageRequest &request,
-                     entt::entity target) {
-    return DamagePipeline::Execute(registry, request, target, false);
-  };
-  hooks.calculateBatch = [](entt::registry &registry,
-                            const DamageRequest &request) {
-    return DamagePipeline::CalculateBatchResults(registry, request);
-  };
-  RegisterDamageResolutionHooks(hooks);
+  // 测试关闭伤害特效，同时保留 Combat 域完整的快照/反击/击杀 Hook。
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(false));
 }
 
 entt::entity CreateTestPlayer(entt::registry &registry,

@@ -1,25 +1,28 @@
 #include "TestCommon.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include "game/application/persistence/SaveManager.hpp"
 #include "game/application/ui/GameUiCommandHandler.hpp"
 #include "game/application/ui/GameUiIntent.hpp"
 #include "game/application/ui/GameUiSnapshot.hpp"
 #include "game/application/ui/GameUiSnapshotBuilder.hpp"
 #include "game/foundation/components/AuxSkillUnlockComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/SkillTrainerComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SaveData.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/SkillScrollRegistry.hpp"
 #include "game/foundation/data/SkillUnlockService.hpp"
+#include "game/systems/item/ItemCurrencyHelper.hpp"
 #include "game/systems/item/InventorySystem.hpp"
-#include "game/systems/skill/SkillShopService.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -291,20 +294,19 @@ TEST_CASE("[Integration] Stage5 Shop - duplicate scroll refunds 50% price") {
   CHECK(fx.Gold() == 0);
 
   // 已拥有时重复获取（卷轴使用/掉落）按 50% 售价返还金币。
-  const int32_t refund = systems::SkillShopService::RefundDuplicateSkillScroll(
-      fx.registry, fx.player, 1001u);
+  const int32_t refund =
+      RefundDuplicateSkillScroll(fx.registry, fx.player, 1001u);
   CHECK(refund == 250);
   CHECK(fx.Gold() == 250);
 
   // 未拥有的技能不产生返金。
-  const int32_t none = systems::SkillShopService::RefundDuplicateSkillScroll(
-      fx.registry, fx.player, 1002u);
+  const int32_t none =
+      RefundDuplicateSkillScroll(fx.registry, fx.player, 1002u);
   CHECK(none == 0);
   CHECK(fx.Gold() == 250);
 
   // 未知技能/非法 id 同样不返金。
-  CHECK(systems::SkillShopService::RefundDuplicateSkillScroll(
-            fx.registry, fx.player, 8u) == 0);
+  CHECK(RefundDuplicateSkillScroll(fx.registry, fx.player, 8u) == 0);
   CHECK(fx.Gold() == 250);
 }
 

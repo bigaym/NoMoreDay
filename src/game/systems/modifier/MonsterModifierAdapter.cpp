@@ -1,7 +1,7 @@
 #include "game/systems/modifier/MonsterModifierAdapter.hpp"
 
 #include "core/logging/Logger.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeSupport.hpp"
 
 #include <atomic>

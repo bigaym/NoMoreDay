@@ -1,4 +1,6 @@
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "doctest.h"
+#include "game/foundation/data/SkillRegistry.hpp"
 
 #include "game/application/ui/GameUiCommandHandler.hpp"
 #include "game/application/ui/GameUiHost.hpp"
@@ -8,8 +10,9 @@
 #include "game/application/ui/UiViewport.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BladeMasteryRegistry.hpp"
 #include "game/systems/skill/BladeMasteryService.hpp"
 

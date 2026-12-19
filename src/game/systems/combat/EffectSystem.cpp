@@ -1,12 +1,16 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/EffectSystem.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/SkillDefs.hpp" // PhantomTranceComponent (988)
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+// PhantomTranceComponent (988)
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"    // StatsDirty
+#include "game/foundation/components/CombatStats.hpp"
+// StatsDirty
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/DamagePopupManager.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"

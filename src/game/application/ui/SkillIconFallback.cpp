@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/application/ui/SkillIconFallback.hpp"
 
 namespace NoMoreDay::ui {

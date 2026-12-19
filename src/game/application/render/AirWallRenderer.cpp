@@ -1,6 +1,5 @@
 #include "game/application/render/AirWallRenderer.hpp"
-#include "game/foundation/components/Common.hpp"
-  #include "game/systems/world/WorldConstants.hpp"
+  #include "game/foundation/components/WorldLayoutConstants.hpp"
   #include "engine/render/GPUUtils.hpp"
 #include <utility>
 

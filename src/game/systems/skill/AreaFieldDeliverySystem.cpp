@@ -1,22 +1,28 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/AreaFieldDeliverySystem.hpp"
 #include "game/contracts/CombatEvents.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
-#include "game/systems/combat/CombatSystem.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
@@ -290,7 +296,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
               }
               hp->current = 0.0f;
               registry.emplace_or_replace<ExecutedTag>(target);
-              CombatSystem::KillEnemy(registry, target, fieldSnap.owner);
+              ResolveKillEnemy(registry, target, fieldSnap.owner);
               CombatEvent execHit = CombatEventFactory::CreateSkillHit(
                   fieldSnap.owner, target, fieldSnap.source_skill_id, array->effective_tag);
               CombatEventDispatcher::Dispatch(registry, execHit);
@@ -328,13 +334,13 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
                 // 点燃本身不会因离阵消失，阵内命中续期≈持续燃烧；若未来引入 debuff linger 机制可迁移
                 const float lingerBurn =
                     data::SkillMechanicsRegistry::Get().GetFloat(6, 671, "linger_burn_duration", 3.0f);
-                systems::AilmentApplyRequest applyReq;
+                AilmentApplyRequest applyReq;
                 applyReq.ailment = AilmentType::Ignite;
                 applyReq.source = fieldSnap.owner;
                 applyReq.duration = array->burn_duration + (array->ignite_more_damage > 0.0f ? lingerBurn : 0.0f);
                 applyReq.stacks = static_cast<uint16_t>(array->burn_stacks);
                 applyReq.magnitude = array->base_ignite_magnitude * (1.0f + array->ignite_more_damage);
-                (void)systems::AilmentApplier::Apply(registry, target, applyReq);
+                (void)ResolveAilmentApply(registry, target, applyReq);
               }
 
               // 630 迟缓剑压: 减速 10%..40%, 持续 2.0s (BuffId::SwordArraySlow)
@@ -476,7 +482,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
             }
           } else if (payload.type == PayloadType::Ailment) {
             if (payload.ailment_id != 0) {
-              systems::AilmentApplyRequest applyReq;
+              AilmentApplyRequest applyReq;
               applyReq.ailment = static_cast<AilmentType>(payload.ailment_id);
               applyReq.source = fieldSnap.owner;
               applyReq.magnitude = payload.value_mult;
@@ -485,7 +491,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
                                     ? static_cast<uint8_t>(std::min<int>(payload.ailment_stacks, 255))
                                     : 1;
               applyReq.source_skill_id = static_cast<int>(fieldSnap.source_skill_id);
-              (void)systems::AilmentApplier::Apply(registry, target, applyReq);
+              (void)ResolveAilmentApply(registry, target, applyReq);
             }
           }
         }
@@ -597,7 +603,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
           // 配置了异常时在命中后施加；未配置则跳过。
           if (skyfall.ailment_type != 0 && registry.valid(target) &&
               !registry.any_of<KilledTag>(target)) {
-            systems::AilmentApplyRequest applyReq;
+            AilmentApplyRequest applyReq;
             applyReq.ailment = static_cast<AilmentType>(skyfall.ailment_type);
             applyReq.source = skyfall.owner;
             applyReq.magnitude =
@@ -608,7 +614,7 @@ void AreaFieldDeliverySystem::Update(entt::registry &registry,
             applyReq.stacks = static_cast<uint8_t>(
                 std::min(std::max(skyfall.ailment_stacks, 1), 255));
             applyReq.source_skill_id = static_cast<int>(skyfall.skill_id);
-            (void)systems::AilmentApplier::Apply(registry, target, applyReq);
+            (void)ResolveAilmentApply(registry, target, applyReq);
           }
 
           if (skyfall.on_hit_skill_id != 0 && registry.valid(target) &&

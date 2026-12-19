@@ -1,6 +1,6 @@
 #pragma once
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include <cstdint>
 #include <vector>
 #include <entt/entity/entity.hpp>

@@ -1,6 +1,7 @@
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/RenderConstants.hpp"
 #include "engine/render/core/BindingRegistry.hpp"

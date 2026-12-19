@@ -1,4 +1,5 @@
 #include "game/systems/combat/VisualFXSystem.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
 #include "core/logging/Logger.hpp"
 #include "core/utils/FrameRateUtils.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
@@ -6,9 +7,8 @@
 #include "engine/render/RenderSystem.hpp"
 #include "engine/vfx/VFXSequenceManager.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "raymath.h"
 #include <algorithm>

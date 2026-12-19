@@ -2,7 +2,7 @@
 
 #include "game/foundation/components/ItemStats.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 
 #include <entt/entt.hpp>
 

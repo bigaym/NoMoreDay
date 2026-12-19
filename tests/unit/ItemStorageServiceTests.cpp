@@ -1,7 +1,6 @@
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "game/foundation/Settings.hpp"
 #include "game/foundation/SharedContext.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"

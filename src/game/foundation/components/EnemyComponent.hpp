@@ -1,10 +1,10 @@
 #pragma once
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
-#include "game/contracts/CombatEvents.hpp"
-#include "game/systems/world/EnemyConstants.hpp"
+#include "game/foundation/contracts/CombatEventTypes.hpp"
+#include "game/foundation/components/EnemyConstants.hpp"
 #include <array>
 #include <cstddef>
 #include <cstdint>

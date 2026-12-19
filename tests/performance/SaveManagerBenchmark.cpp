@@ -1,4 +1,6 @@
 #pragma once
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 
 #include "BenchmarkUtils.hpp"
 #include "TestCommon.hpp"
@@ -16,6 +18,7 @@
 #include <array>
 #include <sstream>
 #include <vector>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay::tests {
 namespace save_manager_benchmark_detail {

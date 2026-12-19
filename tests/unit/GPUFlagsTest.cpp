@@ -1,6 +1,7 @@
 
 #include "doctest.h"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 
 using namespace NoMoreDay::components;
 

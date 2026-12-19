@@ -1,7 +1,7 @@
 #pragma once
 // 技能节点读点 helper：全工程（行为/UI/战斗层）唯一的节点点数与机制数值读取入口。
 // 置于 foundation 层，避免 UI/战斗层反向依赖 behaviors 层（SkillBehaviorBase.hpp）。
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 
 #include <cstdint>

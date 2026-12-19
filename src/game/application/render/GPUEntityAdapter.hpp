@@ -1,12 +1,14 @@
 #pragma once
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 #include "engine/render/GPUEntitySystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
 #include "game/foundation/data/BiomeRegistry.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "game/application/render/GPUEntitySync.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include "game/systems/world/LevelManager.hpp"
 #include <cstdint>
 

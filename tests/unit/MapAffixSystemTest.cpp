@@ -1,6 +1,6 @@
 #include "doctest.h"
 #include "game/systems/world/MapAffixCalculator.hpp"
-#include "game/systems/world/MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 #include <cmath>
 #include <vector>
 

@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "doctest.h"
 
 #include "engine/render/graph/RenderGraph.hpp"

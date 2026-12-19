@@ -1,9 +1,14 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/contracts/CombatHooks.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
@@ -125,11 +130,8 @@ TEST_CASE("[Unit] Projectile - Static AoE Hitbox Multi-Hit Protection Across Upd
   TestSetupScope scope;
   SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
 
-  DamageResolutionHooks hooks;
-  hooks.execute = [](entt::registry &reg, const DamageRequest &req, entt::entity target) {
-    return DamagePipeline::Execute(reg, req, target, false);
-  };
-  RegisterDamageResolutionHooks(hooks);
+  // 测试关闭伤害特效，同时保留 Combat 域完整的快照/反击/击杀 Hook。
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(false));
 
   entt::registry registry;
   systems::SpatialHashGrid grid(128, 128, 32.0f);
@@ -221,16 +223,7 @@ TEST_CASE("[Unit] Projectile - Static AoE Hitbox Multi-Hit Protection Across Upd
     CHECK(registry.get<HealthComponent>(enemies[i]).current == doctest::Approx(hpAfterFrame1[i]));
   }
 
-  DamageResolutionHooks defaultHooks;
-  defaultHooks.execute = [](entt::registry &reg, const DamageRequest &req,
-                            entt::entity target) {
-    return DamagePipeline::Execute(reg, req, target, true);
-  };
-  defaultHooks.calculateBatch = [](entt::registry &reg,
-                                   const DamageRequest &req) {
-    return DamagePipeline::CalculateBatchResults(reg, req);
-  };
-  RegisterDamageResolutionHooks(defaultHooks);
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(true));
 }
 
 } // namespace NoMoreDay

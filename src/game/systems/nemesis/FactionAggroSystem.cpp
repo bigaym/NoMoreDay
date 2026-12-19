@@ -1,3 +1,4 @@
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/systems/nemesis/FactionAggroSystem.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/PlayerState.hpp"

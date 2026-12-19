@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "doctest.h"
 #include "game/systems/item/StashSystem.hpp"
 #include "game/foundation/components/ItemComponent.hpp"

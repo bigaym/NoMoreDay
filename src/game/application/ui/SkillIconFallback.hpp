@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "game/application/ui/UiRuntimeTypes.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"

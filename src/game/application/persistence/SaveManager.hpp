@@ -1,11 +1,13 @@
 #pragma once
-#include "game/foundation/data/SaveData.hpp"
+#include "game/application/persistence/ProgressionSaveCodec.hpp"
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "game/systems/item/storage/ItemStorageService.hpp"
 #include <entt/entt.hpp>
+#include <nlohmann/json.hpp>
 #include <future>
 #include <string>
-#include <taskflow/taskflow.hpp>
+
+namespace tf { class Executor; }
 
 namespace NoMoreDay {
 
@@ -54,8 +56,12 @@ public:
   void restoreFromSnapshot(entt::registry &registry,
                            const CharacterSaveData &data);
 
-  static nlohmann::json BuildProgressionJson(const CharacterSaveData &charData);
-  static CharacterSaveData ParseProgressionJson(const nlohmann::json &progJson);
+  static nlohmann::json BuildProgressionJson(const CharacterSaveData &charData) {
+    return ProgressionSaveCodec::BuildProgressionJson(charData);
+  }
+  static CharacterSaveData ParseProgressionJson(const nlohmann::json &progJson) {
+    return ProgressionSaveCodec::ParseProgressionJson(progJson);
+  }
 
   // Global Save
   bool loadGlobal(entt::registry &registry);

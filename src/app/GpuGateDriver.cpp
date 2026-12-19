@@ -1,3 +1,7 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "app/GpuGateDriver.hpp"
 
 #include "engine/render/GameplayRenderHooks.hpp"

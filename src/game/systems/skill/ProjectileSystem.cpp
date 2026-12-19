@@ -1,8 +1,14 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/ProjectileSystem.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
+#include <taskflow/taskflow.hpp>
+#include <taskflow/algorithm/for_each.hpp>
 #include "core/logging/Logger.hpp"
 #include "game/systems/physics/PhysicsUtils.hpp"
 #include "engine/render/SIMDSpatialGrid.hpp" // Phase 4 Integration
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/lighting/LightManager.hpp"
 #include "game/foundation/components/AIComponent.hpp"
@@ -10,24 +16,28 @@
 #include "game/systems/world/LevelManager.hpp"
 #include "game/systems/world/MapSystem.hpp"
 #include "game/systems/skill/ProjectileConstants.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/HazardComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/vfx/VisualGhostComponent.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
-#include "game/systems/combat/DamagePipeline.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
-#include "game/systems/combat/damage/DamageInterceptors.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "raylib.h"
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 
@@ -65,14 +75,14 @@ void ApplyConfiguredAilment(entt::registry &registry, entt::entity target,
       registry.any_of<KilledTag>(target)) {
     return;
   }
-  systems::AilmentApplyRequest req;
+  AilmentApplyRequest req;
   req.ailment = static_cast<AilmentType>(ailmentType);
   req.source = source;
   req.magnitude = magnitude > 0.0f ? magnitude : 1.0f;
   req.duration = duration > 0.0f ? duration : 3.0f;
   req.stacks = static_cast<uint8_t>(std::min<int>(stacks, 255));
   req.source_skill_id = sourceSkillId;
-  (void)systems::AilmentApplier::Apply(registry, target, req);
+  (void)ResolveAilmentApply(registry, target, req);
 }
 } // namespace
 
@@ -996,7 +1006,7 @@ void ProjectileSystem::Update(entt::registry &registry,
     if (p != nullptr && p->payload_context)
       payload = &(*p->payload_context);
 
-    DamagePipeline::AttachSnapshotComponent(
+    ResolveAttachDamageSnapshot(
         registry, e, attacker, snap_skill_id, DamagePool{},
         Tag::Projectile | Tag::Hit, e, payload);
   }
@@ -1087,8 +1097,7 @@ void ProjectileSystem::Update(entt::registry &registry,
             // 先取旋转标记，避免 ResolveDamage 改动组件池后再读守方组件指针。
             const bool spin = ward->counter_spin;
             const DamageRequest counterRequest =
-                damage::ResolveSkill4CounterEffects(registry, target, act.instigator, *ward,
-                                                    true);
+                ResolveSkill4CounterEffects(registry, target, act.instigator, true);
             (void)ResolveDamage(registry, counterRequest, target);
 
             if (spin) {

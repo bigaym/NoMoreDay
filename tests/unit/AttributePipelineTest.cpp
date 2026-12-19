@@ -1,3 +1,5 @@
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
@@ -8,6 +10,7 @@
 #include "game/foundation/data/MapAffix.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "TestCommon.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

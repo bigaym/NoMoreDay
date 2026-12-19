@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 
 #include <cstdint>
 #include <type_traits>

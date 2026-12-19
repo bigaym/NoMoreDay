@@ -1,7 +1,9 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/contracts/CombatEvents.hpp"
+#include "game/foundation/contracts/AilmentContractTypes.hpp"
 #include "game/foundation/data/BladeMasteryRegistry.hpp"
 #include "game/foundation/data/StatusSkillIdsJson.hpp"
+#include "game/foundation/serialization/SkillTreeSerialization.hpp"
 #include "core/logging/Logger.hpp"
 #include <algorithm>
 #include <array>
@@ -16,11 +18,27 @@
 #include <sstream>
 #include <stdexcept>
 #include <string_view>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 
 namespace NoMoreDay {
 
 using json = nlohmann::json;
+
+struct SkillRegistry::SkillTreeStorage {
+  std::unordered_map<uint32_t, SkillTreeDefinition> trees;
+};
+
+SkillRegistry::SkillRegistry()
+    : skill_tree_storage_(std::make_unique<SkillTreeStorage>()) {}
+
+SkillRegistry::~SkillRegistry() = default;
+
+void SkillRegistry::RegisterSkillTree(const SkillTreeDefinition &tree) {
+  skill_tree_storage_->trees[tree.skill_id] = tree;
+}
 
 namespace {
 
@@ -681,7 +699,7 @@ void SkillRegistry::LoadFromJson(const std::string &path) {
   }
 
   skills_.clear();
-  skill_trees_.clear();
+  skill_tree_storage_->trees.clear();
   skill_contracts_.clear();
   for (const auto &item : j["skills"]) {
     SkillData data;
@@ -715,11 +733,11 @@ void SkillRegistry::LoadFromJson(const std::string &path) {
 
     skills_[data.id] = data;
 
-    RegisterSkillTreeAndContract(item, skills_, skill_trees_, skill_contracts_);
+    RegisterSkillTreeAndContract(item, skills_, skill_tree_storage_->trees, skill_contracts_);
   }
   if (const auto mastery_path = ResolveMasterySkillTreePath(path)) {
     const size_t mastery_count = LoadMasterySkillTrees(
-        *mastery_path, skills_, skill_trees_, skill_contracts_);
+        *mastery_path, skills_, skill_tree_storage_->trees, skill_contracts_);
     LOG_INFO("Loaded {} mastery specialization trees from {}", mastery_count,
              mastery_path->string());
   }
@@ -733,7 +751,7 @@ void SkillRegistry::LoadFromJson(const std::string &path) {
   }
 
   LOG_INFO("Loaded {} skills, {} trees and {} contracts from {}", skills_.size(),
-           skill_trees_.size(), skill_contracts_.size(), path);
+           skill_tree_storage_->trees.size(), skill_contracts_.size(), path);
   std::string resist_error;
   if (!ValidateBladeAscendantResistCoverage(skill_contracts_, &resist_error)) {
     LOG_ERROR("Blade Ascendant resist contract validation failed: {}",
@@ -1196,16 +1214,16 @@ const SkillData *SkillRegistry::GetSkill(uint32_t id) const {
 
 const SkillTreeDefinition *
 SkillRegistry::GetSkillTree(uint32_t skill_id) const {
-  auto it = skill_trees_.find(skill_id);
-  if (it != skill_trees_.end()) {
+  auto it = skill_tree_storage_->trees.find(skill_id);
+  if (it != skill_tree_storage_->trees.end()) {
     return &it->second;
   }
   return nullptr;
 }
 
 SkillTreeDefinition *SkillRegistry::GetMutableSkillTree(uint32_t skill_id) {
-  auto it = skill_trees_.find(skill_id);
-  if (it != skill_trees_.end()) {
+  auto it = skill_tree_storage_->trees.find(skill_id);
+  if (it != skill_tree_storage_->trees.end()) {
     return &it->second;
   }
   return nullptr;
@@ -1280,8 +1298,8 @@ bool SkillRegistry::ValidateSkillContract(uint32_t skill_id,
 }
 
 bool SkillRegistry::SaveSkillTreeLayout(uint32_t skill_id) {
-  auto treeIt = skill_trees_.find(skill_id);
-  if (treeIt == skill_trees_.end() || loaded_skills_path_.empty()) {
+  auto treeIt = skill_tree_storage_->trees.find(skill_id);
+  if (treeIt == skill_tree_storage_->trees.end() || loaded_skills_path_.empty()) {
     return false;
   }
 

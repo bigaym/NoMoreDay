@@ -1,17 +1,18 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file MindBlade.cpp
  * @brief 心剑 (ID 7) - 模块化持续引导激光交付实现
  */
-#include "MindBlade.hpp"
-#include "SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/MindBlade.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/generated/MindBladeSpecState.gen.hpp"
+#include "game/systems/skill/generated/MindBladeSpecState.gen.hpp"
 
 namespace NoMoreDay::skills {
 

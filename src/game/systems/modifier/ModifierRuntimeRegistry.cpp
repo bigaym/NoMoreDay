@@ -1,6 +1,7 @@
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 
 #include "core/logging/Logger.hpp"
+#include "game/contracts/ModifierWatchHooks.hpp"
 
 #include <algorithm>
 #include <cstring>
@@ -487,6 +488,38 @@ ModifierRuntimeRegistry::GetNodeWhitelist(const ModifierRuntimeFilter &filter) c
     return {};
   }
   return std::span<const uint32_t>(snapshot->index).subspan(offset, count);
+}
+
+namespace {
+
+// 在 Modifier 层内直接读取运行时二进制记录，供底层属性管道通过 Hook
+// 查询低血/满血条件的真实阈值。
+bool QueryModifierWatchDataFromRuntime(const uint32_t recordId,
+                                       ModifierWatchData &out) {
+  const ModifierRuntimeRegistry &registry = ModifierRuntimeRegistry::Get();
+  if (!registry.IsLoaded()) {
+    return false;
+  }
+  const ModifierRuntimeRecord *record = registry.FindRecordById(recordId);
+  if (record == nullptr) {
+    return false;
+  }
+  const ModifierRuntimeFilter *filter = registry.GetFilter(*record);
+  if (filter == nullptr) {
+    return false;
+  }
+  out.condition_flags = filter->condition_flags;
+  out.condition_threshold = filter->condition_threshold;
+  return true;
+}
+
+} // namespace
+
+void RegisterModifierRuntimeWatchHooks() {
+  if (!RegisterModifierWatchProvider(&QueryModifierWatchDataFromRuntime)) {
+    LOG_ERROR("[ModifierWatchHooks] Failed to register modifier runtime watch "
+              "provider.");
+  }
 }
 
 } // namespace NoMoreDay

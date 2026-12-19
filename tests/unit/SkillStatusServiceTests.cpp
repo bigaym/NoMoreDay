@@ -1,12 +1,16 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/components/TriggerSourceKind.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -16,7 +20,7 @@
 #include "game/systems/combat/damage/DamageInterceptors.hpp"
 #include "game/systems/skill/SkillStatusService.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <cstdint>
 #include <filesystem>

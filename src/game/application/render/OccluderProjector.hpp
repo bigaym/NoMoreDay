@@ -1,6 +1,8 @@
 #pragma once
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
 
 #include <entt/entt.hpp>
 #include <cstdint>

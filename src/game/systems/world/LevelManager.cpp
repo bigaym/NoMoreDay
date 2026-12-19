@@ -1,3 +1,6 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/systems/world/LevelManager.hpp"
 #include "core/logging/Logger.hpp"
 #include "engine/resource/ResourceManager.hpp"
@@ -9,8 +12,8 @@
 #include "game/foundation/data/MosaicData.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "game/foundation/components/WorldState.hpp"
-#include "game/systems/world/EnemyConstants.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/EnemyConstants.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include <algorithm>
 
 
@@ -126,21 +129,13 @@ void LevelManager::activateLevel(LevelData &&data) {
   cleanup(); // Clean old level (including GPU textures)
 
   m_mapSystem = std::move(data.map);
+  ++m_levelRevision;
   m_enemySystem = std::move(data.enemy);
   m_fogSystem = std::move(data.fog);
   m_currentBiome = NoMoreDay::BiomeRegistry::Get().GetBiome(data.biome).id;
   m_currentLevel = data.level;
   m_currentResonance = data.resonance;
   m_isMosaicLevel = data.isMosaic;
-
-  const auto &biomeConfig = NoMoreDay::BiomeRegistry::Get().GetBiome(data.biome);
-  if (biomeConfig.hasFeature(NoMoreDay::BiomeFeature::AirWall) &&
-      !biomeConfig.backgroundShader.empty()) {
-    m_airWallRenderer = std::make_unique<NoMoreDay::AirWallRenderer>();
-    m_airWallRenderer->Initialize(biomeConfig.backgroundShader);
-  } else {
-    m_airWallRenderer.reset();
-  }
 
   // GPU Initialization (Must be on Main Thread)
   if (m_fogSystem && m_resources) {
@@ -261,20 +256,11 @@ void LevelManager::update(float dt, entt::registry &registry,
 
 void LevelManager::render(const Camera2D &camera) {
   if (m_mapSystem) {
-    if (m_airWallRenderer) {
-      const auto &mapData = m_mapSystem->getMapData();
-      m_airWallRenderer->RenderBackground(camera, mapData.grid, mapData.width,
-                                          mapData.height, static_cast<float>(GetTime()));
-    }
     m_mapSystem->render(camera);
   }
 }
 
 void LevelManager::cleanup() {
-  if (m_airWallRenderer) {
-    m_airWallRenderer->Shutdown();
-    m_airWallRenderer.reset();
-  }
   m_mapSystem.reset();
   m_enemySystem.reset();
   m_fogSystem.reset();

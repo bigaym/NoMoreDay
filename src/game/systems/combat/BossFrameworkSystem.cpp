@@ -1,7 +1,8 @@
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/systems/combat/BossFrameworkSystem.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include <algorithm>
 #include <cmath>
 #include <vector>

@@ -1,6 +1,9 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 
 #include <cstddef>
 

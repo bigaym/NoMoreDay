@@ -4,8 +4,8 @@
 #include "engine/render/RenderConstants.hpp"
 #include "engine/render/core/RenderSyncContracts.hpp"
 #include "engine/resource/ResourceManager.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include "rlgl.h"
 #include <cmath>
 

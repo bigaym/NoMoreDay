@@ -2,19 +2,18 @@
 
 #include "core/logging/Logger.hpp"
 #include "core/utils/FmtBuffer.hpp"
-#include "engine/render/GPUData.hpp" // components::Colors::MAP_AFFIX_*
+#include "core/render/RenderTypes.hpp"
 #include "game/application/ui/UICommon.hpp"
 #include "game/application/ui/UiResourceIds.hpp"
 #include "game/application/ui/UIRenderer.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/data/AffixMapping.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
-#include "game/systems/world/EnemyConstants.hpp"
+#include "game/foundation/components/EnemyConstants.hpp"
 #include "game/systems/world/FogOfWarSystem.hpp"
 #include "game/systems/world/LevelManager.hpp"
 

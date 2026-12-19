@@ -1,6 +1,12 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
 #pragma once
 
 #include "TestCommon.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
@@ -8,11 +14,14 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BladeMasteryRegistry.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
@@ -21,7 +30,7 @@
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SummonSystem.hpp"
-#include "game/systems/skill/behaviors/MindBlade.hpp"
+#include "game/systems/skill/MindBlade.hpp"
 
 namespace NoMoreDay {
 

@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include "game/foundation/components/Progression.hpp"
 
 #include <array>
 #include <filesystem>

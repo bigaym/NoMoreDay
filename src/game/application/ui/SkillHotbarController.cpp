@@ -8,9 +8,7 @@
 #include "game/application/ui/UIRenderer.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 #include "raylib.h"
 

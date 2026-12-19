@@ -1,6 +1,6 @@
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/trail/GPUTrailRenderer.hpp"
 
 #include <cstddef>

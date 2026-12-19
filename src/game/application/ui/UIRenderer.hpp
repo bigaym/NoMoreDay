@@ -6,7 +6,7 @@
 #include "game/foundation/components/Buff.hpp"
 #include "game/application/ui/OverlayController.hpp"
 #include "game/application/ui/GameUiSnapshot.hpp"
-#include "engine/render/GPUData.hpp"
+#include "core/render/RenderTypes.hpp"
 
 namespace NoMoreDay {
 

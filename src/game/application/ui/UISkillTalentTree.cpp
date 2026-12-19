@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/application/ui/UISkillTalentTree.hpp"
 #include "game/application/ui/GameUiHost.hpp"
 #include "game/application/ui/UISystem.hpp"
@@ -21,6 +22,10 @@
 #include <algorithm>
 #include <unordered_set>
 #include <vector>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

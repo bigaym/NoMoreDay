@@ -1,6 +1,6 @@
 #include "doctest.h"
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/damage/DamageConversion.hpp"
 #include "game/systems/combat/damage/DamageTypes.hpp"

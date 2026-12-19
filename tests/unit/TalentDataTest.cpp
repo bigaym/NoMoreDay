@@ -1,4 +1,5 @@
 #include "doctest.h"
+#include <nlohmann/json.hpp>
 #include "game/foundation/data/TalentData.hpp"
 #include "game/foundation/data/TalentLoader.hpp"
 

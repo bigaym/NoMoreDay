@@ -1,16 +1,21 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 
-#include "game/application/persistence/SaveManager.hpp"
+#include <nlohmann/json.hpp>
+
+#include "game/application/persistence/ProgressionSaveCodec.hpp"
 #include "game/application/ui/GameUiSnapshot.hpp"
 #include "game/application/ui/GameUiSnapshotBuilder.hpp"
 #include "game/foundation/components/AuxSkillUnlockComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SaveData.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/SkillUnlockService.hpp"
@@ -285,19 +290,19 @@ TEST_CASE("[Integration] Stage5 Unlock - save v4 round-trip, optional field and 
         {"version", 4}}},
       {"unlocked_aux_skills", {1010, 1001, 1001, 999, 2001, 1004}}};
   const CharacterSaveData migrated =
-      SaveManager::ParseProgressionJson(legacy);
+      ProgressionSaveCodec::ParseProgressionJson(legacy);
   CHECK(migrated.header.version == CURRENT_CHARACTER_SAVE_VERSION);
   CHECK(CURRENT_CHARACTER_SAVE_VERSION == 4u);
   CHECK(migrated.unlocked_aux_skills ==
         std::vector<uint32_t>{1001u, 1004u, 1010u});
 
-  const nlohmann::json rewritten = SaveManager::BuildProgressionJson(migrated);
+  const nlohmann::json rewritten = ProgressionSaveCodec::BuildProgressionJson(migrated);
   CHECK(rewritten.at("header").at("version") == 4);
   CHECK(rewritten.at("unlocked_aux_skills") ==
         nlohmann::json({1001, 1004, 1010}));
 
   const CharacterSaveData reloaded =
-      SaveManager::ParseProgressionJson(rewritten);
+      ProgressionSaveCodec::ParseProgressionJson(rewritten);
   CHECK(reloaded.unlocked_aux_skills == migrated.unlocked_aux_skills);
 
   // DTO 直达路径同样排序去重并过滤非法 ID。
@@ -318,7 +323,7 @@ TEST_CASE("[Integration] Stage5 Unlock - save v4 round-trip, optional field and 
   nlohmann::json missingField = legacy;
   missingField.erase("unlocked_aux_skills");
   const CharacterSaveData migratedEmpty =
-      SaveManager::ParseProgressionJson(missingField);
+      ProgressionSaveCodec::ParseProgressionJson(missingField);
   CHECK(migratedEmpty.header.version == 4u);
   CHECK(migratedEmpty.unlocked_aux_skills.empty());
 

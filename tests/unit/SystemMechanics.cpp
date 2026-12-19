@@ -1,12 +1,24 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "TestCommon.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
+#include "game/foundation/components/Progression.hpp"
+#include "game/foundation/serialization/SkillProfileSerialization.hpp"
+#include "game/foundation/serialization/BladeMasterySerialization.hpp"
+#include "game/foundation/serialization/ProgressionSerialization.hpp"
+#include <nlohmann/json.hpp>
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
 
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/HeirloomComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"

@@ -4,6 +4,7 @@
 #include "game/foundation/data/SkillRegistry.hpp"
 
 #include <algorithm>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 namespace skill {

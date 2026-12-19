@@ -1,6 +1,6 @@
 #include "game/systems/item/SalvageSystem.hpp"
 #include "engine/audio/AudioSystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"

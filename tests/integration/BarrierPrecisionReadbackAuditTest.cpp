@@ -1,7 +1,6 @@
 #include "doctest.h"
 
 #include "engine/render/ComputeBuffer.hpp"
-#include "engine/render/GPUData.hpp"
 #include "engine/render/GPUFlowFieldSystem.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/PersistentBuffer.hpp"

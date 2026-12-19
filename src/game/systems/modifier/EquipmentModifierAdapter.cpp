@@ -1,10 +1,12 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/modifier/EquipmentModifierAdapter.hpp"
 
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"

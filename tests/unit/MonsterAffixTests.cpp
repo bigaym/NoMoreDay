@@ -1,9 +1,13 @@
-#include "TestCommon.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include "doctest.h"
 #include "game/systems/physics/SpatialGrid.hpp" // For SpatialHashGrid
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
 #include "game/foundation/components/EliteModifierComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp" // Added this include
 #include "game/contracts/CombatEvents.hpp"
@@ -13,6 +17,7 @@
 #include "game/systems/world/EnemySpawnSystem.hpp"
 
 #include <algorithm>
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 
 using namespace NoMoreDay;

@@ -1,6 +1,7 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 
 #include <array>

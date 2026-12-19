@@ -1,28 +1,35 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file RendingWave.cpp
  * @brief 裂空斩 (ID 2) - 模块化投射物波刃技能实现
  */
-#include "SkillBehaviorBase.hpp"
-#include "SkillBehaviorRegistry.hpp"
-#include "SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/generated/RendingWaveSpecState.gen.hpp"
+#include "game/systems/skill/generated/RendingWaveSpecState.gen.hpp"
 #include "raymath.h"
 #include <algorithm>
 #include <vector>
@@ -612,24 +619,24 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
     // 270 霜寒之刃: 命中 100% 寒冷，满血敌人强制冻结 1s
     const bool isCold = HasTag(element_tag, Tag::Cold) || specState.frostForm;
     if (isCold) {
-      systems::AilmentApplyRequest chillReq{
+      AilmentApplyRequest chillReq{
         .ailment = AilmentType::Chill,
         .source = actualAttacker,
         .magnitude = 20.0f * ailmentScale,
         .duration = 3.0f,
         .stacks = 1
       };
-      (void)systems::AilmentApplier::Apply(reg, victim, chillReq);
+      (void)ResolveAilmentApply(reg, victim, chillReq);
 
       const auto *vicStats = reg.try_get<CombatStats>(victim);
       if (vicStats && vicStats->health >= vicStats->max_health - 0.001f) {
-        systems::AilmentApplyRequest freezeReq{
+        AilmentApplyRequest freezeReq{
           .ailment = AilmentType::Freeze,
           .source = actualAttacker,
           .duration = mech.GetFloat(kSkillId, RendingWaveNodes::FrostForm, "freeze_duration", 1.0f),
           .stacks = 1
         };
-        (void)systems::AilmentApplier::Apply(reg, victim, freezeReq);
+        (void)ResolveAilmentApply(reg, victim, freezeReq);
       }
     }
 
@@ -673,14 +680,14 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
             req.additional_tags = Tag::Area | Tag::Hit | Tag::SecondaryHit;
             (void)ResolveDamage(reg, req, actualAttacker);
 
-            systems::AilmentApplyRequest coldReq{
+            AilmentApplyRequest coldReq{
               .ailment = AilmentType::Chill,
               .source = actualAttacker,
               .magnitude = 20.0f * ailmentScale,
               .duration = 3.0f,
               .stacks = 1
             };
-            (void)systems::AilmentApplier::Apply(reg, enemyEnt, coldReq);
+            (void)ResolveAilmentApply(reg, enemyEnt, coldReq);
           }
         }
       }
@@ -689,14 +696,14 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
     // 272 雷光: 暴击时感电
     const bool isLightning = HasTag(element_tag, Tag::Lightning) || specState.lightningForm;
     if (isLightning && is_crit) {
-      systems::AilmentApplyRequest shockReq{
+      AilmentApplyRequest shockReq{
         .ailment = AilmentType::Shock,
         .source = actualAttacker,
         .magnitude = 15.0f * ailmentScale,
         .duration = 4.0f,
         .stacks = 1
       };
-      (void)systems::AilmentApplier::Apply(reg, victim, shockReq);
+      (void)ResolveAilmentApply(reg, victim, shockReq);
     }
 
     // 273 感电传导: 命中感电目标连锁闪电
@@ -781,14 +788,14 @@ struct RendingWave : SkillBehaviorBase<RendingWave> {
             const auto &epos = enemyView.get<Position>(enemyEnt);
             float dist = Vector2Distance({vpos.x, vpos.y}, {epos.x, epos.y});
             if (dist <= spreadRadius) {
-              systems::AilmentApplyRequest spreadReq{
+              AilmentApplyRequest spreadReq{
                 .ailment = spreadAilment,
                 .source = actualAttacker,
                 .magnitude = (spreadAilment == AilmentType::Chill ? 20.0f : 15.0f) * 1.5f * ailmentScale,
                 .duration = 3.0f,
                 .stacks = 1
               };
-              (void)systems::AilmentApplier::Apply(reg, enemyEnt, spreadReq);
+              (void)ResolveAilmentApply(reg, enemyEnt, spreadReq);
               spreadCount++;
               if (spreadCount >= maxSpread) break;
             }

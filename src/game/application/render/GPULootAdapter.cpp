@@ -1,6 +1,8 @@
 #include "game/application/render/GPULootAdapter.hpp"
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 
 #include <cstdint>

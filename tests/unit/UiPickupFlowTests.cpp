@@ -8,7 +8,8 @@
 #include "game/application/ui/UISystem.hpp"
 
 #include "engine/resource/ResourceManager.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"

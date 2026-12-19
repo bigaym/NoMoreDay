@@ -1,9 +1,11 @@
 #include "game/systems/combat/ProgressionSystem.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include <cmath>
 #include <algorithm>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

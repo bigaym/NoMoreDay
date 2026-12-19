@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
@@ -5,16 +6,19 @@
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/contracts/CombatEvents.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorBase.hpp"
-#include "game/systems/skill/behaviors/BeamChannelShared.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashConstants.hpp"
-#include "game/systems/skill/behaviors/SwordArrayShared.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/foundation/components/skill/BeamChannelShared.hpp"
+#include "game/foundation/components/skill/SevenStarSlashConstants.hpp"
+#include "game/foundation/components/skill/SwordArrayShared.hpp"
 #include "game/systems/modifier/EquipmentModifierAdapter.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/modifier/SkillSpecModifierAdapter.hpp"
 #include <algorithm>
 #include <string_view>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

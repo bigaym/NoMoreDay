@@ -1,5 +1,4 @@
 #pragma once
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "game/foundation/components/MapFragmentComponent.hpp"
 #include <array>

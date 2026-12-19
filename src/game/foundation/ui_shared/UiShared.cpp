@@ -1,6 +1,6 @@
 #include "game/foundation/ui_shared/UiShared.hpp"
 
-#include "engine/render/GPUData.hpp" // components::Colors
+#include "core/render/RenderTypes.hpp" // components::Colors
 
 namespace NoMoreDay {
 

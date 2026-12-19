@@ -6,16 +6,20 @@
 //       仅验证交付层契约；数值来源字段由行为层/烘培层写入，本测试直接赋值。
 
 #include "TestCommon.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -25,8 +29,8 @@
 #include "game/systems/skill/BoomerangDeliverySystem.hpp"
 #include "game/systems/skill/ElementPathSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <string>
 

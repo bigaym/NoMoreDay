@@ -1,7 +1,6 @@
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/foundation/data/TalentLoader.hpp"
 #include "game/foundation/data/AstrolabeConstants.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "core/logging/Logger.hpp"
 
 namespace NoMoreDay {

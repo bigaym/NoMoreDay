@@ -5,7 +5,6 @@
 #include "game/application/ui/UiRuntime.hpp"
 #include "game/application/ui/UIRenderer.hpp"
 #include "game/application/ui/UISystem.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"

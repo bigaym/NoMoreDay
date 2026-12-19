@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/FactionComponent.hpp"

@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/components/TransformComponents.hpp"
 
 #include <entt/entt.hpp>
 #include <vector>

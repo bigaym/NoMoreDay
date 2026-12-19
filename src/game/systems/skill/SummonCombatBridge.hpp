@@ -1,8 +1,8 @@
 #pragma once
 
 #include "game/systems/physics/SpatialGrid.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include <entt/entt.hpp>
 #include <raylib.h>
 

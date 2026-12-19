@@ -1,13 +1,13 @@
 #pragma once
+#include "game/foundation/components/StatModifiers.hpp"
 #include "core/utils/HashUtils.hpp"
 #include "game/foundation/components/ItemStats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/systems/item/LootTable.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
 #include <entt/entt.hpp>
-#include <nlohmann/json.hpp>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -27,12 +27,6 @@ enum class ItemType {
 };
 
 // 为枚举提供简单的序列化支持 (转为底层整数)
-inline void to_json(nlohmann::json &j, const ItemType &e) {
-  j = static_cast<uint8_t>(e);
-}
-inline void from_json(const nlohmann::json &j, ItemType &e) {
-  e = static_cast<ItemType>(j.get<uint8_t>());
-}
 
 enum class WeaponSubtype : uint8_t {
   None = 0,
@@ -68,12 +62,6 @@ enum class EquipmentSlot {
 };
 
 // 为枚举提供简单的序列化支持 (转为底层整数)
-inline void to_json(nlohmann::json &j, const EquipmentSlot &e) {
-  j = static_cast<uint8_t>(e);
-}
-inline void from_json(const nlohmann::json &j, EquipmentSlot &e) {
-  e = static_cast<EquipmentSlot>(j.get<uint8_t>());
-}
 
 // 物品稀有度枚举
 enum class Rarity {
@@ -89,12 +77,6 @@ enum class Rarity {
 };
 
 // 为枚举提供简单的序列化支持 (转为底层整数)
-inline void to_json(nlohmann::json &j, const Rarity &e) {
-  j = static_cast<uint8_t>(e);
-}
-inline void from_json(const nlohmann::json &j, Rarity &e) {
-  e = static_cast<Rarity>(j.get<uint8_t>());
-}
 
 // --- 稀有度字符串解析/格式化的单一来源 (大小写不敏感) ---
 // 取代 LootFilter 与 MaterialRegistry 各自维护的 Rarity 字符串表。
@@ -147,21 +129,6 @@ struct SetBonus {
   std::vector<NoMoreDay::Affix> bonuses; // 奖励的词缀列表
   std::vector<uint32_t> status_skill_ids; // 可选：套装激活时授予的状态技能 ID 列表
 };
-
-inline void to_json(nlohmann::json &j, const SetBonus &s) {
-  j = nlohmann::json{{"requiredCount", s.requiredCount}, {"bonuses", s.bonuses}};
-  WriteStatusSkillIdsField(j, s.status_skill_ids);
-}
-
-inline void from_json(const nlohmann::json &j, SetBonus &s) {
-  j.at("requiredCount").get_to(s.requiredCount);
-  if (j.contains("bonuses")) {
-    j.at("bonuses").get_to(s.bonuses);
-  } else {
-    s.bonuses.clear();
-  }
-  s.status_skill_ids = ParseStatusSkillIdsField(j, "SetBonus");
-}
 
 // 标记实体为物品的组件
 struct ItemComponent {
@@ -225,100 +192,6 @@ struct ItemComponent {
 };
 
 // 避免在 JSON 中存储哈希值，反序列化时自动计算
-inline void to_json(nlohmann::json &j, const ItemComponent &i) {
-  j = nlohmann::json{{"id", i.id},
-                     {"baseId", i.baseId},
-                     {"name", i.name},
-                     {"type", i.type},
-                     {"slot", i.slot},
-                     {"rarity", i.rarity},
-                     {"itemLevel", i.itemLevel}, // 物品等级
-                     {"quantity", i.quantity},
-                     {"maxStack", i.maxStack},
-                     {"value", i.value},
-                     {"attack", i.attack},
-                     {"defense", i.defense},
-                     {"bagCapacity", i.bagCapacity},
-                     {"isTwoHanded", i.isTwoHanded},
-                     {"weaponSubtype", static_cast<uint8_t>(i.weaponSubtype)},
-                     {"catalystKind", static_cast<uint8_t>(i.catalystKind)},
-                     {"setName", i.setName},
-                     {"setBonuses", i.setBonuses},
-                     {"forgingPotential", i.forgingPotential},
-                     {"legendaryPotential", i.legendaryPotential},
-                     {"implicits", i.implicits},
-                     {"affixes", i.affixes},
-                     {"conversions", i.conversions},
-                     {"damage_modifiers", i.damage_modifiers},
-                     {"skill_modifiers", i.skill_modifiers},
-                     {"socketCount", i.socketCount},
-                     {"sockets", i.sockets},
-                     {"textureId", i.textureId},
-                     {"activeRunewordId", i.activeRunewordId},
-                     {"granted_active_skill_id", i.granted_active_skill_id},
-                     {"description", i.description},
-                     {"isLocked", i.isLocked}};
-}
-
-inline void from_json(const nlohmann::json &j, ItemComponent &i) {
-  j.at("id").get_to(i.id);
-  if (j.contains("baseId")) {
-    j.at("baseId").get_to(i.baseId);
-  } else {
-    i.baseId = 0; // 旧存档无 baseId 字段
-  }
-  j.at("name").get_to(i.name);
-  j.at("type").get_to(i.type);
-  j.at("slot").get_to(i.slot);
-  j.at("rarity").get_to(i.rarity);
-  if (j.contains("itemLevel")) {
-    j.at("itemLevel").get_to(i.itemLevel);
-  } else {
-    i.itemLevel = 1;
-  }
-  j.at("quantity").get_to(i.quantity);
-  j.at("maxStack").get_to(i.maxStack);
-  j.at("value").get_to(i.value);
-  j.at("attack").get_to(i.attack);
-  j.at("defense").get_to(i.defense);
-  j.at("bagCapacity").get_to(i.bagCapacity);
-  j.at("isTwoHanded").get_to(i.isTwoHanded);
-  if (j.contains("weaponSubtype")) {
-    i.weaponSubtype =
-        static_cast<WeaponSubtype>(j.at("weaponSubtype").get<uint8_t>());
-  }
-  if (j.contains("catalystKind")) {
-    i.catalystKind =
-        static_cast<CatalystKind>(j.at("catalystKind").get<uint8_t>());
-  } else {
-    i.catalystKind = CatalystKind::None; // 旧存档无催化剂字段
-  }
-  j.at("setName").get_to(i.setName);
-  j.at("setBonuses").get_to(i.setBonuses);
-  j.at("forgingPotential").get_to(i.forgingPotential);
-  j.at("legendaryPotential").get_to(i.legendaryPotential);
-  j.at("implicits").get_to(i.implicits);
-  j.at("affixes").get_to(i.affixes);
-  j.at("conversions").get_to(i.conversions);
-  j.at("damage_modifiers").get_to(i.damage_modifiers);
-  if (j.contains("skill_modifiers")) {
-    j.at("skill_modifiers").get_to(i.skill_modifiers);
-  }
-  j.at("socketCount").get_to(i.socketCount);
-  j.at("sockets").get_to(i.sockets);
-  j.at("textureId").get_to(i.textureId);
-  j.at("activeRunewordId").get_to(i.activeRunewordId);
-  i.granted_active_skill_id =
-      j.value("granted_active_skill_id", INVALID_SKILL_ID);
-  j.at("description").get_to(i.description);
-  if (j.contains("isLocked"))
-    j.at("isLocked").get_to(i.isLocked);
-
-  // 自动计算哈希
-  if (!i.setName.empty()) {
-    i.setNameHash = NoMoreDay::utils::Hash(i.setName);
-  }
-}
 
 /**
  * @brief 判定物品是否为传奇核心催化剂。

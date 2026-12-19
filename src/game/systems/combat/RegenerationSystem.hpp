@@ -1,9 +1,11 @@
 #pragma once
 
 #include <entt/entt.hpp>
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp" // PhantomTranceComponent / IsDeathSealActive
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+// PhantomTranceComponent / IsDeathSealActive
 #include "core/logging/Logger.hpp"
 
 namespace NoMoreDay {

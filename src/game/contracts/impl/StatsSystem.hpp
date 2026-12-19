@@ -1,5 +1,6 @@
 #pragma once
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include <entt/entity/registry.hpp>
 #include <unordered_map>

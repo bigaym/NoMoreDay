@@ -1,6 +1,5 @@
 #pragma once
 #include "raylib.h"
-#include <nlohmann/json.hpp>
 
 namespace NoMoreDay::components {
 
@@ -14,9 +13,5 @@ struct SwordIntentVisual {
   Color auraColor = {100, 200, 255, 255};
   bool showAura = true;
 };
-
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(SwordIntentVisual, currentLevel, thresholdTier,
-                                   intensity, pulseSpeed, critFeedbackPulse,
-                                   showAura)
 
 } // namespace NoMoreDay::components

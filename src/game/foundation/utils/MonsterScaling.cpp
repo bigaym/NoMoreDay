@@ -1,7 +1,6 @@
 #include "game/foundation/utils/MonsterScaling.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/Combat.hpp" // For ARMOR_BASE
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include <cmath>
 #include <algorithm>
 

@@ -1,5 +1,5 @@
 #pragma once
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 #include <string>
 #include <entt/entt.hpp>

@@ -1,9 +1,10 @@
 #include "game/systems/item/LootFilter.hpp"
 #include "game/foundation/components/ItemStats.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
+#include <algorithm>
 #include <fstream>
 #include <iostream>
-#include <algorithm>
+#include <nlohmann/json.hpp>
 
 namespace NoMoreDay {
 

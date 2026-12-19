@@ -1,9 +1,11 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 
 #include <taskflow/taskflow.hpp>

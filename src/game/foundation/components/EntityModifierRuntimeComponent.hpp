@@ -1,7 +1,7 @@
 #pragma once
 
 #include "core/logging/Logger.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 
 #include <algorithm>
 #include <array>

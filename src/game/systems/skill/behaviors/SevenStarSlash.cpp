@@ -1,21 +1,28 @@
-#include "game/systems/skill/behaviors/SkillBehaviorBase.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
 
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
 #include <vector>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay::skills {
 

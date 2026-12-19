@@ -9,10 +9,10 @@
 //       技能/槽位筛选与未知节点忽略。施法行为测试见 SkillBehaviorGuardTests /
 //       SkillBehaviors / SevenStarSlashNodes.cpp。
 
-#include "TestCommon.hpp"
+#include "doctest.h"
 
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
 
 #include <array>
 #include <cstdint>

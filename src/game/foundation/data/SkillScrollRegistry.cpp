@@ -1,7 +1,7 @@
 #include "game/foundation/data/SkillScrollRegistry.hpp"
 
 #include "core/logging/Logger.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 #include <filesystem>
 #include <fstream>

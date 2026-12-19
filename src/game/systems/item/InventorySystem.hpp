@@ -2,7 +2,7 @@
 #include <entt/entt.hpp>
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "core/logging/Logger.hpp"
 #include <algorithm>
 

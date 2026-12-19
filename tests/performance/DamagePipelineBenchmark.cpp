@@ -1,16 +1,19 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "BenchmarkUtils.hpp"
 #include "TestCommon.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 #include <array>
 #include <string>
 #include <taskflow/taskflow.hpp>
 #include <vector>
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay::tests {
 namespace {

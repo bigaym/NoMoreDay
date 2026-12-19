@@ -12,6 +12,7 @@
 #include <vector>
 
 #include <nlohmann/json.hpp>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 namespace {
 

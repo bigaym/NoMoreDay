@@ -2,25 +2,34 @@
 #include "core/logging/Logger.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "game/contracts/CombatEvents.hpp"
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/SkillManaSpend.hpp"
-#include "game/systems/skill/behaviors/BeamChannelShared.hpp"
-#include "engine/render/GPUData.hpp"
+#include "game/foundation/components/skill/BeamChannelShared.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
+#include "engine/render/RenderSkillEffectTypes.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
 #include "engine/render/RenderSystem.hpp"
@@ -92,7 +101,7 @@ bool HasAilment(entt::registry &registry, entt::entity e, AilmentType type) {
   if (!fx) return false;
   for (const auto &eff : fx->effects) {
     AilmentType parsed = AilmentType::None;
-    if (systems::AilmentAdapter::IsManagedAilmentId(eff.id, &parsed) && parsed == type) {
+    if (IsManagedAilmentId(eff.id, &parsed) && parsed == type) {
       return true;
     }
   }
@@ -102,13 +111,13 @@ bool HasAilment(entt::registry &registry, entt::entity e, AilmentType type) {
 void ApplyAilmentTo(entt::registry &registry, entt::entity victim,
                     entt::entity source, AilmentType type, float magnitude,
                     float duration, uint8_t stacks) {
-  systems::AilmentApplyRequest req{};
+  AilmentApplyRequest req{};
   req.ailment = type;
   req.source = source;
   req.magnitude = magnitude;
   req.duration = duration;
   req.stacks = stacks;
-  (void)systems::AilmentApplier::Apply(registry, victim, req);
+  (void)ResolveAilmentApply(registry, victim, req);
 }
 
 // 751 空间粉碎：叠加护甲击碎；达到高层阈值后附加「护甲效率降低」深层减益
@@ -1375,7 +1384,7 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
             (void)ResolveDamage(registry, req, e);
             if (beamAilmentType != 0 && beamAilmentStacks > 0 &&
                 registry.valid(e) && !registry.any_of<KilledTag>(e)) {
-              systems::AilmentApplyRequest applyReq;
+              AilmentApplyRequest applyReq;
               applyReq.ailment = static_cast<AilmentType>(beamAilmentType);
               applyReq.source = entity;
               applyReq.magnitude = beamAilmentMagnitude > 0.0f
@@ -1387,7 +1396,7 @@ void BeamChannelDeliverySystem::Update(entt::registry &registry,
               applyReq.stacks = static_cast<uint8_t>(
                   std::min<int>(beamAilmentStacks, 255));
               applyReq.source_skill_id = static_cast<int>(beamSkillId);
-              (void)systems::AilmentApplier::Apply(registry, e, applyReq);
+              (void)ResolveAilmentApply(registry, e, applyReq);
             }
             if (beamOnHitSkillId != 0 && beamTriggerDepth < kMaxBeamTriggerDepth &&
                 registry.valid(e) && !registry.any_of<KilledTag>(e) &&

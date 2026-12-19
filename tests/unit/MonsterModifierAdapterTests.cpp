@@ -1,6 +1,7 @@
 #include "TestCommon.hpp"
+#include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/modifier/MonsterModifierAdapter.hpp"

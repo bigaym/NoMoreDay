@@ -7,6 +7,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 using NoMoreDay::SkillTreeUI;
 

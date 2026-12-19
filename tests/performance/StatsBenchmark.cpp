@@ -1,8 +1,10 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "doctest.h"
 #include "game/contracts/impl/StatsSystem.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/Buff.hpp"

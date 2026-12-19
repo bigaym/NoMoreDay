@@ -1,5 +1,8 @@
+#include "game/foundation/serialization/SkillProfileSerialization.hpp"
 #pragma once
-#include "TestCommon.hpp"
+#include "doctest.h"
+#include "game/systems/item/ItemFactory.hpp"
+#include <nlohmann/json.hpp>
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/GameUiHost.hpp"
 #include "game/application/ui/GameUiCommandHandler.hpp"
@@ -16,15 +19,16 @@
 #include "game/application/ui/UISkillHub.hpp"
 #include "game/application/ui/UISkillTalentTree.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/BladeMasteryRegistry.hpp"
 #include "game/foundation/components/vfx/SwordIntentVisualComponent.hpp"
 #include "game/application/ui/MonsterHealthBarSystem.hpp"
 #include "game/systems/vfx/SwordIntentVisualSystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/application/ui/PlayerHUD.hpp"
 #include "game/application/ui/SwordIntentWidget.hpp"
@@ -34,6 +38,10 @@
 #include <sstream>
 #include <entt/entt.hpp>
 #include <raylib.h>
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 
 namespace NoMoreDay {
 

@@ -1,4 +1,4 @@
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "game/foundation/components/Buff.hpp"
 
 namespace NoMoreDay {

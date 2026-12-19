@@ -1,13 +1,14 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 
 #include "core/logging/Logger.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 
 #include <algorithm>
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay::systems {
 

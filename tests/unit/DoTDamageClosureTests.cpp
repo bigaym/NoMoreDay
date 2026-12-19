@@ -1,9 +1,12 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "TestCommon.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 #include "game/systems/combat/EffectSystem.hpp"

@@ -1,6 +1,6 @@
 #include "game/systems/skill/SkillProfileResolve.hpp"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 

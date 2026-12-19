@@ -19,6 +19,7 @@
 #include <cmath>
 #include <algorithm>
 #include <cstring>
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 namespace NoMoreDay {
 

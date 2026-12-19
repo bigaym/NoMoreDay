@@ -1,6 +1,5 @@
 #pragma once
-#include "engine/render/GPUData.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 #include <entt/entt.hpp>
 #include <memory_resource>
 #include <vector>
@@ -19,10 +18,6 @@ class AttributePipeline {
 public:
   // 计算入口
   static void Calculate(entt::registry &registry, entt::entity entity);
-
-  // Convert CombatStats to GPUVisualStats for rendering
-  static void ToGPU(const CombatStats &src,
-                    NoMoreDay::components::GPUVisualStats &dst);
 
   // Helpers
   // (None currently)

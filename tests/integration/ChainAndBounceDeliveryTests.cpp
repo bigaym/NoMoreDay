@@ -1,11 +1,14 @@
 #include "TestCommon.hpp"
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
+#include "game/contracts/CombatHooks.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
@@ -17,6 +20,8 @@
 #include <cstdint>
 #include <type_traits>
 #include <vector>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 
 namespace NoMoreDay {
 
@@ -35,7 +40,7 @@ ChainDamageProbe g_chainProbe;
 void InstallChainProbeHooks() {
   g_chainProbe.targets.clear();
   g_chainProbe.effectiveness.clear();
-  DamageResolutionHooks hooks;
+  DamageResolutionHooks hooks = MakeCombatDamageResolutionHooks(false);
   hooks.execute = [](entt::registry &reg, const DamageRequest &req,
                      entt::entity target) {
     if (req.skill_id == kChainTestSkillId) {

@@ -1,7 +1,8 @@
 #include "BenchmarkUtils.hpp"
-#include "TestCommon.hpp"
+#include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 #include "engine/render/particle/ForceFieldManager.hpp"

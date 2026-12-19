@@ -1,8 +1,11 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
-#include "game/foundation/SharedContext.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/systems/physics/PhysicsUtils.hpp"
-#include "game/application/scene/SceneManager.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp" // 992 附魔刷新时长
 #include "engine/render/CoordSystem.hpp"
@@ -14,14 +17,17 @@
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/SceneContext.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
-#include "game/systems/combat/HealthEdgeEvents.hpp"
+#include "game/contracts/impl/HealthEdgeEvents.hpp"
 #include "game/systems/combat/AilmentEngine.hpp" // AilmentAdapter (992 击杀刷新附魔)
 #include "game/systems/combat/EffectSystem.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"
@@ -878,17 +884,13 @@ bool CombatSystem::ApplyDamage(entt::registry &registry, entt::entity target,
         playerStats->deathCount++;
       }
 
-      if (registry.ctx().contains<NoMoreDay::SharedContext *>()) {
-        NoMoreDay::SharedContext *ctx =
-            registry.ctx().get<NoMoreDay::SharedContext *>();
-        if (ctx && ctx->sceneManager) {
-          ctx->sceneManager->ClearOriginInfo();
-          // Default entrance: the legacy "player_death_return" string was never
-          // branched on in SceneManager, so it maps to the Start entrance.
-          ctx->sceneManager->RequestTransition(NoMoreDay::BiomeID::Town, 1,
-                                               EntranceId::Start);
-        }
-      }
+      // 写入死亡回城请求，由应用层消费场景切换并清除旧返回点
+      NoMoreDay::PendingSceneTransition request;
+      request.targetBiome = NoMoreDay::BiomeID::Town;
+      request.targetLevel = 1;
+      request.targetEntranceId = EntranceId::Start;
+      request.clearOrigin = true;
+      registry.emplace_or_replace<NoMoreDay::PendingSceneTransition>(target, request);
 
       LOG_INFO("Player {} died and was returned to town with full HP/MP.",
                static_cast<uint32_t>(target));

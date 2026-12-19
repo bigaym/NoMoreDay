@@ -3,10 +3,10 @@
 #include "game/application/ui/TooltipController.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UiDrawList.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 
 #include <algorithm>
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 namespace NoMoreDay::ui {
 

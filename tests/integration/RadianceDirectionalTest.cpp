@@ -21,7 +21,7 @@
 
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 #include "engine/render/graph/RenderContext.hpp"
@@ -244,6 +244,7 @@ TEST_CASE("[Integration] T3.5 GI composite - cosine-weighted directional aggrega
     context.resources = &resources;
     context.qualityManager = &qm;
     context.camera = &camera;
+    context.particleEmissionView = &NoMoreDay::systems::GPUParticleSystem::Get();
     context.hdrSceneBuffer = hdr;
     context.giRadianceTexture = atlas.texture;
     context.giRadianceWidth = atlas.width;
@@ -370,6 +371,7 @@ TEST_CASE("[Integration] T3.5 RC - Low/Medium 1-sector fallback (rays per probe 
     context.resources = &resources;
     context.qualityManager = &qm;
     context.camera = &camera;
+    context.particleEmissionView = &NoMoreDay::systems::GPUParticleSystem::Get();
     context.hdrSceneBuffer = hdr;
     context.giDistanceFieldTexture = distanceField;
 

@@ -7,9 +7,9 @@
 #include "game/application/ui/UiResourceIds.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "core/utils/FmtBuffer.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "raylib.h"
 
 #include <algorithm>

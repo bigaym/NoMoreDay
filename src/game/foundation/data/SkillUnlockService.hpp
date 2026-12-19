@@ -3,7 +3,7 @@
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include <algorithm>
 #include <array>

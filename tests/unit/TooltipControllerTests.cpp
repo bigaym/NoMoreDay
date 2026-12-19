@@ -2,8 +2,7 @@
 
 #include "game/application/ui/TooltipController.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 #include <fstream>
 #include <iterator>

@@ -1,13 +1,17 @@
 #include "TestCommon.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include "game/foundation/SharedContext.hpp"
 #include "game/foundation/SkillFrameworkConfig.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/ActiveMechanismComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/serialization/PlayerSerialization.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 
 struct SpeedZoneComponent {
   Position center = {};

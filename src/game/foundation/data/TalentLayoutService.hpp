@@ -1,6 +1,5 @@
 #pragma once
 #include "game/foundation/data/TalentData.hpp"
-#include "game/foundation/components/Common.hpp"
 
 namespace NoMoreDay {
 

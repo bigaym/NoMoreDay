@@ -2,23 +2,27 @@
 
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
-#include "game/systems/combat/damage/DamageSnapshot.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
+#include "game/foundation/components/DamageSnapshot.hpp"
 #include "game/systems/skill/ElementPathSystem.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/StunApplication.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
@@ -33,6 +37,7 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 namespace NoMoreDay {
 namespace {

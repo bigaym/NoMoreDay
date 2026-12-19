@@ -1,6 +1,7 @@
 #include "game/application/render/OccluderProjector.hpp"
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/ShadowCasterComponent.hpp"
 
 #include <algorithm>

@@ -1,19 +1,25 @@
+#include "game/foundation/data/TagRegistry.hpp"
 // 技能7 心剑·无影 — 专项功能测试（审查整改回归）
 // 覆盖：C3 OnCast 生命周期、C2/M8 转质、M2/M3 tick 伤害范围、H9 持续扣蓝/空蓝打断、
 //       M9 松开收尾、711 碎空爆、775 TypeE 抗性上限压制、H6 714 触发规则、契约矩阵烟雾。
 // 说明：仅可观测行为断言，不改动 src/assets；每用例独立重置全局单例，避免跨用例污染。
 
 #include "TestCommon.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
+#include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/HazardComponents.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -29,7 +35,7 @@
 #include "game/systems/skill/ProcEngine.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 namespace NoMoreDay {
 namespace {

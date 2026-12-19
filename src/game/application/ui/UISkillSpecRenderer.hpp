@@ -1,6 +1,8 @@
 #pragma once
 #include "raylib.h"
 #include <unordered_set>
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

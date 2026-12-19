@@ -1,18 +1,20 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/EntityModifierRuntimeComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
 #include "core/logging/Logger.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 
 #include <algorithm>
 #include <array>

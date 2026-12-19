@@ -1,7 +1,8 @@
 #include "game/application/ui/GameUiCommandHandler.hpp"
 #include "game/application/ui/GameUiCommandHandlerInternal.hpp"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/SkillUnlockService.hpp"
 #include "game/foundation/data/BladeMasteryData.hpp"

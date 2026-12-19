@@ -1,4 +1,6 @@
 #include "game/systems/skill/BehaviorInjectionRegistry.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include <spdlog/spdlog.h>
 

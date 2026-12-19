@@ -1,9 +1,11 @@
 #include "game/application/scene/SceneManager.hpp"
+#include "game/foundation/components/SceneContext.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/systems/world/TilemapCollisionSystem.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/data/BiomeRegistry.hpp"
@@ -17,7 +19,20 @@
 namespace NoMoreDay {
 
 SceneManager::SceneManager(LevelManager &levelManager, entt::registry &registry)
-    : m_levelManager(levelManager), m_registry(registry) {}
+    : m_levelManager(levelManager), m_registry(registry) {
+  SyncActiveSceneContext();
+}
+
+void SceneManager::SyncActiveSceneContext() {
+  if (!m_registry.ctx().contains<ActiveSceneContext>()) {
+    m_registry.ctx().emplace<ActiveSceneContext>();
+  }
+  auto &ctx = m_registry.ctx().get<ActiveSceneContext>();
+  ctx.currentBiome = m_currentBiome;
+  ctx.currentBiomeKey = m_currentBiomeKey;
+  ctx.currentLevel = m_currentLevel;
+  ctx.isTransitioning = m_isTransitioning;
+}
 
 SceneManager::~SceneManager() {
   // 确保异步加载任务在销毁前完成，避免悬垂指针
@@ -41,6 +56,7 @@ void SceneManager::RequestTransition(BiomeID biome, int level,
   m_isTransitioning = true;
   m_state = State::FADE_OUT;
   m_fadeAlpha = 0.0f;
+  SyncActiveSceneContext();
 
   LOG_INFO("Transition requested to Biome: {} ({}), Level: {}",
            m_targetBiomeKey, (int)biome, level);
@@ -59,6 +75,7 @@ void SceneManager::RequestTransition(const std::string &biome, int level,
   m_isTransitioning = true;
   m_state = State::FADE_OUT;
   m_fadeAlpha = 0.0f;
+  SyncActiveSceneContext();
 
   LOG_INFO("Transition requested to Biome: {}, Level: {}", biome, level);
 }
@@ -85,6 +102,7 @@ void SceneManager::RequestMosaicTransition(
   m_isTransitioning = true;
   m_state = State::FADE_OUT;
   m_fadeAlpha = 0.0f;
+  SyncActiveSceneContext();
 
   LOG_INFO("Mosaic transition requested to Biome: {}", m_targetBiomeKey);
 }
@@ -228,6 +246,7 @@ void SceneManager::Update(float dt) {
       m_fadeAlpha = 0.0f;
       m_isTransitioning = false;
       m_state = State::IDLE;
+      SyncActiveSceneContext();
       LOG_INFO("Transition completed");
     }
     break;
@@ -245,6 +264,7 @@ void SceneManager::ApplyLoadedLevel() {
   m_currentBiome = m_targetBiome;
   m_currentBiomeKey = m_targetBiomeKey;
   m_currentLevel = m_targetLevel;
+  SyncActiveSceneContext();
 
   // Reset kills if moving to a new combat level (not town)
   if (m_targetBiome != NoMoreDay::BiomeID::Town) {

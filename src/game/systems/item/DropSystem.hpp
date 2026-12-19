@@ -7,7 +7,6 @@
 #include <string>
 #include <vector>
 #include "raylib.h"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 
 namespace NoMoreDay {

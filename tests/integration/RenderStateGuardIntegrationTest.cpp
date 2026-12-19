@@ -1,4 +1,4 @@
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "doctest.h"
 #include "engine/render/core/ScopedGLState.hpp"
 #include "rlgl.h"

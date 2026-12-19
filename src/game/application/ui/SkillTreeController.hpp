@@ -3,7 +3,7 @@
 #include "game/application/ui/UISkillHub.hpp"
 #include "game/application/ui/UISkillTalentTree.hpp"
 #include "game/application/ui/UiRuntime.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 #include <cstdint>
 

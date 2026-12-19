@@ -1,33 +1,40 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file FlowingThrust.cpp
  * @brief 流云刺 (ID 1) - 模块化突进穿透技能实现
  */
-#include "SkillBehaviorBase.hpp"
-#include "SkillBehaviorRegistry.hpp"
-#include "SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/contracts/DamageResolutionHooks.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/FlowingThrustComponents.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
-#include "game/systems/combat/DamagePipeline.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/FlowingThrust.hpp"
-#include "game/systems/skill/behaviors/generated/FlowingThrustSpecState.gen.hpp"
+#include "game/systems/skill/FlowingThrust.hpp"
+#include "game/systems/skill/generated/FlowingThrustSpecState.gen.hpp"
 #include "raylib.h"
 #include "raymath.h"
 #include <algorithm>
 #include <cmath>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 
 namespace NoMoreDay::skills {
 
@@ -42,7 +49,7 @@ namespace {
 // Slow 异常契约（ailment_contracts.json）只承载身份，不产生 tick 伤害。
 void ApplyFrostSlowDebuff(entt::registry &registry, entt::entity target,
                           float slowMagnitude, float duration) {
-  auto slow = systems::AilmentAdapter::BuildMoveSpeedDebuff(
+  auto slow = BuildAilmentMoveSpeedDebuff(
       AilmentType::Slow, "FrostSlow", "Frost Slow", "", BuffKind::Slow,
       slowMagnitude, duration);
   registry.get_or_emplace<ActiveEffectsComponent>(target).AddOrRefresh(slow);
@@ -451,7 +458,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
               burstReq.additional_tags =
                   Tag::Physical | Tag::DamageOverTime | Tag::SecondaryHit;
               burstReq.skip_mitigation = true;
-              (void)DamagePipeline::Execute(reg, burstReq, actualAttacker, true);
+              (void)ResolveDamage(reg, burstReq, actualAttacker);
             }
           }
         }
@@ -460,7 +467,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
 
     // 151 重创: 命中 25%...100% 几率造成流血
     if (deepWoundsPoints > 0 && GetRandomValue(1, 100) <= 25 * deepWoundsPoints) {
-      systems::AilmentApplyRequest req{
+      AilmentApplyRequest req{
         .ailment = AilmentType::Bleed,
         .source = actualAttacker,
         .magnitude = 10.0f,
@@ -468,7 +475,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
         .stacks = 1,
         .source_skill_id = 1
       };
-      (void)systems::AilmentApplier::Apply(reg, victim, req);
+      (void)ResolveAilmentApply(reg, victim, req);
       victimHasBleed = true;
     }
 
@@ -512,7 +519,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
     // 4. 元素异常
     if (HasTag(element_tag, Tag::Fire)) {
       // 170 劫火: 点燃（复用现有点燃机制，数值统一走 skill_mechanics.json 170 节点）
-      systems::AilmentApplyRequest req{
+      AilmentApplyRequest req{
         .ailment = AilmentType::Ignite,
         .source = actualAttacker,
         .magnitude = mech.GetFloat(kSkillId, FlowingThrustNodes::Hellfire, "ignite_magnitude", 15.0f),
@@ -520,7 +527,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
         .stacks = 1,
         .source_skill_id = 1
       };
-      (void)systems::AilmentApplier::Apply(reg, victim, req);
+      (void)ResolveAilmentApply(reg, victim, req);
       victimHasFire = true;
     }
     if (HasTag(element_tag, Tag::Cold)) {
@@ -538,8 +545,8 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
         const float freezeDuration = mech.GetFloat(kSkillId, FlowingThrustNodes::BoneDeepFrost, "freeze_duration", 2.5f);
         // 寒冷层数上限以 AilmentEngine 的 Chill 契约为单一来源（等价映射）；
         // 契约缺失时回退到 skill_mechanics 的 chill_stacks_to_freeze，保持旧行为。
-        const systems::AilmentContract *chillContract =
-            systems::AilmentRegistry::Get().Find(AilmentType::Chill);
+        const AilmentContract *chillContract =
+            FindAilmentContract(AilmentType::Chill);
         const int chillMaxStacks =
             std::max(1, chillContract
                             ? static_cast<int>(chillContract->max_stacks)
@@ -644,7 +651,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
                     req.skill_id = kSkillId;
                     req.base_pool.Add(Tag::Cold, splash);
                     req.additional_tags = Tag::Cold | Tag::DamageOverTime | Tag::Area;
-                    (void)DamagePipeline::Execute(reg, req, actualAttacker, true);
+                    (void)ResolveDamage(reg, req, actualAttacker);
                   }
                 }
               }
@@ -722,7 +729,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
           }
           if (spreadTarget != entt::null) {
               if (victimHasFire) {
-                systems::AilmentApplyRequest spreadReq{
+                AilmentApplyRequest spreadReq{
                   .ailment = AilmentType::Ignite,
                   .source = actualAttacker,
                   .magnitude = mech.GetFloat(kSkillId, FlowingThrustNodes::ResidualElements, "spread_ignite_magnitude", 15.0f),
@@ -730,7 +737,7 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
                   .stacks = 1,
                   .source_skill_id = 1
                 };
-                (void)systems::AilmentApplier::Apply(reg, spreadTarget, spreadReq);
+                (void)ResolveAilmentApply(reg, spreadTarget, spreadReq);
               }
               if (victimHasCold) {
                 // 传染的减速与 172 凛风同源：复用同一辅助函数，数值取余韵配置
@@ -791,7 +798,16 @@ struct FlowingThrust : SkillBehaviorBase<FlowingThrust> {
   }
 };
 REGISTER_SKILL_BEHAVIOR(FlowingThrust)
-void RegisterFlowingThrust() {}
+
+namespace {
+struct FlowingThrustRuntimeRegistrar {
+  FlowingThrustRuntimeRegistrar() {
+    SkillBehaviorRegistry::RegisterFlowingThrustHooks(
+        &UpdateFlowingThrustEmbers, &UpdateFlowingThrustPhantomShield);
+  }
+};
+const FlowingThrustRuntimeRegistrar s_flowing_thrust_runtime_registrar;
+} // namespace
 
 namespace {
 
@@ -906,7 +922,7 @@ void UpdateFlowingThrustEmbers(entt::registry &registry, systems::SpatialHashGri
       if (DistanceToSegment(ePos.x, ePos.y, zsx, zsy, zex, zey) > halfWidth) {
         return;
       }
-      systems::AilmentApplyRequest req{
+      AilmentApplyRequest req{
         .ailment = AilmentType::Ignite,
         .source = zoneOwner,
         .magnitude = igniteMagnitude,
@@ -914,7 +930,7 @@ void UpdateFlowingThrustEmbers(entt::registry &registry, systems::SpatialHashGri
         .stacks = 1,
         .source_skill_id = 1
       };
-      (void)systems::AilmentApplier::Apply(registry, enemy, req);
+      (void)ResolveAilmentApply(registry, enemy, req);
     });
   }
   for (auto e : toDestroy) {

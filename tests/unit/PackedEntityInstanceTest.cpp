@@ -1,6 +1,7 @@
+#include "game/foundation/components/TransformComponents.hpp"
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 #include <cmath>
 #include <cstring>
 #include <limits>

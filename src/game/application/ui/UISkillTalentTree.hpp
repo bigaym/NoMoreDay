@@ -3,7 +3,8 @@
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
 #include "game/application/ui/UiViewport.hpp"
-#include "game/foundation/components/SkillDefs.hpp" // INVALID_SKILL_ID
+#include "game/foundation/components/skill/SkillIds.hpp"
+// INVALID_SKILL_ID
 
 #include <cstddef>
 #include <cstdint>

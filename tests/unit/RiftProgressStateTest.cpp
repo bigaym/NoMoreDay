@@ -1,6 +1,8 @@
 #include "doctest.h"
+#include <nlohmann/json.hpp>
 
 #include "game/foundation/components/WorldState.hpp"
+#include "game/foundation/serialization/WorldSerialization.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 
 using namespace NoMoreDay;

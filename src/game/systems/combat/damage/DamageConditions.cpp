@@ -1,7 +1,9 @@
-#include "game/systems/combat/damage/DamageConditions.hpp"
+#include "game/foundation/components/DamageConditions.hpp"
 
-#include "game/foundation/components/Common.hpp" // HealthComponent
-#include "game/foundation/components/Stats.hpp"  // CombatStats
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+// HealthComponent
+#include "game/foundation/components/CombatStats.hpp"
+// CombatStats
 
 namespace NoMoreDay {
 namespace damage {

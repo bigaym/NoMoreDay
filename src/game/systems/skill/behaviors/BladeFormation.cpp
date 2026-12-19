@@ -1,28 +1,33 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file BladeFormation.cpp
  * @brief 灵剑决 (ID 3) - 模块化环绕守护与灵剑召唤实现
  */
-#include "SkillBehaviorBase.hpp"
-#include "SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/generated/BladeFormationSpecState.gen.hpp"
+#include "game/systems/skill/generated/BladeFormationSpecState.gen.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/contracts/CombatEvents.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/SharedContext.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "raymath.h"
@@ -479,12 +484,12 @@ struct BladeFormation : SkillBehaviorBase<BladeFormation> {
     if (formation->has_giant_sword && formation->crush_stun_chance > 0.0f) {
       const float stunChance = formation->crush_stun_chance;
       if (utils::ThreadSafeRandom::GetFloat01() <= stunChance) {
-        systems::AilmentApplyRequest stunReq{
+        AilmentApplyRequest stunReq{
           .ailment = AilmentType::Stun,
           .source = attacker,
           .duration = formation->crush_stun_duration
         };
-        (void)systems::AilmentApplier::Apply(reg, victim, stunReq);
+        (void)ResolveAilmentApply(reg, victim, stunReq);
       }
       // modifier 已承载全额破甲，max_stacks 取当前 stacks 仅作展示冻结，无钳制语义
       BuffEffect shred{
@@ -513,26 +518,26 @@ struct BladeFormation : SkillBehaviorBase<BladeFormation> {
       const float dotExtra = (formation->ignite_dot_per_sword > 0.0f)
           ? formation->ignite_dot_per_sword * static_cast<float>(formation->current_swords)
           : 0.0f;
-      systems::AilmentApplyRequest fireReq{
+      AilmentApplyRequest fireReq{
         .ailment = AilmentType::Ignite,
         .source = attacker,
         .magnitude = formation->ignite_base_magnitude + dotExtra,
         .duration = baseDur * durMult,
         .stacks = 1
       };
-      (void)systems::AilmentApplier::Apply(reg, victim, fireReq);
+      (void)ResolveAilmentApply(reg, victim, fireReq);
     }
 
     // 紫电紫雷 (Node 372) & 雷弧连锁 (Node 373)
     if (formation->has_lightning) {
-      systems::AilmentApplyRequest shockReq{
+      AilmentApplyRequest shockReq{
         .ailment = AilmentType::Shock,
         .source = attacker,
         .magnitude = 1.0f,
         .duration = 4.0f,
         .stacks = 1
       };
-      (void)systems::AilmentApplier::Apply(reg, victim, shockReq);
+      (void)ResolveAilmentApply(reg, victim, shockReq);
 
       // 雷弧连锁 (Node 373)：若敌人已感电，产生闪电弧向 1...3 名附近敌人连锁
       if (formation->pts373 > 0 && reg.all_of<Position>(victim)) {

@@ -25,7 +25,6 @@
 #include "game/application/ui/UiResourceIds.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UIRenderer.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/systems/item/MaterialRegistry.hpp"
 #include "game/systems/item/RunewordSystem.hpp"

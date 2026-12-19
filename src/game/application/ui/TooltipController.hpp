@@ -2,7 +2,7 @@
 
 #include "game/application/ui/GameUiSnapshot.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 #include <cstdint>
 

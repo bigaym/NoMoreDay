@@ -1,23 +1,32 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file InfiniteBlades.cpp
  * @brief 万剑归宗 (ID 5) - 模块化弹幕光束与天降打击交付实现
  */
-#include "SkillBehaviorBase.hpp"
-#include "SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/generated/InfiniteBladesSpecState.gen.hpp"
+#include "game/systems/skill/generated/InfiniteBladesSpecState.gen.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include <algorithm>
 #include <cmath>

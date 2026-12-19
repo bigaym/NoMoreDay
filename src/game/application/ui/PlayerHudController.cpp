@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 
 namespace NoMoreDay::ui {
 

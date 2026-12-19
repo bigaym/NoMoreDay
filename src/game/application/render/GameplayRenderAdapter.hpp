@@ -1,17 +1,20 @@
 #pragma once
-#include "game/application/ui/WorldUiFrame.hpp"
+#include "game/foundation/ui_shared/WorldUiFrame.hpp"
 #include "game/foundation/SharedContext.hpp"
 #include "engine/render/SIMDSpatialGrid.hpp"
 #include "engine/render/GameplayRenderHooks.hpp"
+#include <cstdint>
 #include <entt/entt.hpp>
 #include <memory>
 #include <vector>
 
 class FogOfWarSystem;
+class LevelManager;
 
 namespace NoMoreDay {
 
 class PortalSystem;
+class AirWallRenderer;
 
 /**
  * @brief Game 层 gameplay 绘制适配器。
@@ -31,6 +34,8 @@ public:
   void SetPortalSystem(PortalSystem *portalSystem) {
     m_portalSystem = portalSystem;
   }
+  GameplayRenderAdapter();
+  ~GameplayRenderAdapter();
   void Init();
   void Shutdown();
 
@@ -60,6 +65,7 @@ public:
 private:
   void BuildFrameData(render::GameplayRenderFrame &frame);
   void ExecuteScenePass(render::GameplayRenderFrame &frame);
+  void SyncAirWallRenderer(const LevelManager &levelManager);
   void ExecuteVFXPass(render::GameplayRenderFrame &frame);
   void ExecuteUIWorldPass(render::GameplayRenderFrame &frame);
 
@@ -79,6 +85,8 @@ private:
   bool m_limitEnemyVision = false;
   const FogOfWarSystem *m_fogSystem = nullptr;
   PortalSystem *m_portalSystem = nullptr;
+  std::unique_ptr<AirWallRenderer> m_airWallRenderer;
+  std::uint64_t m_airWallLevelRevision = 0;
   // Frame-scoped world UI bridge (U8): written by ExecuteUIWorldPass, read by
   // GameUiHost. Null until bound by the composition root.
   NoMoreDay::ui::WorldUiFrame *m_worldFrame = nullptr;

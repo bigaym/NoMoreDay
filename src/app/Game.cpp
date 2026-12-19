@@ -30,13 +30,16 @@
 #include "game/application/states/GameplayState.hpp"
 #include "game/application/states/MainMenuState.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
+#include "game/contracts/CombatHooks.hpp"
+#include "game/contracts/ModifierWatchHooks.hpp"
+#include "game/contracts/SkillStatSourceContributor.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
 #include "game/systems/item/ItemFactory.hpp"
 #include "game/systems/item/MaterialRegistry.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/application/ui/UISystem.hpp"
-#include "game/systems/world/MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -255,6 +258,9 @@ void Game::init() {
 
   // 全局静态初始化
   NoMoreDay::CombatEventDispatcher::Init();
+  NoMoreDay::RegisterCombatDomainHooks();
+  NoMoreDay::RegisterSkillStatSourceContributor();
+  NoMoreDay::RegisterModifierRuntimeWatchHooks();
   NoMoreDay::AstrolabeRegistry::Get().Load();
   NoMoreDay::MaterialRegistry::Get().LoadMaterials(
       "assets/data/materials.json");
@@ -320,10 +326,6 @@ void Game::init() {
     m_registry.ctx().get<NoMoreDay::SharedContext *>() = &m_context;
   }
 
-  // 绑定自动存档请求回调 (切图等世界系统触发)
-  m_context.requestSave = [this](int slot) {
-    m_saveManager.saveCharacterAsync(m_registry, slot);
-  };
 
   // 初始化属性系统 (清理缓存)
   NoMoreDay::StatsSystem::Initialize(m_registry);
@@ -597,7 +599,6 @@ void Game::cleanup() {
   m_context.saveManager = nullptr;
   m_context.sharedStash = nullptr;
   m_context.heirloomVault = nullptr;
-  m_context.requestSave = nullptr;
   // UI host 关闭先于资源卸载 / 窗口关闭，以便后端在 GL 上下文依然有效时释放已注册的 raylib 资源。
   m_uiHost.Shutdown();
   NoMoreDay::render::GPUTextSystem::Get().Shutdown();

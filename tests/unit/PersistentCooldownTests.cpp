@@ -1,7 +1,6 @@
 #include "TestCommon.hpp"
 
 #include "game/foundation/components/PersistentCooldownComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/TriggerSourceKind.hpp"
 #include "game/foundation/data/SaveData.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"

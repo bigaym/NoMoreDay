@@ -1,10 +1,10 @@
 #pragma once
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include <array>
 #include <optional>
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 namespace NoMoreDay {
 

@@ -1,6 +1,6 @@
 #pragma once
 #include "game/foundation/components/ItemComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/systems/item/LootTable.hpp"
 #include <entt/entt.hpp>
 #include <map>
 #include <string>

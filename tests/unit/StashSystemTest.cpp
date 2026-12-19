@@ -4,7 +4,7 @@
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/SharedContext.hpp"
 #include "game/systems/item/SharedStash.hpp"
 

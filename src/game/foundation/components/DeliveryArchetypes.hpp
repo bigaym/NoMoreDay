@@ -1,11 +1,13 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include <entt/entt.hpp>
 #include <raylib.h>
 #include <type_traits>
 #include <cstdint>
 #include "game/foundation/components/CompactEntitySet.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

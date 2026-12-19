@@ -15,7 +15,7 @@
 #include "engine/render/graph/RenderGraph.hpp"
 #include "engine/render/resources/FramebufferManager.hpp"
 #include "engine/resource/ResourceManager.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/LightComponent.hpp"
 #include "game/application/render/LightAdapter.hpp"
 

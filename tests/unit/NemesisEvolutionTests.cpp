@@ -1,4 +1,7 @@
-#include "TestCommon.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include "doctest.h"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Combat.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"

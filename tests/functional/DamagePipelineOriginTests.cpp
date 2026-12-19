@@ -1,10 +1,11 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 #include "doctest.h"
 
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 namespace NoMoreDay {
 namespace {

@@ -1,9 +1,11 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
 #include "core/utils/FrameRateUtils.hpp" // Frame-rate independent utilities
 #include "engine/render/GPUParticleSystem.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EliteModifierComponents.hpp"
 #include "game/foundation/components/DynamicStatWatchComponent.hpp"
@@ -15,23 +17,27 @@
 #include "game/foundation/components/ItemStats.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/foundation/registry/GroupRegistry.hpp"       // Added
 #include "game/contracts/CombatFormula.hpp" // Added for Formula Refactor
 #include "game/contracts/impl/CombatTelemetry.hpp"
 #include "game/contracts/impl/CombatAntiMeta.hpp"
-#include "game/systems/combat/HealthEdgeEvents.hpp"
+#include "game/contracts/impl/HealthEdgeEvents.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
 #include "game/foundation/stats/EntityModifierState.hpp"
 #include "game/foundation/utils/MonsterScaling.hpp"
-#include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
+#include "game/contracts/ModifierWatchHooks.hpp"
 #include <Taskflow/algorithm/for_each.hpp>
 #include <Taskflow/taskflow.hpp>
 #include <algorithm>
@@ -748,38 +754,33 @@ void StatsSystem::UpdateDynamicWatches(entt::registry &registry, float dt) {
       if (const auto *umr =
               registry.try_get<EntityModifierRuntimeComponent>(entity);
           umr != nullptr) {
-        const auto &runtimeRegistry = ModifierRuntimeRegistry::Get();
-        if (runtimeRegistry.IsLoaded()) {
-          for (const auto &request : umr->Requests()) {
-            const auto *record = runtimeRegistry.FindRecordById(request.record_id);
-            const auto *filter =
-                record != nullptr ? runtimeRegistry.GetFilter(*record) : nullptr;
-            if (filter == nullptr) {
-              continue;
-            }
-            const uint32_t conditionFlags = filter->condition_flags;
-            if (watchLow &&
-                (conditionFlags &
-                 static_cast<uint32_t>(ModifierConditionFlags::LowHealth)) !=
-                    0u) {
-              sawLowRecord = true;
-              const float thresholdPct =
-                  filter->condition_threshold > 0.0f
-                      ? filter->condition_threshold * 100.0f
-                      : ModifierRuntimeState::kLowHealthThresholdPct;
-              crossed = crossed || crossedLow(thresholdPct);
-            }
-            if (watchFull &&
-                (conditionFlags &
-                 static_cast<uint32_t>(ModifierConditionFlags::FullHealth)) !=
-                    0u) {
-              sawFullRecord = true;
-              const float thresholdPct =
-                  filter->condition_threshold > 0.0f
-                      ? filter->condition_threshold * 100.0f
-                      : ModifierRuntimeState::kFullHealthThresholdPct;
-              crossed = crossed || crossedFull(thresholdPct);
-            }
+        for (const auto &request : umr->Requests()) {
+          ModifierWatchData watchData{};
+          if (!QueryModifierWatchData(request.record_id, watchData)) {
+            continue;
+          }
+          const uint32_t conditionFlags = watchData.condition_flags;
+          if (watchLow &&
+              (conditionFlags &
+               static_cast<uint32_t>(ModifierConditionFlags::LowHealth)) !=
+                  0u) {
+            sawLowRecord = true;
+            const float thresholdPct =
+                watchData.condition_threshold > 0.0f
+                    ? watchData.condition_threshold * 100.0f
+                    : ModifierRuntimeState::kLowHealthThresholdPct;
+            crossed = crossed || crossedLow(thresholdPct);
+          }
+          if (watchFull &&
+              (conditionFlags &
+               static_cast<uint32_t>(ModifierConditionFlags::FullHealth)) !=
+                  0u) {
+            sawFullRecord = true;
+            const float thresholdPct =
+                watchData.condition_threshold > 0.0f
+                    ? watchData.condition_threshold * 100.0f
+                    : ModifierRuntimeState::kFullHealthThresholdPct;
+            crossed = crossed || crossedFull(thresholdPct);
           }
         }
       }

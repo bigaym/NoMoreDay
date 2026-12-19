@@ -1,5 +1,6 @@
 #include "game/systems/combat/CombatHistorySystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/data/PlayerCombatHistory.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"

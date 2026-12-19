@@ -1,15 +1,23 @@
-#include "game/systems/skill/behaviors/BloodSea.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include "game/systems/skill/BloodSea.hpp"
 
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
@@ -755,6 +763,16 @@ BloodSeaHudSnapshot QueryBloodSeaHud(const entt::registry &registry,
 
 REGISTER_SKILL_BEHAVIOR(BloodSea)
 
-void RegisterBloodSea() {}
+void RegisterBloodSea() {
+  SkillBehaviorRegistry::RegisterBloodSeaHooks(
+      &BloodSea::HandleLinkedHit, &BloodSea::UpdateField, &QueryBloodSeaHud);
+}
+
+namespace {
+struct BloodSeaRuntimeRegistrar {
+  BloodSeaRuntimeRegistrar() { RegisterBloodSea(); }
+};
+const BloodSeaRuntimeRegistrar s_blood_sea_runtime_registrar;
+} // namespace
 
 } // namespace NoMoreDay::skills

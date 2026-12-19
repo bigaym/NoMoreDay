@@ -1,6 +1,6 @@
 #include "game/application/render/LightAdapter.hpp"
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/LightComponent.hpp"
 #include "game/systems/item/LootFilter.hpp"
 

@@ -7,7 +7,7 @@
 #include "engine/render/lighting/LightManager.hpp"
 #include "engine/render/passes/LightingPass.hpp"
 #include "engine/render/resources/FramebufferManager.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/LightComponent.hpp"
 #include "game/application/render/LightAdapter.hpp"
 

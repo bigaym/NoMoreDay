@@ -1,5 +1,5 @@
 #include "MapAffixCalculator.hpp"
-#include "MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 #include "core/logging/Logger.hpp"
 #include "../../foundation/data/MosaicData.hpp"
 #include "../../foundation/components/MapFragmentComponent.hpp"

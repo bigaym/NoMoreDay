@@ -1,15 +1,23 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/application/states/GameplayStateInternal.hpp"
+#include "game/application/states/SceneRequestProcessor.hpp"
+
+#include <taskflow/algorithm/for_each.hpp>
 
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/contracts/CombatEvents.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp" // 统一技能节点读点 helper
-#include "game/systems/skill/behaviors/BeamChannelShared.hpp" // 引导射程单源解析
+#include "game/foundation/components/skill/BeamChannelShared.hpp" // 引导射程单源解析
 
 #include "game/systems/skill/ElementPathSystem.hpp" // 技能8 元素路径
 #include "game/systems/skill/CapabilityAssembler.hpp"
 #include "game/systems/item/DropSystem.hpp"
 #include "game/systems/skill/SkillTrialService.hpp" // 装备/星盘能力装配
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 
@@ -57,7 +65,6 @@ void GameplayState::OnEnter() {
   MonsterAffixSystem::Init();
   CombatHistorySystem::Init();
   FragmentDropSystem::Init();
-  FragmentDropSystem::SetLevelManager(m_context->levelManager);
   DropSystem::Init();
   SkillTrialService::ExitAll(*m_context->registry);
 
@@ -147,7 +154,7 @@ void GameplayState::OnEnter() {
 
   // 5. Initialize Portal System
   if (m_context->sceneManager) {
-    m_portalSystem = std::make_unique<PortalSystem>(*m_context->sceneManager);
+    m_portalSystem = std::make_unique<PortalSystem>();
     if (auto *adapter = dynamic_cast<GameplayRenderAdapter*>(m_context->gameplayRenderHooks)) {
       adapter->SetPortalSystem(m_portalSystem.get());
     }
@@ -247,8 +254,10 @@ bool GameplayState::OnUpdate(float dt) {
     m_filterLocVision = -1;
   }
 
-  // 0. Update SceneManager (Transitions)
+  // 0. 消费本帧场景切换与存档请求，再推进 SceneManager
   if (m_context->sceneManager) {
+    ProcessPendingSceneRequests(registry, m_context->sceneManager,
+                                m_context->saveManager);
     m_context->sceneManager->Update(dt);
     if (m_context->sceneManager->IsTransitioning()) {
       return false; // Skip logic during transition (loading/fade)
@@ -609,7 +618,7 @@ m_uiHost->InputCapture();
 
       // Predictive CPU position update for DASH with Collision Check
       const auto &mapSystem = m_context->levelManager->getMapSystem();
-      PhysicsSystem::performDashStep(registry, entity, dash, pos, vel, dt,
+      TilemapCollisionSystem::PerformDashStep(registry, entity, dash, pos, vel, dt,
                                      m_spatialGrid, &mapSystem);
 
       if (!dash.isDashing || dash.dashTimer <= 0.0f) {

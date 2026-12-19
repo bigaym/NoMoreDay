@@ -1,10 +1,12 @@
 #include "TestCommon.hpp"
+#include "game/contracts/CombatHooks.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
@@ -30,15 +32,8 @@ struct TestBlockingMap : public MapSystem {
 };
 
 void InstallDefaultDamageHooks() {
-  DamageResolutionHooks hooks;
-  hooks.execute = [](entt::registry &reg, const DamageRequest &req,
-                     entt::entity target) {
-    return DamagePipeline::Execute(reg, req, target, false);
-  };
-  hooks.calculateBatch = [](entt::registry &reg, const DamageRequest &req) {
-    return DamagePipeline::CalculateBatchResults(reg, req);
-  };
-  RegisterDamageResolutionHooks(hooks);
+  // 测试关闭伤害特效，同时保留 Combat 域完整的快照/反击/击杀 Hook。
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(false));
 }
 
 void RegisterTestSkill(uint32_t skill_id) {

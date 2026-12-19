@@ -1,4 +1,5 @@
 #include "game/application/render/GameplayRenderAdapter.hpp"
+#include "game/application/render/AirWallRenderer.hpp"
 #include "game/application/render/EmissiveStampAdapter.hpp"
 #include "game/application/render/GPULootAdapter.hpp"
 #include "game/application/render/HeightFieldAdapter.hpp"
@@ -12,25 +13,31 @@
 #include "core/utils/ScopedTimer.hpp"
 #include "engine/render/CoordSystem.hpp"
 #include "engine/render/SIMDSpatialGrid.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderSkillEffectTypes.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
 #include "engine/render/LootTextBatcher.hpp"
 #include "engine/render/RenderSystem.hpp"
 #include "engine/render/resource/MSDFAtlasRegistry.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/LabelCacheComponent.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/FlowingThrustComponents.hpp"
 #include "game/foundation/components/HazardComponents.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/SkillTrainerComponent.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/components/vfx/HoloBladeComponent.hpp"
 #include "game/foundation/data/BiomeRegistry.hpp"
@@ -82,9 +89,44 @@ std::vector<LabelCandidate> s_candidates;
 // NoMoreDayGameUiShared (UiShared.cpp) — design §5.3 ring 2 break.
 // U8 收尾：战利品空间网格迁入 item 域 LootGridSystem（生命周期委托本类 Init/Shutdown）。
 
+GameplayRenderAdapter::GameplayRenderAdapter() = default;
+GameplayRenderAdapter::~GameplayRenderAdapter() = default;
+
 void GameplayRenderAdapter::Init() { systems::LootGridSystem::Init(); }
 
-void GameplayRenderAdapter::Shutdown() { systems::LootGridSystem::Shutdown(); }
+void GameplayRenderAdapter::Shutdown() {
+  if (m_airWallRenderer) {
+    m_airWallRenderer->Shutdown();
+    m_airWallRenderer.reset();
+  }
+  m_airWallLevelRevision = 0;
+  systems::LootGridSystem::Shutdown();
+}
+
+void GameplayRenderAdapter::SyncAirWallRenderer(
+    const LevelManager &levelManager) {
+  if (!levelManager.isInitialized()) {
+    return;
+  }
+  const std::uint64_t revision = levelManager.getLevelRevision();
+  if (revision == m_airWallLevelRevision) {
+    return;
+  }
+  m_airWallLevelRevision = revision;
+  if (m_airWallRenderer) {
+    m_airWallRenderer->Shutdown();
+    m_airWallRenderer.reset();
+  }
+  const auto &biome =
+      BiomeRegistry::Get().GetBiome(levelManager.getCurrentBiomeID());
+  if (biome.hasFeature(BiomeFeature::AirWall) &&
+      !biome.backgroundShader.empty()) {
+    auto renderer = std::make_unique<AirWallRenderer>();
+    if (renderer->Initialize(biome.backgroundShader)) {
+      m_airWallRenderer = std::move(renderer);
+    }
+  }
+}
 
 void GameplayRenderAdapter::BuildFrameData(render::GameplayRenderFrame &frame) {
   m_cameraZoom =
@@ -182,6 +224,14 @@ void GameplayRenderAdapter::onEmissive(render::GameplayRenderFrame &frame) {
 void GameplayRenderAdapter::ExecuteScenePass(render::GameplayRenderFrame &frame) {
   // 1. Render Map/Level Background
   if (m_context != nullptr && m_context->levelManager != nullptr) {
+    SyncAirWallRenderer(*m_context->levelManager);
+    if (m_airWallRenderer) {
+      const auto &mapData =
+          m_context->levelManager->getMapSystem().getMapData();
+      m_airWallRenderer->RenderBackground(
+          frame.camera, mapData.grid, mapData.width, mapData.height,
+          static_cast<float>(GetTime()));
+    }
     m_context->levelManager->render(frame.camera);
   }
 

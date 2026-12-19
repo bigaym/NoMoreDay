@@ -1,14 +1,17 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/ElementPathSystem.hpp"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 
 #include <algorithm>

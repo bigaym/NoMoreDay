@@ -1,5 +1,5 @@
 #pragma once
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "game/foundation/data/BuffRegistry.hpp"
 #include "game/foundation/components/Buff.hpp"
 

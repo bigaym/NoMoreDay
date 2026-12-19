@@ -5,7 +5,7 @@
 #include "game/application/states/GameplayState.hpp"
 #include "game/application/states/LoadingState.hpp"
 #include "game/application/ui/UISystem.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include "game/systems/world/LevelManager.hpp"
 #include "game/systems/world/PortalSystem.hpp"
 #include "engine/render/GPUParticleSystem.hpp"

@@ -1,7 +1,9 @@
 #pragma once
+#include "game/foundation/components/StatModifiers.hpp"
 
 #include "game/foundation/components/ItemStats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
 #include <array>
 #include <cstdint>
 #include <functional>

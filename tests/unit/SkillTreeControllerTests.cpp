@@ -5,7 +5,6 @@
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
 #include "game/application/ui/UiViewport.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 
@@ -13,6 +12,7 @@
 #include <string>
 
 #include <entt/entt.hpp>
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 using NoMoreDay::ui::GameUiSnapshot;
 using NoMoreDay::ui::SkillTreeController;

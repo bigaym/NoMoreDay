@@ -1,6 +1,5 @@
 #pragma once
 #include "raylib.h"
-#include <nlohmann/json.hpp>
 
 namespace NoMoreDay::components {
 
@@ -11,8 +10,5 @@ struct HoloBlade {
   float scale = 1.0f;
   bool isVisible = true;
 };
-
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(HoloBlade, holoColor, rimStrength,
-                                   noiseSpeed, scale, isVisible)
 
 } // namespace NoMoreDay::components

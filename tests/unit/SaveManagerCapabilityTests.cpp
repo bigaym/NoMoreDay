@@ -1,10 +1,18 @@
 #include "TestCommon.hpp"
 
+#include <nlohmann/json.hpp>
+
 #include "game/application/persistence/SaveManager.hpp"
+#include "game/application/scene/SceneManager.hpp"
+#include "game/application/states/SceneRequestProcessor.hpp"
+#include "game/foundation/components/SceneContext.hpp"
+#include "game/foundation/data/BiomeRegistry.hpp"
+#include "game/systems/world/LevelManager.hpp"
 #include "game/foundation/SkillFrameworkConfig.hpp"
 #include "game/foundation/components/ActiveMechanismComponent.hpp"
 #include "game/foundation/components/CapabilityDirtyComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/DynamicStatWatchComponent.hpp"
 #include "game/foundation/components/EntityModifierRuntimeComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
@@ -22,7 +30,7 @@
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "game/systems/item/storage/ItemStorageService.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "game/systems/modifier/ModifierRuntimeTypes.hpp"
 #include "game/systems/skill/CapabilityAssembler.hpp"
@@ -999,3 +1007,30 @@ TEST_CASE("[Unit] SaveManagerCapability - loadCharacter compatibility and error 
   CleanupSaveFiles(save_directory, registrySlot);
   CleanupSaveFiles(save_directory, corruptSlot);
 }
+
+namespace NoMoreDay {
+
+TEST_CASE("[Unit] SceneRequestProcessor 依次消费存档与场景请求") {
+  ::TestSetupScope scope;
+  BiomeRegistry::Get().LoadFromJSON("assets/data/biomes.json");
+
+  entt::registry registry;
+  LevelManager levelManager;
+  SceneManager sceneManager(levelManager, registry);
+  SaveManager saveManager;
+
+  const entt::entity player = registry.create();
+  registry.emplace<PendingSaveRequest>(player, PendingSaveRequest{0});
+  registry.emplace<PendingSceneTransition>(
+      player, PendingSceneTransition{BiomeID::Town, 1, EntranceId::Start});
+
+  const SceneRequestProcessResult result =
+      ProcessPendingSceneRequests(registry, &sceneManager, &saveManager);
+  CHECK(result.processedSaves == 1);
+  CHECK(result.processedTransitions == 1);
+  CHECK_FALSE(registry.all_of<PendingSaveRequest>(player));
+  CHECK_FALSE(registry.all_of<PendingSceneTransition>(player));
+  CHECK(sceneManager.IsTransitioning());
+}
+
+} // namespace NoMoreDay

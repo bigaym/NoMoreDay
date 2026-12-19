@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/application/ui/GameUiSnapshotBuilder.hpp"
 
 #include <entt/entt.hpp>
@@ -17,7 +18,11 @@
 #include "game/foundation/SharedContext.hpp"
 #include "game/foundation/components/AIComponent.hpp" // EnemyTag
 #include "game/foundation/components/Buff.hpp"         // ActiveEffectsComponent
-#include "game/foundation/components/Common.hpp"       // PlayerTag, HealthComponent, Position
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+// PlayerTag, HealthComponent, Position
 #include "game/foundation/components/AuxSkillUnlockComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
@@ -28,13 +33,19 @@
 #include "game/foundation/components/MaterialBankComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp" // PlayerStats
 #include "game/foundation/components/Progression.hpp" // AstrolabeComponent
-#include "game/foundation/components/SkillDefs.hpp"   // ActiveSkillsComponent, BladeResourceComponent, SummonComponent
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+// ActiveSkillsComponent, BladeResourceComponent, SummonComponent
 #include "game/foundation/components/SkillPointAccess.hpp" // 统一技能节点读点 helper
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/SkillTrialComponent.hpp"
 #include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
-#include "game/foundation/components/Stats.hpp" // CombatStats, PrimaryStats
+#include "game/foundation/components/CombatStats.hpp"
+// CombatStats, PrimaryStats
 #include "game/foundation/components/WorldState.hpp" // ActiveDimensionalState (registry ctx)
 #include "game/foundation/data/BuffRegistry.hpp"     // read-side buff visual table
 #include "engine/resource/AssetRegistry.hpp"
@@ -50,9 +61,8 @@
 #include "game/systems/item/storage/ItemStorageService.hpp" // ItemStore version authority (P5)
 #include "game/systems/skill/BladeMasteryService.hpp" // mastery unlock state (R8)
 #include "game/systems/skill/SkillSystem.hpp" // mutual-keystone exclusions (R8)
-#include "game/systems/skill/behaviors/BloodSea.hpp" // QueryBloodSeaHud
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp" // QueryHeavenlyFieldHud
-#include "game/systems/world/EnemyConstants.hpp" // NEXT_LEVEL_PORTAL_KILL_REQUIREMENT
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
+#include "game/foundation/components/EnemyConstants.hpp" // NEXT_LEVEL_PORTAL_KILL_REQUIREMENT
 
 namespace NoMoreDay::ui {
 namespace {
@@ -397,11 +407,11 @@ GameUiSnapshot GameUiSnapshotBuilder::Build(
     }
     // R5: active field windows（只读查询门面，表现层不依赖底层场组件）。
     {
-      const auto heavenlyField = skills::QueryHeavenlyFieldHud(registry, player);
+      const auto heavenlyField = SkillBehaviorRegistry::QueryHeavenlyFieldHud(registry, player);
       if (heavenlyField.remaining_duration > playerSnap.heavenlyFieldDuration) {
         playerSnap.heavenlyFieldDuration = heavenlyField.remaining_duration;
       }
-      const auto bloodSeaField = skills::QueryBloodSeaHud(registry, player);
+      const auto bloodSeaField = SkillBehaviorRegistry::QueryBloodSeaHud(registry, player);
       if (bloodSeaField.remaining_duration > 0.0f) {
         playerSnap.bloodSeaHasVoidKeystone = bloodSeaField.has_void_keystone;
         playerSnap.bloodSeaMiasmaBonus = bloodSeaField.miasma_duration_bonus;

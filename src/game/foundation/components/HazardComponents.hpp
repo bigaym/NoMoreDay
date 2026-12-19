@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
 #include "raylib.h"
 #include <cstdint>
 

@@ -3,14 +3,14 @@
 #include "core/math/ThreadSafeRandom.hpp"
 #include "game/systems/item/LootGridSystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/LabelCacheComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/CombatEvents.hpp"
-#include "game/systems/world/LevelManager.hpp"
 
 namespace NoMoreDay {
 
@@ -19,7 +19,6 @@ using utils::ThreadSafeRandom;
 // 静态成员初始化
 uint32_t FragmentDropSystem::s_killHandlerId = 0;
 bool FragmentDropSystem::s_initialized = false;
-::LevelManager* FragmentDropSystem::s_levelManager = nullptr;
 std::vector<FragmentDropSystem::DropRequest> FragmentDropSystem::s_pendingRequests;
 std::mutex FragmentDropSystem::s_requestMutex;
 
@@ -143,16 +142,25 @@ void FragmentDropSystem::OnEnemyKilled(entt::registry &registry,
   }
 
   // 获取当前区域元素 (如果有关卡管理器)
-  FragmentElement areaElement = FragmentElement::None;
-  if (s_levelManager) {
-    areaElement = s_levelManager->getCurrentResonance().dominantElement;
-  }
+  const FragmentElement areaElement = ResolveCurrentFragmentElement(registry);
 
   // 将请求加入队列而非直接创建 (线程安全)
   {
     std::lock_guard<std::mutex> lock(s_requestMutex);
     s_pendingRequests.push_back({victimLevel, magicFind, posX, posY, areaElement});
   }
+}
+
+FragmentElement FragmentDropSystem::ResolveCurrentFragmentElement(
+    entt::registry &registry) {
+  if (!registry.ctx().contains<ActiveDimensionalState>()) {
+    return FragmentElement::None;
+  }
+  const auto &state = registry.ctx().get<ActiveDimensionalState>();
+  if (!state.isActive) {
+    return FragmentElement::None;
+  }
+  return state.resonance.dominantElement;
 }
 
 entt::entity FragmentDropSystem::CreateRandomFragment(entt::registry &registry,

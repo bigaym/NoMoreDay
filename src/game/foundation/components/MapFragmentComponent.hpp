@@ -1,7 +1,6 @@
 #pragma once
 #include "game/foundation/components/ItemComponent.hpp"
 #include <cstdint>
-#include <nlohmann/json.hpp>
 #include <string>
 
 // 维度碎片词缀，TODO：待扩展
@@ -15,12 +14,6 @@ enum class FragmentType : uint8_t {
 };
 
 // JSON 序列化
-inline void to_json(nlohmann::json &j, const FragmentType &e) {
-  j = static_cast<uint8_t>(e);
-}
-inline void from_json(const nlohmann::json &j, FragmentType &e) {
-  e = static_cast<FragmentType>(j.get<uint8_t>());
-}
 
 // 碎片元素属性 (用于共鸣计算)
 enum class FragmentElement : uint8_t {
@@ -33,12 +26,6 @@ enum class FragmentElement : uint8_t {
 };
 
 // JSON 序列化
-inline void to_json(nlohmann::json &j, const FragmentElement &e) {
-  j = static_cast<uint8_t>(e);
-}
-inline void from_json(const nlohmann::json &j, FragmentElement &e) {
-  e = static_cast<FragmentElement>(j.get<uint8_t>());
-}
 
 // 获取元素名称 (用于 UI 显示)
 inline const char *GetFragmentElementName(FragmentElement elem) {
@@ -131,10 +118,6 @@ struct MapFragmentComponent {
 };
 
 // JSON 序列化 (不包含 GetDescription 方法)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(MapFragmentComponent, type, element,
-                                   biomeOverride, enemyDensityMod, dropRateMod,
-                                   monsterLevelMod, hasBoss, hasMerchant,
-                                   hasTreasure, iconId, rarity, remainingLayers)
 
 // 标记实体为地图碎片的标签
 struct MapFragmentTag {};

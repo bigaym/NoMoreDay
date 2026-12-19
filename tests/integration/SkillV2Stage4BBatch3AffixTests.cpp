@@ -1,15 +1,19 @@
+#include "game/foundation/data/TagRegistry.hpp"
 // Stage 4B-B 第三批传奇词缀（1112-1116、1120）行为集成测试。
 // 断言行为结果而非内部实现：波次覆盖、剑意消耗、灵力维持、分裂数量、
 // 法力扣减与拒绝、旋风斩伤害与移速修正。
 #include "TestCommon.hpp"
 
 #include "game/contracts/CombatEvents.hpp"
+#include "game/contracts/CombatHooks.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/impl/ProcBudgetManager.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
@@ -17,9 +21,11 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/WhirlwindAura.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -31,7 +37,7 @@
 #include "game/systems/skill/CapabilityAssembler.hpp"
 #include "game/systems/skill/SkillStatusService.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <cmath>
 #include <cstdint>
@@ -491,12 +497,8 @@ TEST_CASE("[Integration] Stage4BB - 1120 旋风斩移动触发与移速修正") 
   systems::SpatialHashGrid grid(400, 400, 50.0f);
   grid.rebuild(registry.view<Position>(), registry);
 
-  DamageResolutionHooks hooks;
-  hooks.execute = [](entt::registry &reg, const DamageRequest &req,
-                     entt::entity target) {
-    return DamagePipeline::Execute(reg, req, target, false);
-  };
-  RegisterDamageResolutionHooks(hooks);
+  // 测试关闭伤害特效，同时保留 Combat 域完整的快照/反击/击杀 Hook。
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(false));
 
   // 不足一个攻速周期：挂载组件但不造成伤害。
   SkillSystem::UpdateWhirlwindAuras(registry, grid, 0.5f);

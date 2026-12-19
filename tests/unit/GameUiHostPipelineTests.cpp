@@ -3,7 +3,6 @@
 #include "game/application/ui/GameUiHost.hpp"
 #include "game/application/ui/UiResourceIds.hpp"
 #include "engine/resource/ResourceManager.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/world/LevelManager.hpp"
 

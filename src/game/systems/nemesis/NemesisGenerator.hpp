@@ -1,6 +1,7 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/FactionComponent.hpp"
 #include "game/foundation/components/NemesisComponent.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"

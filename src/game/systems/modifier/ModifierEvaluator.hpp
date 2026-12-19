@@ -1,7 +1,7 @@
 #pragma once
 
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 
 #include <array>

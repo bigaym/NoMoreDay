@@ -1,41 +1,17 @@
 #pragma once
+#include <array>
 #include <vector>
 #include <cstdint>
-#include <nlohmann/json.hpp>
+#include "raylib.h"
 #include "../data/MapAffix.hpp"
 #include "../data/MosaicData.hpp" 
-#include "Common.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
-
-namespace nlohmann {
-template <>
-struct adl_serializer<::Vector2> {
-    static void to_json(json& j, const ::Vector2& p) {
-        j = json{{"x", p.x}, {"y", p.y}};
-    }
-
-    static void from_json(const json& j, ::Vector2& p) {
-        j.at("x").get_to(p.x);
-        j.at("y").get_to(p.y);
-    }
-};
-} // namespace nlohmann
 
 namespace NoMoreDay {
 
 // Serialization for BiomeID
-inline void to_json(nlohmann::json& j, const BiomeID& p) {
-    j = static_cast<uint8_t>(p);
-}
-inline void from_json(const nlohmann::json& j, BiomeID& p) {
-    p = static_cast<BiomeID>(j.get<uint8_t>());
-}
 
 // Serialization for ResonanceResult (as it was missing in MosaicData.hpp)
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ResonanceResult, 
-    totalEnemyDensity, totalDropRate, totalLevelMod, resonanceChainCount,
-    dominantElement, primaryBiome, hasBoss, hasMerchant, hasTreasure, isPerfectResonance
-)
 
 struct ActiveDimensionalState {
     // Identity
@@ -76,15 +52,6 @@ struct ActiveDimensionalState {
 };
 
 // JSON Serialization
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(ActiveDimensionalState, 
-    isActive, seed, biome, depthLevel, selectedBaseLevel, 
-    resonance, 
-    explicitAffixes, aggregatedAffixes,
-    difficultyScore, calculatedRarity, calculatedQuantity,
-    maxDepth, currentDepth,
-    killCounter, isBossKilled, isCompleted, lastExitPosition,
-    gridSnapshots
-)
 
 struct RiftCompletionPromptState {
     bool isPending = false;

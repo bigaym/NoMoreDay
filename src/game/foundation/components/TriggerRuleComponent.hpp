@@ -5,7 +5,7 @@
 #include <type_traits>
 #include <entt/entity/entity.hpp>
 #include "core/logging/Logger.hpp"
-#include "game/contracts/CombatEvents.hpp"
+#include "game/foundation/contracts/CombatEventTypes.hpp"
 #include "game/foundation/components/TriggerSourceKind.hpp"
 #include "game/foundation/data/SkillContract.hpp"
 #include "game/foundation/data/TagRegistry.hpp"

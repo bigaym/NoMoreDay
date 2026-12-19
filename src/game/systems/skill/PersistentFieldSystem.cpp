@@ -1,11 +1,13 @@
 #include "game/systems/skill/PersistentFieldSystem.hpp"
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
-#include "game/systems/skill/behaviors/BloodSea.hpp"
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <vector>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 
 namespace NoMoreDay::skills {
 
@@ -14,13 +16,13 @@ void PersistentFieldSystem::Update(entt::registry &registry,
   auto heavenly_view = registry.view<HeavenlySwordFieldComponent, Position>();
   for (const entt::entity entity : heavenly_view) {
     auto &field = heavenly_view.get<HeavenlySwordFieldComponent>(entity);
-    HeavenlySwordDescent::UpdateField(registry, entity, field, dt, grid);
+    SkillBehaviorRegistry::UpdateHeavenlyField(registry, entity, field, dt, grid);
   }
 
   auto blood_view = registry.view<BloodSeaFieldComponent, Position>();
   for (const entt::entity entity : blood_view) {
     auto &field = blood_view.get<BloodSeaFieldComponent>(entity);
-    BloodSea::UpdateField(registry, entity, field, dt, grid);
+    SkillBehaviorRegistry::UpdateBloodSeaField(registry, entity, field, dt, grid);
   }
 }
 

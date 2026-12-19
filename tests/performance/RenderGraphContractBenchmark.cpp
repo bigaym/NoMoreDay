@@ -1,5 +1,5 @@
 #include "BenchmarkUtils.hpp"
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "doctest.h"
 
 #include "engine/render/graph/RenderContext.hpp"

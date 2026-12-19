@@ -1,8 +1,12 @@
-#include "TestCommon.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "doctest.h"
 #include "game/systems/combat/HazardSystem.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
 #include "game/foundation/components/HazardComponents.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 
 using namespace NoMoreDay;

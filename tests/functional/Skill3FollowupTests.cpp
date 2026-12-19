@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 // 灵剑决 (Skill 3) 后续实现行为测试：限时召唤、紫电紫雷静电场、灵剑充能、
 // 弱点锁定溅射、剑阵共鸣攻速。所有机制数值必须从 skill_mechanics.json 读取。
 #include "TestCommon.hpp"
@@ -5,11 +6,14 @@
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
@@ -18,7 +22,7 @@
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/SummonAISystem.hpp"
 #include "game/systems/skill/SummonLifecycleSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <vector>
 

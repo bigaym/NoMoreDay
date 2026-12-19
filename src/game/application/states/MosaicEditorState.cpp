@@ -14,7 +14,7 @@
 #include "game/foundation/data/AffixMapping.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/systems/world/MapAffixCalculator.hpp"
-#include "game/systems/world/MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 #include <algorithm>
 
 

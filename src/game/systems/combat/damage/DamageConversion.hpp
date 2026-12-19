@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/damage/DamageTypes.hpp"
 #include "core/logging/Logger.hpp"

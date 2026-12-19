@@ -4,16 +4,13 @@
 #include "SkillKeyNodeMatrixTestHelpers.hpp"
 
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
-#include "game/systems/skill/behaviors/BloodSea.hpp"
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
+#include "game/systems/skill/BloodSea.hpp"
+#include "game/systems/skill/HeavenlySwordDescent.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <cstdint>
 

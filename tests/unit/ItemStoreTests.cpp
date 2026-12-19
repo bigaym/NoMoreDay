@@ -1,9 +1,10 @@
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "game/systems/item/storage/ItemStore.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
 #include <type_traits>
 #include <unordered_map>
 #include <vector>
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 using namespace NoMoreDay;
 

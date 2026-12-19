@@ -2,7 +2,8 @@
 
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/systems/ai/AISystem.hpp"
 #include "game/systems/world/EnemySpawnSystem.hpp"

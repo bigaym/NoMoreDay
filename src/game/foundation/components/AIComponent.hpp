@@ -1,5 +1,5 @@
 #pragma once
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include <cmath>
 #include <entt/entt.hpp>
 

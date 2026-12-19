@@ -1,5 +1,7 @@
 #pragma once
-#include "engine/render/GPUData.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 #include <entt/entt.hpp>
 #include <functional>
 #include <vector>

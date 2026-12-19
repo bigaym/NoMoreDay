@@ -1,6 +1,9 @@
 #include "game/systems/world/TilemapCollisionSystem.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
+#include "game/foundation/components/PlayerState.hpp"
 #include "game/systems/physics/PhysicsConstants.hpp"
 #include <cmath>
 #include <algorithm>
@@ -17,7 +20,7 @@ bool TilemapCollisionSystem::IsPositionWalkable(const MapSystem &mapSystem,
 
 bool TilemapCollisionSystem::IsAreaWalkable(const MapSystem &mapSystem, const Vector2 &pos, float radius) {
     using namespace NoMoreDay::Constants::World;
-    
+
     // Calculate AABB bounds in Tile Coordinates
     float minX = pos.x - radius;
     float maxX = pos.x + radius;
@@ -125,6 +128,110 @@ void TilemapCollisionSystem::ResolveCollision(const MapSystem &map, const Positi
         vel.vy = 0;
       }
     }
+}
+
+void TilemapCollisionSystem::PerformDashStep(entt::registry& registry, entt::entity entity, DashComponent& dash, Position& pos, Velocity& vel, float dt, const NoMoreDay::systems::SpatialHashGrid& grid, const MapSystem* map) {
+    // 1. Calculate intended movement
+    float moveX = vel.vx * dt;
+    float moveY = vel.vy * dt;
+    float distSq = moveX * moveX + moveY * moveY;
+
+    using namespace NoMoreDay::Constants::Physics;
+    if (distSq < MIN_DIST_SQ_THRESHOLD) return;
+
+    float dist = std::sqrt(distSq);
+
+    // 2. Stepping for CCD
+    // Use a step size smaller than player size/wall thickness
+    // Assuming player radius approx 15.0f.
+    using namespace NoMoreDay::Constants::Physics;
+    int steps = static_cast<int>(std::ceil(dist / CCD_STEP_SIZE));
+    if (steps == 0) steps = 1;
+
+    float stepX = moveX / static_cast<float>(steps);
+    float stepY = moveY / static_cast<float>(steps);
+
+    // Current test position
+    float currX = pos.x;
+    float currY = pos.y;
+
+    using namespace NoMoreDay::Constants::Physics;
+    using namespace NoMoreDay::Constants::Physics;
+    float entityRadius = DEFAULT_ENTITY_RADIUS;
+    if (registry.all_of<Radius>(entity)) {
+        entityRadius = registry.get<Radius>(entity).value;
+    }
+    // Reduced radius for map collision to match GameplayState logic and prevent sticking
+    float collisionRadius = std::max(1.0f, entityRadius * MAP_COLLISION_RADIUS_FACTOR);
+    const bool isPhasing = registry.any_of<PhaseTag>(entity);
+
+    for (int i = 0; i < steps; ++i) {
+        float nextX = currX + stepX;
+        float nextY = currY + stepY;
+
+        bool hit = false;
+
+        if (!isPhasing) {
+            // A. Check Tilemap (Static World)
+            if (map) {
+                 // Use IsAreaWalkable to check the full body of the entity against the map area
+                 // This prevents tunneling through corners or "staircase" tiles
+                 if (!IsAreaWalkable(*map, {nextX, nextY}, collisionRadius)) {
+                     // LOG_INFO("Dash Collision: Hit Wall at ({:.2f}, {:.2f})", nextX, nextY);
+                     hit = true;
+                 }
+            }
+
+            // B. Check Dynamic Entities (via Grid)
+            if (!hit) {
+                // Query around next position
+                // Search radius needs to include the entity radius + check margin
+                grid.query({nextX, nextY}, entityRadius + 20.0f, [&](entt::entity neighbor, const Position& nPos) {
+                    if (hit) return; // Already hit in this step
+                    if (neighbor == entity) return;
+
+                    if (registry.any_of<ColliderComponent>(neighbor)) {
+                        const auto& col = registry.get<ColliderComponent>(neighbor);
+                        if (col.type == ColliderType::Static) {
+                             // Circle-AABB Check
+                             float hw = col.width * 0.5f;
+                             float hh = col.height * 0.5f;
+
+                             float closestX = std::clamp(nextX, nPos.x - hw, nPos.x + hw);
+                             float closestY = std::clamp(nextY, nPos.y - hh, nPos.y + hh);
+
+                             float cdx = nextX - closestX;
+                             float cdy = nextY - closestY;
+                             float dSq = cdx*cdx + cdy*cdy;
+
+                             if (dSq < entityRadius * entityRadius) {
+                                 hit = true;
+                             }
+                        }
+                    }
+                });
+            }
+        }
+
+        if (hit) {
+            // Stop dash
+            dash.isDashing = false;
+            dash.dashTimer = 0.0f;
+            vel.vx = 0;
+            vel.vy = 0;
+            registry.remove<PhaseTag>(entity);
+
+            // Stop at current position (before hitting wall)
+            break;
+        } else {
+            currX = nextX;
+            currY = nextY;
+        }
+    }
+
+    // 3. Commit position
+    pos.x = currX;
+    pos.y = currY;
 }
 
 } // namespace NoMoreDay

@@ -56,29 +56,16 @@ add_library(NoMoreDayGameUi STATIC
     UiRuntime.cpp
     UiTooltipController.cpp
     UiViewport.cpp
-    WorldUiFrame.cpp
-)
-
-target_include_directories(NoMoreDayGameUi PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(NoMoreDayGameUi SYSTEM PUBLIC
-    ${CMAKE_SOURCE_DIR}/third_party/json/include
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external/glfw/include
 )
 
 target_link_libraries(NoMoreDayGameUi
     PUBLIC
-    NoMoreDayGameSkill
+    NoMoreDayGameData
     NoMoreDayGameItem
     NoMoreDayGameUiShared
-    NoMoreDayGameWorld
-    NoMoreDayGameCombat
-    NoMoreDayGameData
-    NoMoreDayGamePersistence
-    NoMoreDayGameContracts
-    NoMoreDayGameStats
-    NoMoreDayEngine
+    NoMoreDayEngineRenderCore
+    NoMoreDayEngineResource
+    NoMoreDayEngineSystems
     NoMoreDayCore
     raylib
     glfw
@@ -87,40 +74,22 @@ target_link_libraries(NoMoreDayGameUi
     Taskflow
     xsimd
     Tracy
+    PRIVATE
+    NoMoreDayGameCombat
+    NoMoreDayGameContracts
+    NoMoreDayGameContractsCore
+    NoMoreDayGamePersistence
+    NoMoreDayGamePhysics
+    NoMoreDayGameServices
+    NoMoreDayGameSkill
+    NoMoreDayGameStats
+    NoMoreDayGameUtils
+    NoMoreDayGameWorld
 )
 target_link_libraries(NoMoreDayGameUi PRIVATE NoMoreDayAnalyzeFlags)
 
-if(WIN32)
-    target_compile_definitions(NoMoreDayGameUi PUBLIC GRAPHICS_API_OPENGL_43)
+target_link_libraries(NoMoreDayGameUi PUBLIC NoMoreDayCommonCompileOptions)
 
-    if(MSVC)
-        # RelWithDebInfo defaults to /Ob1; upgrade to /Ob2 to avoid D9025 warnings.
-        target_compile_options(NoMoreDayGameUi PUBLIC
-            $<$<CONFIG:Release>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-            $<$<CONFIG:RelWithDebInfo>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-        )
-        if(ENABLE_RUNTIME_OPT)
-            target_compile_options(NoMoreDayGameUi PUBLIC
-                $<$<CONFIG:Release>:/Gw /Gy>
-            )
-        endif()
-    endif()
-
-    target_compile_definitions(NoMoreDayGameUi PUBLIC WIN32_LEAN_AND_MEAN NOGDI NOUSER NOMINMAX)
-endif()
-
-if(COMBAT_DEFENSE_DEBUG)
-    target_compile_definitions(NoMoreDayGameUi PUBLIC COMBAT_DEFENSE_DEBUG=1)
-else()
-    target_compile_definitions(NoMoreDayGameUi PUBLIC COMBAT_DEFENSE_DEBUG=0)
-endif()
-
-if(COMBAT_TELEMETRY_ENABLED)
-    target_compile_definitions(NoMoreDayGameUi PUBLIC COMBAT_TELEMETRY_ENABLED=1)
-else()
-    target_compile_definitions(NoMoreDayGameUi PUBLIC COMBAT_TELEMETRY_ENABLED=0)
-endif()
-
-target_precompile_headers(NoMoreDayGameUi PRIVATE ${CMAKE_SOURCE_DIR}/src/game/pch.hpp)
-
+target_precompile_headers(NoMoreDayGameUi REUSE_FROM NoMoreDayGamePch)
+nmd_enable_source_debug_info(NoMoreDayGameUi)
 add_dependencies(NoMoreDayGameUi GenerateTags)

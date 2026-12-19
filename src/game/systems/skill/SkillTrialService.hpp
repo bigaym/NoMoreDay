@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/SkillTrialComponent.hpp"
 #include <entt/entt.hpp>
 

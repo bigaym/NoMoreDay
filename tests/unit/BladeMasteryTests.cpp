@@ -2,8 +2,10 @@
 
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/foundation/data/BladeMasteryRegistry.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
 #include "game/systems/skill/BladeMasteryService.hpp"

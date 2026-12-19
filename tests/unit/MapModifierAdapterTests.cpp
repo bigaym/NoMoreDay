@@ -2,14 +2,16 @@
 
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/data/MapAffix.hpp"
 #include "game/foundation/stats/AttributePipeline.hpp"
 #include "game/systems/modifier/MapModifierAdapter.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
-#include "game/systems/world/MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 
 #include <cstdint>
 

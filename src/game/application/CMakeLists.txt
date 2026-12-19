@@ -6,6 +6,7 @@
 
 add_subdirectory(scene)       # NoMoreDayGameScene (top)
 add_subdirectory(persistence) # NoMoreDayGamePersistence (top)
+add_subdirectory(services)    # NoMoreDayGameServices (top)
 add_subdirectory(ui)          # NoMoreDayGameUi (top)
 add_subdirectory(input)       # NoMoreDayGameInput (top)
 add_subdirectory(render)      # NoMoreDayGameRender (top)

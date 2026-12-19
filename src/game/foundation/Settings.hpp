@@ -1,5 +1,5 @@
 #pragma once
-#include "engine/render/core/RenderConstants.hpp"
+#include "core/render/RenderTypes.hpp"
 #include <nlohmann/json.hpp>
 #include <array>
 #include <algorithm>

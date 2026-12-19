@@ -1,11 +1,13 @@
 #include "game/systems/skill/ProcEngine.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/PersistentCooldownService.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillStatusService.hpp"
@@ -252,7 +254,7 @@ void ExecuteAction(entt::registry& reg, entt::entity listener,
     }
     case TriggerActionKind::ApplyAilment: {
         const entt::entity target = ResolveStatusTarget(reg, act, listener);
-        systems::AilmentApplyRequest request;
+        AilmentApplyRequest request;
         request.ailment = static_cast<AilmentType>(act.ailment_type);
         request.source = listener;
         request.duration = act.status_duration_override > 0.0f
@@ -263,7 +265,7 @@ void ExecuteAction(entt::registry& reg, entt::entity listener,
             act.skill_id != 0 ? act.skill_id : act.source_id);
         // 透传触发链深度，供异常事件出口执行二次派生门禁。
         request.trigger_depth = act.depth;
-        if (!systems::AilmentApplier::Apply(reg, target, request)) {
+        if (!ResolveAilmentApply(reg, target, request)) {
             LOG_WARN("ProcEngine: AilmentApplier rejected ailment {} on entity {}",
                      act.ailment_type, static_cast<uint32_t>(target));
         }

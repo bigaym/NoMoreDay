@@ -3,9 +3,9 @@
 #include "game/application/ui/UICharacterController.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UiDrawList.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 
 #include "raylib.h"
 

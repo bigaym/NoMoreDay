@@ -1,7 +1,9 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/systems/skill/SkillTrialService.hpp"
 
 #include "game/foundation/components/AuxSkillUnlockComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillScrollRegistry.hpp"
 #include "game/foundation/data/SkillUnlockService.hpp"
 #include "core/logging/Logger.hpp"

@@ -1,13 +1,13 @@
 #include "game/systems/vfx/SwordIntentVisualSystem.hpp"
 
 #include "engine/render/GPUParticleSystem.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/RenderSystem.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 #include "engine/render/trail/GPUTrailRenderer.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/vfx/SwordIntentVisualComponent.hpp"
 #include "raymath.h"
 

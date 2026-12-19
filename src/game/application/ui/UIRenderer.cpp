@@ -1,3 +1,5 @@
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/application/ui/UIRenderer.hpp"
 #include "engine/resource/AssetLoadingSystem.hpp"
 #include "engine/resource/UIAssetRegistry.hpp"

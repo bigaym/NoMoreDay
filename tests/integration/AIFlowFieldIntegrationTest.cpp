@@ -2,9 +2,10 @@
 #include "doctest.h"
 #include "game/systems/ai/AISystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 #include "engine/render/GPUFlowFieldSystem.hpp"
 #include "game/systems/world/MapSystem.hpp"
 

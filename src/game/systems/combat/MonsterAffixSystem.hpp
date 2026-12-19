@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "core/logging/Logger.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
@@ -6,7 +7,10 @@
 #include "game/foundation/components/AdvancedAffixComponents.hpp" // For TeleportationComponent, etc
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EliteModifierComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/HazardComponents.hpp" // For HazardComponent
@@ -15,7 +19,9 @@
 
 #include "core/utils/Branchless.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp" // For MonsterAffixComponent
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/CombatEvents.hpp"
@@ -27,6 +33,7 @@
 #include <algorithm>
 #include <cmath>
 #include <entt/entt.hpp>
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 
 namespace NoMoreDay {

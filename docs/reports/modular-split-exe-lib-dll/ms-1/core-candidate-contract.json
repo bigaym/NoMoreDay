@@ -88,6 +88,7 @@
       "src/core/math/ThreadSafeRandom.hpp",
       "src/core/math/Tilemask.hpp",
       "src/core/math/UUID.hpp",
+      "src/core/render/RenderTypes.hpp",
       "src/core/threading/Parallel.hpp",
       "src/core/utils/Branchless.hpp",
       "src/core/utils/FmtBuffer.hpp",

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/render/GPUData.hpp"
+#include "core/render/RenderTypes.hpp"
 #include "raylib.h"
 #include <vector>
 #include <cstdint>

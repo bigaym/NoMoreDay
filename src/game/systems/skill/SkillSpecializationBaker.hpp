@@ -2,7 +2,7 @@
 
 #include <entt/entt.hpp>
 #include <cstdint>
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 

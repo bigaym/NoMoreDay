@@ -12,6 +12,7 @@
 #include <cstdint>
 
 #include <entt/entt.hpp>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 // Forward declarations of the gameplay components read by the hotbar/buff
 // interaction path (defined in game/foundation/components). Update() keeps the

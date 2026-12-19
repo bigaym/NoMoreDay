@@ -15,6 +15,9 @@
 # final link without exposing engine APIs through the contract interface.
 
 add_library(NoMoreDayGameContracts STATIC
+    AilmentResolutionHooks.cpp
+    ModifierWatchHooks.cpp
+    StatSourceContributor.cpp
     CombatAntiMeta.cpp
     CombatEventDispatcher.cpp
     CombatTelemetry.cpp
@@ -23,20 +26,10 @@ add_library(NoMoreDayGameContracts STATIC
     DamageResolutionHooks.cpp
 )
 
-target_include_directories(NoMoreDayGameContracts PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(NoMoreDayGameContracts SYSTEM PUBLIC
-    ${CMAKE_SOURCE_DIR}/third_party/json/include
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external/glfw/include
-)
-
 target_link_libraries(NoMoreDayGameContracts
     PUBLIC
     NoMoreDayGameContractsCore
     NoMoreDayGameData
-    NoMoreDayGameUtils
-    NoMoreDayGameStats
     NoMoreDayCore
     raylib
     glfw
@@ -44,41 +37,16 @@ target_link_libraries(NoMoreDayGameContracts
     EnTT::EnTT
     Taskflow
     xsimd
+    PRIVATE
+    NoMoreDayGameStats
+    NoMoreDayGameUtils
+    NoMoreDayEngineSystems
 )
-target_link_libraries(NoMoreDayGameContracts PRIVATE NoMoreDayEngine)
+
 target_link_libraries(NoMoreDayGameContracts PRIVATE NoMoreDayAnalyzeFlags)
 
-if(WIN32)
-    target_compile_definitions(NoMoreDayGameContracts PUBLIC GRAPHICS_API_OPENGL_43)
+target_link_libraries(NoMoreDayGameContracts PUBLIC NoMoreDayCommonCompileOptions)
 
-    if(MSVC)
-        # RelWithDebInfo defaults to /Ob1; upgrade to /Ob2 to avoid D9025 warnings.
-        target_compile_options(NoMoreDayGameContracts PUBLIC
-            $<$<CONFIG:Release>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-            $<$<CONFIG:RelWithDebInfo>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-        )
-        if(ENABLE_RUNTIME_OPT)
-            target_compile_options(NoMoreDayGameContracts PUBLIC
-                $<$<CONFIG:Release>:/Gw /Gy>
-            )
-        endif()
-    endif()
-
-    target_compile_definitions(NoMoreDayGameContracts PUBLIC WIN32_LEAN_AND_MEAN NOGDI NOUSER NOMINMAX)
-endif()
-
-if(COMBAT_DEFENSE_DEBUG)
-    target_compile_definitions(NoMoreDayGameContracts PUBLIC COMBAT_DEFENSE_DEBUG=1)
-else()
-    target_compile_definitions(NoMoreDayGameContracts PUBLIC COMBAT_DEFENSE_DEBUG=0)
-endif()
-
-if(COMBAT_TELEMETRY_ENABLED)
-    target_compile_definitions(NoMoreDayGameContracts PUBLIC COMBAT_TELEMETRY_ENABLED=1)
-else()
-    target_compile_definitions(NoMoreDayGameContracts PUBLIC COMBAT_TELEMETRY_ENABLED=0)
-endif()
-
-target_precompile_headers(NoMoreDayGameContracts PRIVATE ${CMAKE_SOURCE_DIR}/src/game/pch.hpp)
-
+target_precompile_headers(NoMoreDayGameContracts REUSE_FROM NoMoreDayGamePch)
+nmd_enable_source_debug_info(NoMoreDayGameContracts)
 add_dependencies(NoMoreDayGameContracts GenerateTags)

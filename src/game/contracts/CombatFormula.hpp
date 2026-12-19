@@ -1,6 +1,5 @@
 #pragma once
-#include "game/foundation/components/Common.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include <algorithm>
 #include <cmath>
 

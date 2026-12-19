@@ -1,5 +1,5 @@
 #include "game/systems/skill/ShadowSystem.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/foundation/components/Combat.hpp"
 

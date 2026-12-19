@@ -1,7 +1,7 @@
 #include "doctest.h"
 
 #include "engine/render/ComputeBuffer.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/RenderConstants.hpp"
 #include "engine/resource/ResourceManager.hpp"

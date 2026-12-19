@@ -1,11 +1,11 @@
 #include "TestCommon.hpp"
+#include "game/systems/item/ItemFactory.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/systems/item/ItemConstants.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/systems/item/InventorySystem.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/application/ui/UISystem.hpp"
 

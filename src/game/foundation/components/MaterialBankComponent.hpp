@@ -2,7 +2,6 @@
 #include <vector>
 #include <cstdint>
 #include <algorithm>
-#include <nlohmann/json.hpp>
 
 namespace NoMoreDay {
 
@@ -18,14 +17,6 @@ struct MaterialEntry {
         return id == other.id;
     }
 };
-
-inline void to_json(nlohmann::json& j, const MaterialEntry& e) {
-    j = nlohmann::json{{"id", e.id}, {"count", e.count}};
-}
-inline void from_json(const nlohmann::json& j, MaterialEntry& e) {
-    j.at("id").get_to(e.id);
-    j.at("count").get_to(e.count);
-}
 
 struct MaterialBankComponent {
     std::vector<MaterialEntry> materials;
@@ -94,16 +85,5 @@ struct MaterialBankComponent {
         return GetCount(materialId) >= amount;
     }
 };
-
-inline void to_json(nlohmann::json& j, const MaterialBankComponent& c) {
-    j = nlohmann::json{{"materials", c.materials}};
-}
-inline void from_json(const nlohmann::json& j, MaterialBankComponent& c) {
-    if (j.contains("materials")) {
-        j.at("materials").get_to(c.materials);
-        // Ensure sorted after loading just in case the JSON was manually edited or corrupted
-        std::sort(c.materials.begin(), c.materials.end());
-    }
-}
 
 } // namespace NoMoreDay

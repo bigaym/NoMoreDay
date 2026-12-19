@@ -1,5 +1,4 @@
 #include "doctest.h"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/data/BiomeRegistry.hpp"
 #include "game/systems/world/BiomeMapGenerator.hpp"
 #include <array>

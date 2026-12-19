@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/components/TransformComponents.hpp"
 
 #include "BenchmarkUtils.hpp"
 #include "TestCommon.hpp"
@@ -7,7 +8,7 @@
 #include "game/foundation/data/BiomeRegistry.hpp"
 #include "game/systems/world/EnemySpawnSystem.hpp"
 #include "game/systems/world/MapSystem.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include <array>
 #include <cmath>
 #include <filesystem>

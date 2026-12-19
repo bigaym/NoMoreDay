@@ -1,7 +1,6 @@
 #pragma once
 
 #include <entt/entt.hpp>
-#include "game/application/scene/SceneManager.hpp"
 #include "raylib.h"
 
 // Forward declarations
@@ -12,7 +11,7 @@ namespace NoMoreDay {
 
 class PortalSystem {
 public:
-    PortalSystem(SceneManager& sceneManager);
+    PortalSystem();
     ~PortalSystem();
     
     void Update(entt::registry& registry, float dt);
@@ -29,7 +28,6 @@ private:
     void UpdatePortalAnimations(entt::registry& registry, float dt);
     void AdvanceRiftLayer(entt::registry& registry, entt::entity player);
     
-    SceneManager& m_sceneManager;
     entt::entity m_lastTriggeredPortal = entt::null;
 
     // VFX Resources

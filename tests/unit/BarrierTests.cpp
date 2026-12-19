@@ -1,7 +1,8 @@
 #pragma once
 #include "doctest.h"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
 #include "game/systems/combat/RegenerationSystem.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"

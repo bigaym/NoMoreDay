@@ -1,14 +1,18 @@
 #pragma once
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillContract.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
 
 namespace NoMoreDay {
+
+struct SkillTreeDefinition;
 
 struct SkillData {
   uint32_t id;
@@ -37,6 +41,9 @@ struct SkillData {
 
 class SkillRegistry {
 public:
+  SkillRegistry();
+  ~SkillRegistry();
+
   static SkillRegistry &Get();
 
   void LoadFromJson(const std::string &path);
@@ -80,14 +87,12 @@ public:
   }
 
   void RegisterSkill(const SkillData &data) { skills_[data.id] = data; }
-  void RegisterSkillTree(const SkillTreeDefinition &tree) {
-    skill_trees_[tree.skill_id] = tree;
-  }
+  void RegisterSkillTree(const SkillTreeDefinition &tree);
 
 private:
-  SkillRegistry() = default;
+  struct SkillTreeStorage;
+  std::unique_ptr<SkillTreeStorage> skill_tree_storage_;
   std::unordered_map<uint32_t, SkillData> skills_;
-  std::unordered_map<uint32_t, SkillTreeDefinition> skill_trees_;
   std::unordered_map<uint32_t, SkillContractDefinition> skill_contracts_;
   std::filesystem::path loaded_skills_path_;
   std::string last_error_;

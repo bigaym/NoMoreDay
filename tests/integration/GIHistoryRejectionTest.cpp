@@ -1,6 +1,7 @@
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
+#include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 #include "engine/render/graph/RenderContext.hpp"
@@ -92,6 +93,7 @@ NoMoreDay::render::graph::RenderContext R3GIBuildContext(
   context.resources = &resources;
   context.qualityManager = &qm;
   context.camera = camera;
+  context.particleEmissionView = &NoMoreDay::systems::GPUParticleSystem::Get();
   context.hdrSceneBuffer = hdr;
   context.giRadianceTexture = radiance.texture;
   context.giRadianceWidth = radiance.width;

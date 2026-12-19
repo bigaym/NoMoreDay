@@ -1,7 +1,8 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/impl/ProcBudgetManager.hpp"
 #include <array>

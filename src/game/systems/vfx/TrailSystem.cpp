@@ -1,5 +1,5 @@
 #include "game/systems/vfx/TrailSystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/vfx/MotionTrailComponent.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 #include "engine/render/GPUParticleSystem.hpp"

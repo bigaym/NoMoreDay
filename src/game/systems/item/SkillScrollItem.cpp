@@ -1,4 +1,5 @@
 #include "game/systems/item/SkillScrollItem.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 namespace NoMoreDay {
 

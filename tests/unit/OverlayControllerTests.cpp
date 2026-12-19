@@ -6,7 +6,7 @@
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRuntime.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 
 #include "raylib.h"

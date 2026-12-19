@@ -2,13 +2,22 @@
 #include "entt/entt.hpp"
 #include <functional>
 #include <vector>
-#include <taskflow/taskflow.hpp>
 #include "raylib.h"
 #include "game/foundation/data/TagRegistry.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillSnapshot.hpp"
 #include "engine/render/SkillVfxEvent.hpp"
 
+namespace tf { class Executor; }
+
 namespace NoMoreDay {
+struct CombatEvent;
+struct SkillData;
+struct PreCastShadowDuplicationResult;
+enum class ScopePolicy : uint8_t;
+struct SpecializedSkill;
+struct SkillSlot;
+struct BakedSkillProfile;
+struct BakedAuxProfile;
 namespace systems { class SpatialHashGrid; }
 
 enum class SkillState : uint8_t {
@@ -71,8 +80,8 @@ struct SkillExecutionContext {
 SkillExecutionContext BuildSkillVfxContext(entt::registry& registry,
                                            const SkillExecution& exec);
 void EmitSkillVfxEvent(const SkillExecutionContext& context,
-                       SkillVfxEventType type, float intensity,
-                       uint32_t nodeRoleMask);
+                       SkillVfxEventType type, float intensity = 1.0f,
+                       uint32_t nodeRoleMask = 0u);
 
 struct TriggerBudget {
     uint8_t depth = 0;
@@ -168,6 +177,14 @@ public:
      * @brief Reset all talent points for a specific skill and refund them.
      */
     static bool ResetTalents(entt::registry& registry, entt::entity entity, uint32_t skill_id);
+
+    static int SpawnTriggeredSkillExecution(
+        entt::registry &registry, entt::entity caster,
+        uint32_t source_skill_id, uint64_t source_cast_id, Tag source_tags,
+        entt::entity target, uint32_t trigger_skill_id,
+        const SkillData *trigger_skill, bool consumes_mana,
+        float effectiveness, uint32_t node_id, uint8_t parent_depth,
+        Vector2 trigger_target, uint8_t &out_trigger_depth);
 
     /**
      * @brief Reset all talent points for ALL skills and refund them.
@@ -276,6 +293,22 @@ private:
                                   float trigger_effectiveness = -1.0f);
     static float QueryTriggerEffectiveness(uint64_t cast_id);
     static uint64_t NextCastId();
+    static bool FinalizeTryCast(entt::registry& registry, entt::entity entity,
+                                int slot_index, SkillSlot& slot,
+                                const SkillData* data,
+                                const SpecializedSkill* specialized,
+                                bool has_contract, Tag effective_tags,
+                                float raw_cooldown, float final_mana_cost,
+                                const PreCastShadowDuplicationResult& shadowHook,
+                                bool isSwordArrayRelocate, bool flowingRiver,
+                                bool shadowDashCast, int maxCharges,
+                                CombatStats* stats, Vector2 target_pos,
+                                const std::vector<uint32_t>& allocated_transmuters);
+
+    static void RegisterSkillHitHookInternal(uint32_t &handler_id);
+    static void HandleContractTriggerOnHit(entt::registry &registry,
+                                           const CombatEvent &evt,
+                                           entt::entity caster);
 
     static inline std::vector<SkillHook> s_pre_cast_hooks;
     static inline uint32_t s_onSkillHitHandlerId = 0;

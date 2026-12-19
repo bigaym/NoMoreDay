@@ -1,4 +1,4 @@
-#include "MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 #include <array>
 #include <unordered_map>
 #include <stdexcept>

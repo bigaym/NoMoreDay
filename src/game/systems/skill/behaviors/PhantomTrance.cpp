@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file PhantomTrance.cpp
  * @brief 绝影绝剑 (ID 9) - 绝影形态与附魔窗口行为实现
@@ -6,28 +7,34 @@
  * 死亡螺旋与孤注一掷等持续效果；形态结束后结算爆发、冷却返还、重生/嗜血回复，
  * 并开启附魔窗口（元素尾附与意念穿透）。
  */
-#include "PhantomTrance.hpp"
-#include "SkillBehaviorBase.hpp"
-#include "SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/PhantomTrance.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/generated/PhantomTranceSpecState.gen.hpp"
+#include "game/systems/skill/generated/PhantomTranceSpecState.gen.hpp"
 #include "raymath.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <string>
 #include <vector>
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay::skills {
 
@@ -156,13 +163,13 @@ CollectEnemiesInRadius(entt::registry &registry, const Position &center,
 void ApplyAilment(entt::registry &registry, entt::entity target,
                   entt::entity source, AilmentType type, float magnitude,
                   float duration) {
-  systems::AilmentApplyRequest request;
+  AilmentApplyRequest request;
   request.ailment = type;
   request.source = source;
   request.magnitude = magnitude;
   request.duration = duration;
   request.stacks = 1;
-  (void)systems::AilmentApplier::Apply(registry, target, request);
+  (void)ResolveAilmentApply(registry, target, request);
 }
 
 // 构造形态增益 Buff：按已点节点裁剪 modifier。
@@ -849,5 +856,14 @@ bool PhantomTrance::Update(entt::registry &registry, entt::entity owner,
 }
 
 REGISTER_SKILL_BEHAVIOR(PhantomTrance)
-void RegisterPhantomTrance() {}
+
+namespace {
+struct PhantomTranceRuntimeRegistrar {
+  PhantomTranceRuntimeRegistrar() {
+    SkillBehaviorRegistry::RegisterPhantomTranceUpdateHook(
+        &PhantomTrance::Update);
+  }
+};
+const PhantomTranceRuntimeRegistrar s_phantom_trance_runtime_registrar;
+} // namespace
 } // namespace NoMoreDay::skills

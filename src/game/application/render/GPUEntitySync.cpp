@@ -3,17 +3,34 @@
 #include "engine/vfx/VFXTypes.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/stats/AttributePipeline.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 namespace NoMoreDay::render {
 
 using namespace NoMoreDay::components;
 using NoMoreDay::BuffType;
+
+// 将战斗属性映射为渲染侧视觉统计，保持与原属性管线适配结果一致。
+static void MapCombatStatsToGPUVisual(const CombatStats &src,
+                                      components::GPUVisualStats &dst) {
+  dst.weaponDamage = (src.min_weapon_damage + src.max_weapon_damage) * 0.5f;
+  dst.attackSpeed = src.attack_speed;
+  dst.critChance = src.crit_chance;
+  dst.critDamage = src.crit_damage;
+  dst.defenseRating = src.effective_armor_dr;
+  float br = (src.max_health > 0) ? (src.barrier / src.max_health) : 0.0f;
+  dst.statusStrength = 0.0f;
+  dst.glowIntensity = br;
+  uint32_t r = 255, g = 255, b = 255, a = 255;
+  dst.glowColorPacked = (a << 24) | (b << 16) | (g << 8) | r;
+}
 
 // =================================================================================================
 // GPUPhysicsSync Implementation
@@ -134,8 +151,7 @@ std::vector<uint32_t> GPUVisualSync::Execute(
       auto &visualStats = visualBuffer[slot];
       // CombatStats is guaranteed by view
       auto &stats = view.get<CombatStats>(entity);
-      // Corrected: NoMoreDay::AttributePipeline (not systems::)
-      NoMoreDay::AttributePipeline::ToGPU(stats, visualStats);
+      MapCombatStatsToGPUVisual(stats, visualStats);
 
       visualStats.activeStatusMask = 0;
       if (storage.contains(entity)) {

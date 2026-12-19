@@ -1,11 +1,13 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/ChainBranchDeliverySystem.hpp"
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
 #include "engine/render/SkillVfxEvent.hpp"
@@ -287,7 +289,7 @@ void ChainBranchDeliverySystem::Update(entt::registry &registry,
 
       // 存活目标附加异常；数据驱动档案未显式配置时回落到旧连锁的默认感电。
       if (registry.valid(target) && !registry.any_of<KilledTag>(target)) {
-        systems::AilmentApplyRequest applyReq;
+        AilmentApplyRequest applyReq;
         if (chain.ailment_type != 0 && chain.ailment_stacks > 0) {
           applyReq.ailment = static_cast<AilmentType>(chain.ailment_type);
           applyReq.magnitude = chain.ailment_magnitude > 0.0f
@@ -306,7 +308,7 @@ void ChainBranchDeliverySystem::Update(entt::registry &registry,
         }
         applyReq.source = owner;
         applyReq.source_skill_id = static_cast<int>(skillId);
-        (void)systems::AilmentApplier::Apply(registry, target, applyReq);
+        (void)ResolveAilmentApply(registry, target, applyReq);
       }
 
       // 以刚命中目标中心寻找下一跳；目标已销毁或缺少位置则结束连锁。

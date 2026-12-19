@@ -1,3 +1,4 @@
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/application/ui/GameUiCommandHandler.hpp"
 #include "game/application/ui/GameUiCommandHandlerInternal.hpp"
 

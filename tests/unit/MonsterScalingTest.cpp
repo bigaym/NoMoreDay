@@ -1,7 +1,6 @@
 #include "doctest.h"
 #include "game/foundation/utils/MonsterScaling.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include <cmath>
 
 using namespace NoMoreDay;

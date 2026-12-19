@@ -1,6 +1,8 @@
 #include "game/application/input/InputSystem.hpp"
 #include <cmath>
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/AstrolabeUIComponent.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
@@ -9,6 +11,7 @@
 #include "raylib.h"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "engine/render/CoordSystem.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

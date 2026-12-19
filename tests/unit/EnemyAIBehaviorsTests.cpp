@@ -1,3 +1,4 @@
+#include "game/foundation/components/TransformComponents.hpp"
 #include "TestCommon.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"

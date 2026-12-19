@@ -1,6 +1,6 @@
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/GPUTextSystem.hpp"
 
 #include <algorithm>

@@ -1,6 +1,7 @@
 #include "doctest.h"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/serialization/SkillProfileSerialization.hpp"
 
 #include <nlohmann/json.hpp>
 

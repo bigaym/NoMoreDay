@@ -4,7 +4,6 @@
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRuntime.hpp"
 #include "game/application/ui/UISystem.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/systems/world/LevelManager.hpp"

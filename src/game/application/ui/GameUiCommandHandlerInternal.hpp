@@ -10,12 +10,13 @@
 #include <utility>
 #include <vector>
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/Stats.hpp"
 #include "game/systems/item/CraftingSystem.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 

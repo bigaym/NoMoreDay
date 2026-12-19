@@ -1,9 +1,11 @@
 #include "game/application/render/HeightFieldAdapter.hpp"
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/MapComponent.hpp"
 #include "game/foundation/components/ShadowCasterComponent.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 
 #include <algorithm>
 #include <cmath>

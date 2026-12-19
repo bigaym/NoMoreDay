@@ -6,7 +6,9 @@
 #include "game/foundation/data/TalentData.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/PersistentFieldSystem.hpp"
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay::systems {
 
@@ -20,7 +22,7 @@ void CleanupSpecializedFields(entt::registry &registry, const entt::entity owner
     skills::DestroyOwnedPersistentFields(registry, owner, 12u);
   }
   if (selected_mastery != BladeMasteryId::HeavenlySword) {
-    skills::HeavenlySwordDescent::OnMasterySwitchCleanup(registry, owner);
+    SkillBehaviorRegistry::CleanupHeavenlyMastery(registry, owner);
   }
 }
 

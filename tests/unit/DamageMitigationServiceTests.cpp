@@ -1,8 +1,10 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "TestCommon.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/DamageMitigationService.hpp"
 
 namespace NoMoreDay {

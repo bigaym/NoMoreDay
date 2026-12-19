@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 // UMR 收尾与契约加固验收测试（计划 v1.2：Task 3.0 前置门禁 + Phase 6.3）。
 //
 // 覆盖：
@@ -10,16 +11,21 @@
 // 断言一律落在行为层可观测量上（组件字段/返回值），不复制实现公式，避免与实现同源。
 
 #include "TestCommon.hpp"
+#include "game/contracts/impl/StatsSystem.hpp"
 
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/systems/skill/behaviors/BeamChannelShared.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/foundation/components/skill/BeamChannelShared.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <cstdint>
 #include <unordered_map>

@@ -1,3 +1,4 @@
+#include "game/foundation/components/TransformComponents.hpp"
 #include "doctest.h"
 #include "game/foundation/data/TalentLayoutService.hpp"
 #include "game/foundation/data/TalentData.hpp"

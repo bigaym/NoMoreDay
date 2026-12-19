@@ -4,7 +4,10 @@
 #include "game/application/ui/GameUiSnapshotBuilder.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"      // EnemyTag
-#include "game/foundation/components/Common.hpp"           // PlayerTag, HealthComponent, Position
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+// PlayerTag, HealthComponent, Position
 #include "game/foundation/components/EnemyComponent.hpp"   // EnemyRarityComponent
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
@@ -12,9 +15,13 @@
 #include "game/foundation/components/MaterialBankComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"      // PlayerStats
 #include "game/foundation/components/Progression.hpp"      // AstrolabeComponent
-#include "game/foundation/components/SkillDefs.hpp"        // ActiveSkillsComponent, BladeResourceComponent, SummonComponent
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+// ActiveSkillsComponent, BladeResourceComponent, SummonComponent
 #include "game/foundation/components/StashComponent.hpp"
-#include "game/foundation/components/Stats.hpp"            // CombatStats, PrimaryStats
+#include "game/foundation/components/CombatStats.hpp"
+// CombatStats, PrimaryStats
 
 #include <entt/entt.hpp>
 #include <cstdint>

@@ -2,6 +2,7 @@
 #include "core/logging/Logger.hpp"
 #include <algorithm>
 #include <fstream>
+#include <nlohmann/json.hpp>
 
 namespace NoMoreDay {
 

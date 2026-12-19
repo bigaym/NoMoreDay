@@ -1,5 +1,6 @@
 #include "doctest.h"
 
+#include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/MaterialManager.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
@@ -8,7 +9,7 @@
 #include "engine/render/resources/FramebufferManager.hpp"
 #include "engine/resource/ResourceManager.hpp"
 #include "engine/vfx/VFXTypes.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/application/render/EmissiveStampAdapter.hpp"
 
 #include <array>
@@ -88,6 +89,7 @@ TEST_CASE("[Integration] GI - Long-run Stability Proxy (Resize + Tier Switch)") 
   context.resources = &resources;
   context.qualityManager = &qm;
   context.camera = &camera;
+  context.particleEmissionView = &NoMoreDay::systems::GPUParticleSystem::Get();
   context.hdrSceneBuffer = hdr;
   context.giDistanceFieldTexture = distanceField.colorTexture;
   context.giDistanceFieldWidth = distanceField.width;

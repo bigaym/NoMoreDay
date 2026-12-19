@@ -1,7 +1,8 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "TestCommon.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 
 namespace NoMoreDay {

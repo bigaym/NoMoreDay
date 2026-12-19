@@ -3,7 +3,7 @@
 
 #include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/foundation/data/SkillScrollRegistry.hpp"
-#include "game/systems/skill/SkillShopService.hpp"
+#include "game/application/services/SkillShopService.hpp"
 
 #include <cstdio>
 
@@ -25,7 +25,7 @@ GameUiResult GameUiCommandHandler::ExecuteOpenSkillShop(
       !registry.template all_of<NoMoreDay::SkillTrainerComponent>(trainer)) {
     return {false, GameUiResultCode::InvalidTarget, "Not a skill trainer", {}};
   }
-  if (!NoMoreDay::systems::SkillShopService::IsPlayerInTrainerRange(
+  if (!NoMoreDay::application::SkillShopService::IsPlayerInTrainerRange(
           registry, player, trainer)) {
     return {false, GameUiResultCode::TooFarAway, "Trainer is too far away", {}};
   }
@@ -74,24 +74,25 @@ GameUiResult GameUiCommandHandler::ExecutePurchaseSkillScroll(
   if (session == nullptr || !session->open) {
     return {false, GameUiResultCode::DomainPrecondition, "Shop is closed", {}};
   }
-  const auto outcome = NoMoreDay::systems::SkillShopService::PurchaseSkillScroll(
-      registry, session->trainer, player, scroll->id);
+  const auto outcome =
+      NoMoreDay::application::SkillShopService::PurchaseSkillScroll(
+          registry, session->trainer, player, scroll->id);
   switch (outcome.result) {
-  case NoMoreDay::systems::SkillShopResult::Success:
+  case NoMoreDay::application::SkillShopResult::Success:
     return {true, GameUiResultCode::Success, "", {}};
-  case NoMoreDay::systems::SkillShopResult::InvalidScroll:
+  case NoMoreDay::application::SkillShopResult::InvalidScroll:
     return {false, GameUiResultCode::InvalidTarget, "Unknown skill scroll",
             {}};
-  case NoMoreDay::systems::SkillShopResult::NoTrainer:
-  case NoMoreDay::systems::SkillShopResult::ShopClosed:
+  case NoMoreDay::application::SkillShopResult::NoTrainer:
+  case NoMoreDay::application::SkillShopResult::ShopClosed:
     return {false, GameUiResultCode::DomainPrecondition, "Shop is closed", {}};
-  case NoMoreDay::systems::SkillShopResult::TooFarAway:
+  case NoMoreDay::application::SkillShopResult::TooFarAway:
     return {false, GameUiResultCode::TooFarAway, "Trainer is too far away",
             {}};
-  case NoMoreDay::systems::SkillShopResult::AlreadyOwned:
+  case NoMoreDay::application::SkillShopResult::AlreadyOwned:
     return {false, GameUiResultCode::AlreadyOwned, "Skill already unlocked",
             {}};
-  case NoMoreDay::systems::SkillShopResult::NotEnoughGold:
+  case NoMoreDay::application::SkillShopResult::NotEnoughGold:
     return {false, GameUiResultCode::NotEnoughGold, "Not enough gold", {}};
   }
   return {false, GameUiResultCode::DomainPrecondition, "Purchase failed", {}};

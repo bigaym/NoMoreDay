@@ -49,8 +49,6 @@ struct SharedContext {
   // UI composition root owned by the application. Injected by Game so states
   // (e.g. GameplayState) can borrow it without constructing their own host.
   ui::GameUiHost *uiHost = nullptr;
-  // 切图或触发自动存档的回调请求 (slotIndex 默认为 0)
-  std::function<void(int slot)> requestSave;
   // U7 group 3: cross-layer crafting entry points. InventorySystem (Legendary
   // Core use) and UIRenderer (context-menu craft) live below the UI layer, so
   // they route through these callbacks instead of the legacy static

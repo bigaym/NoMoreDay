@@ -1,5 +1,6 @@
 #pragma once
-#include "TestCommon.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "doctest.h"
 #include "game/systems/physics/PhysicsUtils.hpp"
 #include "engine/render/GPUFlowFieldSystem.hpp"
 #include "engine/render/GPUParticleSystem.hpp"

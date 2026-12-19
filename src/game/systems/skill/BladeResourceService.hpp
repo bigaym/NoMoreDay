@@ -1,6 +1,8 @@
 #pragma once
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include <entt/entt.hpp>
+#include "game/foundation/data/BladeMasteryData.hpp"
 
 namespace NoMoreDay::systems {
 

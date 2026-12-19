@@ -7,7 +7,6 @@
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiRuntimeTypes.hpp"
 #include "game/application/ui/UiViewport.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 
 #include <fstream>

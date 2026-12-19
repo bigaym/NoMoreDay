@@ -1,6 +1,8 @@
 #include "TestCommon.hpp"
 #include "engine/render/GPULootSystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/application/render/GPULootAdapter.hpp"
 
 namespace NoMoreDay::render {

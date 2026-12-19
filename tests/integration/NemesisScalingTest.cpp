@@ -1,8 +1,12 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/systems/physics/SpatialGrid.hpp" // For SpatialHashGrid
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
 #include "game/foundation/components/NemesisComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"
 #include "game/systems/nemesis/NemesisGenerator.hpp"

@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/item/ItemFactory.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
 #include "core/logging/Logger.hpp"
@@ -8,14 +9,17 @@
 #include "engine/resource/RuneAssetRegistry.hpp"
 #include "engine/resource/UIAssetRegistry.hpp"
 #include "game/systems/item/ItemConstants.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
 #include "game/systems/item/LootFilter.hpp"
 #include "game/systems/item/MaterialRegistry.hpp"
 #include "game/systems/item/RunewordSystem.hpp"
 #include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/data/StatusSkillIdsJson.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 #include "game/foundation/data/TalentData.hpp"
+#include "game/foundation/serialization/ItemSerialization.hpp"
+#include "game/foundation/serialization/StatsSerialization.hpp"
+#include "game/foundation/serialization/WorldSerialization.hpp"
 #include <tracy/Tracy.hpp>
 #include <algorithm>
 #include <fstream>

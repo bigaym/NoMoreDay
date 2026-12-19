@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file BladeBoomerang.cpp
  * @brief 御剑·回旋 (ID 8) - 模块化回旋镖交付实现
@@ -7,25 +8,31 @@
  * 专精数值由 SkillSpecializationBaker case8 烘焙进 BakedDeliveryParams；
  * 行为内部调参（间隔/时长/比例）统一由 skill_mechanics.json 的 "8" 块提供。
  */
-#include "SkillBehaviorBase.hpp"
-#include "SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/StunApplication.hpp"
-#include "game/systems/skill/behaviors/generated/BladeBoomerangSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
+#include "game/systems/skill/generated/BladeBoomerangSpecState.gen.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
 #include "raylib.h"
 #include "raymath.h"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay::skills {
 
@@ -275,9 +282,9 @@ struct BladeBoomerang : SkillBehaviorBase<BladeBoomerang> {
                                       mech.GetFloat(kSkillId, 0, "bleed_magnitude", 10.0f));
       const float dur = mech.GetFloat(kSkillId, Bleed, "duration",
                                       mech.GetFloat(kSkillId, 0, "bleed_duration", 4.0f));
-      systems::AilmentApplyRequest req{
+      AilmentApplyRequest req{
           .ailment = AilmentType::Bleed, .source = caster, .magnitude = mag, .duration = dur, .stacks = 1};
-      if (systems::AilmentApplier::Apply(registry, target, req)) {
+      if (ResolveAilmentApply(registry, target, req)) {
         const entt::entity boomerang = findBoomerang();
         if (registry.valid(boomerang)) {
           registry.get<BoomerangComponent>(boomerang).bleed_damage_pool += mag * dur;

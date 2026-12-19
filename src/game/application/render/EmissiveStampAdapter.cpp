@@ -2,7 +2,9 @@
 
 #include "engine/render/MaterialManager.hpp"
 #include "engine/vfx/VFXTypes.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 
 #include <algorithm>
 #include <cmath>

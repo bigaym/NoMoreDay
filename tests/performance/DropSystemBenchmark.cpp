@@ -2,9 +2,10 @@
 
 #include "TestCommon.hpp"
 #include <entt/entt.hpp>
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/systems/item/ItemFactory.hpp"
 #include "game/systems/item/DropSystem.hpp"

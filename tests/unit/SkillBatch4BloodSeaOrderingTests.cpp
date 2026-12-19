@@ -1,13 +1,13 @@
 #include "TestCommon.hpp"
 #include "SkillKeyNodeMatrixTestHelpers.hpp"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
-#include "game/foundation/components/Stats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
-#include "game/systems/skill/behaviors/BloodSea.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/BloodSea.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <algorithm>
 #include <cstdint>

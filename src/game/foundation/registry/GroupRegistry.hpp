@@ -1,7 +1,9 @@
 #pragma once
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include <entt/entt.hpp>
 
 

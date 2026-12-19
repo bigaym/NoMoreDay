@@ -1,6 +1,6 @@
 #include "doctest.h"
 
-#include "game/application/ui/WorldUiFrame.hpp"
+#include "game/foundation/ui_shared/WorldUiFrame.hpp"
 
 namespace NoMoreDay::ui {
 

@@ -15,7 +15,7 @@ LEDGER_PATH = Path(
 
 def make_fixture_ledger() -> dict[str, object]:
     return {
-        "schema_version": "2.0",
+        "schema_version": "3.0",
         "scope": {
             "candidate_roots": [
                 {
@@ -126,6 +126,13 @@ def _scaffold_repo(root: Path) -> None:
     (root / "src" / "game").mkdir(parents=True)
     (root / "src" / "game" / "systems" / "world").mkdir(parents=True)
     (root / "src" / "pch.hpp").write_text("#pragma once\n", encoding="utf-8")
+
+
+def _write_fixture_files(root: Path, files: dict[str, str]) -> None:
+    for relative_path, content in files.items():
+        path = root / relative_path
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
 
 
 def _write_ledger(root: Path, ledger: dict[str, object]) -> Path:
@@ -512,6 +519,235 @@ class ModuleBoundaryCheckerTest(unittest.TestCase):
                     result.returncode, 2, result.stdout + result.stderr
                 )
                 self.assertIn("ERROR", result.stdout)
+
+
+    def test_schema3_undeclared_cross_target_include_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _scaffold_repo(root)
+            _write_ledger(root, make_fixture_ledger())
+            _write_fixture_files(root, {
+                "src/engine/render/systems/CMakeLists.txt": (
+                    "add_library(NoMoreDayEngineSystems STATIC System.cpp)\n"
+                ),
+                "src/engine/render/systems/System.cpp": (
+                    '#include "engine/resource/ResourceManager.hpp"\n'
+                ),
+                "src/engine/resource/CMakeLists.txt": (
+                    "add_library(NoMoreDayEngineResource STATIC Resource.cpp)\n"
+                ),
+                "src/engine/resource/Resource.cpp": (
+                    '#include "engine/resource/ResourceManager.hpp"\n'
+                ),
+                "src/engine/resource/ResourceManager.hpp": "#pragma once\n",
+            })
+            result = self.run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(
+                "undeclared cross-target include: "
+                "src/engine/render/systems/System.cpp:1", result.stdout
+            )
+            self.assertIn(
+                "NoMoreDayEngineSystems does not declare "
+                "NoMoreDayEngineResource", result.stdout
+            )
+
+    def test_schema3_transitive_public_cmake_visibility_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _scaffold_repo(root)
+            _write_ledger(root, make_fixture_ledger())
+            _write_fixture_files(root, {
+                "src/engine/render/systems/CMakeLists.txt": (
+                    "add_library(NoMoreDayEngineSystems STATIC System.cpp)\n"
+                    "target_link_libraries(NoMoreDayEngineSystems "
+                    "PUBLIC NoMoreDayEnginePasses)\n"
+                ),
+                "src/engine/render/systems/System.cpp": (
+                    '#include "engine/resource/ResourceManager.hpp"\n'
+                ),
+                "src/engine/render/passes/CMakeLists.txt": (
+                    "add_library(NoMoreDayEnginePasses STATIC Pass.cpp)\n"
+                    "target_link_libraries(NoMoreDayEnginePasses "
+                    "PUBLIC NoMoreDayEngineResource)\n"
+                ),
+                "src/engine/render/passes/Pass.cpp": "#include "
+                '"engine/resource/ResourceManager.hpp"\n',
+                "src/engine/resource/CMakeLists.txt": (
+                    "add_library(NoMoreDayEngineResource STATIC Resource.cpp)\n"
+                ),
+                "src/engine/resource/Resource.cpp": (
+                    '#include "engine/resource/ResourceManager.hpp"\n'
+                ),
+                "src/engine/resource/ResourceManager.hpp": "#pragma once\n",
+            })
+            result = self.run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("undeclared cross-target includes: 0", result.stdout)
+            self.assertIn("architecture violations: 0", result.stdout)
+
+    def test_schema3_foundation_cannot_include_systems(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _scaffold_repo(root)
+            _write_ledger(root, make_fixture_ledger())
+            _write_fixture_files(root, {
+                "src/game/foundation/components/Probe.cpp": (
+                    '#include "game/systems/world/WorldProbe.hpp"\n'
+                ),
+                "src/game/systems/world/WorldProbe.hpp": "#pragma once\n",
+            })
+            result = self.run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(
+                "foundation must not include systems/application header",
+                result.stdout
+            )
+
+    def test_schema3_contracts_core_cannot_include_upper_layer(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _scaffold_repo(root)
+            _write_ledger(root, make_fixture_ledger())
+            _write_fixture_files(root, {
+                "src/game/foundation/contracts/Probe.hpp": (
+                    '#include "game/systems/world/WorldProbe.hpp"\n'
+                ),
+                "src/game/systems/world/WorldProbe.hpp": "#pragma once\n",
+            })
+            result = self.run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(
+                "foundation/contracts is L0 and must not include upper-layer",
+                result.stdout
+            )
+
+    def test_schema3_skill_item_and_behaviors_rules(self) -> None:
+        cases = (
+            (
+                "src/game/systems/skill/Probe.cpp",
+                '#include "game/systems/item/Probe.hpp"\n',
+                "src/game/systems/item/Probe.hpp",
+                "Skill must not include Item",
+            ),
+            (
+                "src/game/systems/item/Probe.cpp",
+                '#include "game/systems/skill/Probe.hpp"\n',
+                "src/game/systems/skill/Probe.hpp",
+                "Item must not include Skill",
+            ),
+            (
+                "src/game/systems/skill/Probe.cpp",
+                '#include "game/systems/skill/behaviors/Probe.hpp"\n',
+                "src/game/systems/skill/behaviors/Probe.hpp",
+                "SkillBehaviors is a leaf",
+            ),
+        )
+        for source, content, header, expected in cases:
+            with (
+                self.subTest(source=source, expected=expected),
+                tempfile.TemporaryDirectory() as temporary_directory,
+            ):
+                root = Path(temporary_directory)
+                _scaffold_repo(root)
+                _write_ledger(root, make_fixture_ledger())
+                _write_fixture_files(root, {
+                    source: content,
+                    header: "#pragma once\n",
+                })
+                result = self.run_checker(root)
+                self.assertEqual(
+                    result.returncode, 1, result.stdout + result.stderr
+                )
+                self.assertIn(expected, result.stdout)
+
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _scaffold_repo(root)
+            _write_ledger(root, make_fixture_ledger())
+            _write_fixture_files(root, {
+                "src/game/systems/skill/behaviors/Probe.cpp": (
+                    '#include "game/systems/skill/behaviors/Probe.hpp"\n'
+                ),
+                "src/game/systems/skill/behaviors/Probe.hpp": "#pragma once\n",
+            })
+            result = self.run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_schema3_engine_dag_rejects_upward_includes(self) -> None:
+        cases = (
+            (
+                "src/engine/render/Core.cpp",
+                "engine/render/passes/Pass.hpp",
+                "src/engine/render/passes/Pass.hpp",
+                "engine layer render_core must not include passes",
+            ),
+            (
+                "src/engine/vfx/Vfx.cpp",
+                "engine/resource/Resource.hpp",
+                "src/engine/resource/Resource.hpp",
+                "engine layer vfx must not include resource",
+            ),
+        )
+        for source, include_path, header, expected in cases:
+            with (
+                self.subTest(source=source, expected=expected),
+                tempfile.TemporaryDirectory() as temporary_directory,
+            ):
+                root = Path(temporary_directory)
+                _scaffold_repo(root)
+                _write_ledger(root, make_fixture_ledger())
+                _write_fixture_files(root, {
+                    source: f'#include "{include_path}"\n',
+                    header: "#pragma once\n",
+                })
+                result = self.run_checker(root)
+                self.assertEqual(
+                    result.returncode, 1, result.stdout + result.stderr
+                )
+                self.assertIn(expected, result.stdout)
+
+    def test_schema3_game_layer_rejects_lower_to_higher_cmake_link(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _scaffold_repo(root)
+            _write_ledger(root, make_fixture_ledger())
+            _write_fixture_files(root, {
+                "src/game/foundation/stats/CMakeLists.txt": (
+                    "add_library(NoMoreDayGameStats STATIC Stats.cpp)\n"
+                    "target_link_libraries(NoMoreDayGameStats "
+                    "PUBLIC NoMoreDayGameSkill)\n"
+                ),
+                "src/game/foundation/stats/Stats.cpp": "",
+                "src/game/systems/skill/CMakeLists.txt": (
+                    "add_library(NoMoreDayGameSkill STATIC Skill.cpp)\n"
+                ),
+                "src/game/systems/skill/Skill.cpp": "",
+            })
+            result = self.run_checker(root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn(
+                "layer target NoMoreDayGameStats (L0) must not link higher "
+                "layer target NoMoreDayGameSkill (L2)", result.stdout
+            )
+
+    def test_schema3_glob_recursive_target_is_parsed(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            _scaffold_repo(root)
+            _write_ledger(root, make_fixture_ledger())
+            _write_fixture_files(root, {
+                "CMakeLists.txt": (
+                    "file(GLOB_RECURSE BEHAVIOR_SOURCES "
+                    '"${CMAKE_SOURCE_DIR}/src/game/systems/skill/behaviors/*.cpp")\n'
+                    "add_library(SkillBehaviors OBJECT "
+                    "${BEHAVIOR_SOURCES})\n"
+                ),
+                "src/game/systems/skill/behaviors/Probe.cpp": "#pragma once\n",
+            })
+            result = self.run_checker(root)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn("CMake targets: 1", result.stdout)
 
 
 if __name__ == "__main__":

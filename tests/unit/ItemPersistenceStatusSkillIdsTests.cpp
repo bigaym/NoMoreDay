@@ -1,6 +1,7 @@
 #include "TestCommon.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
+#include "game/foundation/serialization/ItemSerialization.hpp"
 #include "game/foundation/data/TalentData.hpp"
 #include "game/systems/item/ItemFactory.hpp"
 

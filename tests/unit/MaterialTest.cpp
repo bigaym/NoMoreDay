@@ -1,6 +1,6 @@
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 #include "engine/render/MaterialDefs.hpp"
 #include "engine/render/MaterialManager.hpp"
 

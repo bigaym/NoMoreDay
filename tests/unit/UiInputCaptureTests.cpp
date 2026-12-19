@@ -1,8 +1,9 @@
 #include "game/application/ui/UiRuntime.hpp"
 #include "game/application/input/InputSystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "raylib.h"
 
 #include <fstream>

@@ -1,9 +1,11 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "TestCommon.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/BossFrameworkSystem.hpp"
 

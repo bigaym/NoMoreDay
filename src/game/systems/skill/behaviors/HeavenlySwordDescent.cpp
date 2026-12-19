@@ -1,20 +1,26 @@
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include "game/systems/skill/HeavenlySwordDescent.hpp"
 
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include "core/logging/Logger.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/contracts/CombatEvents.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
@@ -184,13 +190,13 @@ void ApplyFieldDamage(entt::registry &registry, const entt::entity field_entity,
     // Node closure: element-specific secondary effects
     if (field.solar_incineration) {
       // 炽阳焚城 (1123): apply or strengthen ignite
-      systems::AilmentApplyRequest req;
+      AilmentApplyRequest req;
       req.ailment = AilmentType::Ignite;
       req.source = field.header.owner;
       req.magnitude = base_damage * GetMech(kHeavenlySwordSkillId,
                                            HeavenlySwordNodes::SolarIncineration,
                                            "ignite_magnitude_ratio", 0.25f);
-      (void)systems::AilmentApplier::Apply(registry, target, req);
+      (void)ResolveAilmentApply(registry, target, req);
     }
 
     if (field.frozen_dominion) {
@@ -198,22 +204,22 @@ void ApplyFieldDamage(entt::registry &registry, const entt::entity field_entity,
       if (utils::ThreadSafeRandom::GetFloat01() <
           GetMech(kHeavenlySwordSkillId, HeavenlySwordNodes::FrozenDominion,
                   "freeze_chance", 0.15f)) {
-        systems::AilmentApplyRequest req;
+        AilmentApplyRequest req;
         req.ailment = AilmentType::Freeze;
         req.source = field.header.owner;
         req.duration = GetMech(kHeavenlySwordSkillId,
                                HeavenlySwordNodes::FrozenDominion,
                                "freeze_duration", 1.0f);
-        (void)systems::AilmentApplier::Apply(registry, target, req);
+        (void)ResolveAilmentApply(registry, target, req);
       }
     }
 
     if (field.lightning_tribunal) {
       // 雷池天罚 (1121): apply shock
-      systems::AilmentApplyRequest req;
+      AilmentApplyRequest req;
       req.ailment = AilmentType::Shock;
       req.source = field.header.owner;
-      (void)systems::AilmentApplier::Apply(registry, target, req);
+      (void)ResolveAilmentApply(registry, target, req);
     }
   }
 }
@@ -1029,6 +1035,11 @@ HeavenlyFieldHudSnapshot QueryHeavenlyFieldHud(const entt::registry &registry,
 REGISTER_SKILL_BEHAVIOR(HeavenlySwordDescent)
 
 void RegisterHeavenlySwordDescent() {
+  SkillBehaviorRegistry::RegisterHeavenlySwordHooks(
+      &HeavenlySwordDescent::HandleLinkedHit,
+      &HeavenlySwordDescent::UpdateField,
+      &HeavenlySwordDescent::OnMasterySwitchCleanup, &QueryHeavenlyFieldHud);
+
   if (const auto current = SkillBehaviorRegistry::GetCast(3);
       current != &CastBladeFormationWithHeavenlyFollowUp) {
     s_originalBladeFormationCast = current;
@@ -1045,5 +1056,21 @@ void RegisterHeavenlySwordDescent() {
     SkillBehaviorRegistry::RegisterCast(5, &CastInfiniteBladesWithHeavenlyFollowUp);
   }
 }
+
+namespace {
+struct HeavenlySwordRuntimeRegistrar {
+  HeavenlySwordRuntimeRegistrar() {
+    SkillBehaviorRegistry::RegisterHeavenlySwordHooks(
+        &HeavenlySwordDescent::HandleLinkedHit,
+        &HeavenlySwordDescent::UpdateField,
+        &HeavenlySwordDescent::OnMasterySwitchCleanup, &QueryHeavenlyFieldHud);
+    // 天剑的施法包装依赖剑阵/无限剑已由静态初始化完成注册，
+    // 因此包装阶段延后到注册表 Initialize 时执行。
+    SkillBehaviorRegistry::RegisterInitializeCallback(
+        &RegisterHeavenlySwordDescent);
+  }
+};
+const HeavenlySwordRuntimeRegistrar s_heavenly_sword_runtime_registrar;
+} // namespace
 
 } // namespace NoMoreDay::skills

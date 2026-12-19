@@ -3,7 +3,6 @@
 #include <array>
 #include <entt/entt.hpp>
 #include "game/foundation/components/ItemComponent.hpp"
-#include <nlohmann/json.hpp>
 
 namespace NoMoreDay {
 

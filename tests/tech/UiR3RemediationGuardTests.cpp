@@ -1,3 +1,4 @@
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "doctest.h"
 
 #include <array>

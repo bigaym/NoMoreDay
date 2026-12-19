@@ -1,7 +1,6 @@
 #include "game/systems/world/MosaicMapGenerator.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/MapFragmentComponent.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/systems/world/MapGeneratorConstants.hpp"
 #include <algorithm>
 #include <queue>

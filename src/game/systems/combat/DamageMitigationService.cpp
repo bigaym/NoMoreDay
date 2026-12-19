@@ -1,14 +1,16 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/DamageMitigationService.hpp"
 #include "game/systems/combat/damage/DamageTypes.hpp"
 #include "game/foundation/components/Buff.hpp" // ActiveEffectsComponent (减抗来源过滤)
-#include "game/foundation/components/Common.hpp" // Position (元素路径归属判定)
+#include "game/foundation/components/TransformComponents.hpp"
+// Position (元素路径归属判定)
 #include "game/foundation/components/EnemyComponent.hpp" // EnemyRarityComponent
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp" // 253 physical_ignore_res_pct
 #include "game/foundation/components/SkillPointAccess.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/contracts/CombatFormula.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
 #include "game/systems/skill/BladeResourceService.hpp"
@@ -17,6 +19,8 @@
 #include "game/systems/skill/SkillSystem.hpp"
 #include <algorithm>
 #include <bit>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay {
 namespace {

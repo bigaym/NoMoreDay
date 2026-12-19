@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/data/BladeMasteryData.hpp"
 
 namespace NoMoreDay::systems {
 

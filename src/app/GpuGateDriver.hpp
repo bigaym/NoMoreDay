@@ -22,7 +22,6 @@
 #include "engine/render/resources/FramebufferManager.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/LightComponent.hpp"
 #include "game/foundation/components/MapComponent.hpp"

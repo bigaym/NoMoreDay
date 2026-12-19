@@ -1,11 +1,11 @@
 #include "game/systems/modifier/MapModifierAdapter.hpp"
 
 #include "core/logging/Logger.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
 #include "game/foundation/data/MapAffix.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeSupport.hpp"
-#include "game/systems/world/MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 
 #include <atomic>
 #include <cstdint>

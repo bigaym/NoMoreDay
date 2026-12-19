@@ -1,7 +1,7 @@
 #include "doctest.h"
 
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "game/systems/modifier/ModifierRuntimeTypes.hpp"
 #include "game/systems/modifier/TalentModifierAdapter.hpp"

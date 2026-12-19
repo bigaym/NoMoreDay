@@ -1,23 +1,26 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file SwordArray.cpp
  * @brief 剑阵·诛仙 (ID 6) - 模块化地表领域行为实现
  */
-#include "SwordArray.hpp"
-#include "SwordArrayShared.hpp"
-#include "SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SwordArray.hpp"
+#include "game/foundation/components/skill/SwordArrayShared.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/BuffIds.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -25,11 +28,16 @@
 #include "game/systems/skill/BladeResourceService.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/generated/SwordArraySpecState.gen.hpp"
+#include "game/systems/skill/generated/SwordArraySpecState.gen.hpp"
 #include "raymath.h"
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 
 namespace NoMoreDay::skills {
 
@@ -532,5 +540,13 @@ void SwordArray::Update(entt::registry &registry, entt::entity entity, SwordArra
 }
 
 REGISTER_SKILL_BEHAVIOR(SwordArray)
-void RegisterSwordArray() {}
+
+namespace {
+struct SwordArrayRuntimeRegistrar {
+  SwordArrayRuntimeRegistrar() {
+    SkillBehaviorRegistry::RegisterSwordArrayUpdateHook(&SwordArray::Update);
+  }
+};
+const SwordArrayRuntimeRegistrar s_sword_array_runtime_registrar;
+} // namespace
 } // namespace NoMoreDay::skills

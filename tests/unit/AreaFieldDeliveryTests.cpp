@@ -1,10 +1,14 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include "game/contracts/CombatHooks.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/skill/AreaFieldDeliverySystem.hpp"
@@ -47,11 +51,8 @@ TEST_CASE("[Unit] AreaFieldDelivery - Target Query and Pulse Delivery") {
   TestSetupScope scope;
   SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
 
-  DamageResolutionHooks hooks;
-  hooks.execute = [](entt::registry &reg, const DamageRequest &req, entt::entity target) {
-    return DamagePipeline::Execute(reg, req, target, false);
-  };
-  RegisterDamageResolutionHooks(hooks);
+  // 测试关闭伤害特效，同时保留 Combat 域完整的快照/反击/击杀 Hook。
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(false));
 
   entt::registry registry;
   systems::SpatialHashGrid grid(100, 100, 50.0f);
@@ -117,11 +118,8 @@ TEST_CASE("[Unit] AreaFieldDelivery - Enemy Field Relative Hostility and Self Pr
   TestSetupScope scope;
   SkillRegistry::Get().LoadFromJson("assets/data/skills.json");
 
-  DamageResolutionHooks hooks;
-  hooks.execute = [](entt::registry &reg, const DamageRequest &req, entt::entity target) {
-    return DamagePipeline::Execute(reg, req, target, false);
-  };
-  RegisterDamageResolutionHooks(hooks);
+  // 测试关闭伤害特效，同时保留 Combat 域完整的快照/反击/击杀 Hook。
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(false));
 
   entt::registry registry;
   systems::SpatialHashGrid grid(100, 100, 50.0f);

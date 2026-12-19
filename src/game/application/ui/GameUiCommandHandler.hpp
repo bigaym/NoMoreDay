@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 
 // Executes validated gameplay requests on behalf of the UI (design §3.1,
 // §6.2, remediation plan R1). The UI never mutates the world directly: it

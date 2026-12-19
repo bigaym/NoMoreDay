@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <span>
 #include <type_traits>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay::skills {
 

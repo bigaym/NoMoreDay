@@ -1,20 +1,24 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/OrbitingSentinelDeliverySystem.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "raymath.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 
@@ -298,7 +302,7 @@ void OrbitingSentinelDeliverySystem::Update(entt::registry &registry,
           if (sentinel.ailment_type != 0 && sentinel.ailment_stacks > 0 &&
               registry.valid(enemy_ent) &&
               !registry.any_of<KilledTag>(enemy_ent)) {
-            systems::AilmentApplyRequest applyReq;
+            AilmentApplyRequest applyReq;
             applyReq.ailment = static_cast<AilmentType>(sentinel.ailment_type);
             applyReq.source = anchor;
             applyReq.magnitude = sentinel.ailment_magnitude > 0.0f
@@ -310,7 +314,7 @@ void OrbitingSentinelDeliverySystem::Update(entt::registry &registry,
             applyReq.stacks = static_cast<uint8_t>(
                 std::min<int>(sentinel.ailment_stacks, 255));
             applyReq.source_skill_id = static_cast<int>(sentinel.skill_id);
-            (void)systems::AilmentApplier::Apply(registry, enemy_ent, applyReq);
+            (void)ResolveAilmentApply(registry, enemy_ent, applyReq);
           }
           // 命中即记录 on_hit 子技能派发（父层深度 + 1；入口统一阻断 depth >= 2）。
           if (sentinel.on_hit_skill_id != 0 &&

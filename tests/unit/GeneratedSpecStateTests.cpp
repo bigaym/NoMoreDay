@@ -10,25 +10,25 @@
 // BladeBoomerangCatchTests / BloodSeaTests / SwordArrayTests / InfiniteBladesTests /
 // FlowingThrustTests 等。
 
-#include "TestCommon.hpp"
+#include "doctest.h"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/systems/skill/SpecStateTable.hpp"
-#include "game/systems/skill/behaviors/BloodSea.hpp"
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
-#include "game/systems/skill/behaviors/generated/BladeBoomerangSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/BloodSeaSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/HeavenlySwordDescentSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/InfiniteBladesSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/SevenStarSlashSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/SwordArraySpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/BladeFormationSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/BladeWardSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/FlowingThrustSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/MindBladeSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/PhantomTranceSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/RendingWaveSpecState.gen.hpp"
+#include "game/systems/skill/BloodSea.hpp"
+#include "game/systems/skill/HeavenlySwordDescent.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
+#include "game/systems/skill/generated/BladeBoomerangSpecState.gen.hpp"
+#include "game/systems/skill/generated/BloodSeaSpecState.gen.hpp"
+#include "game/systems/skill/generated/HeavenlySwordDescentSpecState.gen.hpp"
+#include "game/systems/skill/generated/InfiniteBladesSpecState.gen.hpp"
+#include "game/systems/skill/generated/SevenStarSlashSpecState.gen.hpp"
+#include "game/systems/skill/generated/SwordArraySpecState.gen.hpp"
+#include "game/systems/skill/generated/BladeFormationSpecState.gen.hpp"
+#include "game/systems/skill/generated/BladeWardSpecState.gen.hpp"
+#include "game/systems/skill/generated/FlowingThrustSpecState.gen.hpp"
+#include "game/systems/skill/generated/MindBladeSpecState.gen.hpp"
+#include "game/systems/skill/generated/PhantomTranceSpecState.gen.hpp"
+#include "game/systems/skill/generated/RendingWaveSpecState.gen.hpp"
 
 #include <algorithm>
 #include <array>

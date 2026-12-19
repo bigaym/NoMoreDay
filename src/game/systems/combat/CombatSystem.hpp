@@ -1,10 +1,9 @@
 #pragma once
 #include <entt/entt.hpp>
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "raylib.h"
 
-#include "game/foundation/components/Stats.hpp"
 #include "game/foundation/components/Combat.hpp"
 
 class CombatSystem {

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
 #include <array>
 #include <cstdint>
 #include <string_view>

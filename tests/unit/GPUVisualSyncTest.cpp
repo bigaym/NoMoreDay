@@ -1,9 +1,10 @@
 #include "doctest.h"
 #include "game/application/render/GPUEntitySync.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include <entt/entt.hpp>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 using namespace NoMoreDay;
 using namespace NoMoreDay::render;

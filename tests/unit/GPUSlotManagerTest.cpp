@@ -1,6 +1,7 @@
 #include "doctest.h"
 #include "game/application/render/GPUEntitySync.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
 #include <entt/entt.hpp>
 
 using namespace NoMoreDay::render;

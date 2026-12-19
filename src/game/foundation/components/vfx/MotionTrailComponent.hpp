@@ -1,6 +1,5 @@
 #pragma once
 #include "raylib.h"
-#include <nlohmann/json.hpp>
 #include <vector>
 
 namespace NoMoreDay::components {
@@ -33,19 +32,7 @@ struct MotionTrail {
   bool useGPUTrail = false;
 };
 
-
 // JSON integration not strictly necessary for VFX-only components unless
 // persisted, but good for consistency.
-inline void to_json(nlohmann::json &j, const MotionTrail &t) {
-  j = nlohmann::json{{"maxWidth", t.maxWidth},
-                     {"lifetime", t.lifetime},
-                     {"minDistance", t.minDistance}};
-}
-
-inline void from_json(const nlohmann::json &j, MotionTrail &t) {
-  j.at("maxWidth").get_to(t.maxWidth);
-  j.at("lifetime").get_to(t.lifetime);
-  j.at("minDistance").get_to(t.minDistance);
-}
 
 } // namespace NoMoreDay::components

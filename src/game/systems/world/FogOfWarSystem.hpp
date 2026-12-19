@@ -2,7 +2,7 @@
 
 #include <vector>
 #include <cstdint>
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "engine/render/ComputeBuffer.hpp"
 #include "raylib.h"
 

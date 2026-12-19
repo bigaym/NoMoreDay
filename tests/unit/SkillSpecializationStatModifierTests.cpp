@@ -35,15 +35,20 @@
 // ============================================================================
 
 #include "TestCommon.hpp"
+#include "game/contracts/impl/StatsSystem.hpp"
+#include "game/foundation/data/SkillRegistry.hpp"
 
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillContract.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <cstddef>
 #include <cstdint>

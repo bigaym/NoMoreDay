@@ -1,4 +1,9 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
+#include "game/foundation/components/Progression.hpp"
+
+#include <nlohmann/json.hpp>
 
 #include "engine/render/GPUSkillEffectSystem.hpp"
 #include "game/application/persistence/SaveManager.hpp"
@@ -11,7 +16,9 @@
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/ActiveMechanismComponent.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/DynamicStatWatchComponent.hpp"
 #include "game/foundation/components/EntityModifierRuntimeComponent.hpp"
@@ -22,10 +29,15 @@
 #include "game/foundation/components/PersistentCooldownComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/foundation/data/SaveData.hpp"
@@ -35,7 +47,7 @@
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
-#include "game/systems/combat/HealthEdgeEvents.hpp"
+#include "game/contracts/impl/HealthEdgeEvents.hpp"
 #include "game/systems/item/InventorySystem.hpp"
 #include "game/systems/combat/MovementStanceSystem.hpp"
 #include "game/systems/physics/PhysicsSystem.hpp"
@@ -57,7 +69,7 @@
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/SummonCombatBridge.hpp"
 #include "game/systems/skill/SummonLifecycleSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/systems/world/MapSystem.hpp"
 
 #include <algorithm>
@@ -110,6 +122,8 @@ entt::entity MakePlayer(entt::registry &registry, float x = 0.0f,
   stats.max_mana = mana;
   stats.mana = mana;
   stats.crit_chance = 0.0f;
+  // 固定夹具命中率，避免默认 3% 未命中使事件路由用例随机丢失事件。
+  stats.accuracy = 1.0f;
   auto &health = registry.emplace<HealthComponent>(entity);
   health.max = hp;
   health.current = hp;
@@ -133,6 +147,10 @@ entt::entity MakeEnemy(entt::registry &registry, float x, float y,
   stats.health = hp;
   stats.mana = 0.0f;
   stats.max_mana = 0.0f;
+  // 固定夹具伤害，避免默认 5% 暴击使单次扣血越过满血边沿阈值。
+  stats.crit_chance = 0.0f;
+  // 固定夹具命中率，避免默认 3% 未命中使事件路由用例随机丢失事件。
+  stats.accuracy = 1.0f;
   auto &health = registry.emplace<HealthComponent>(entity);
   health.max = hp;
   health.current = hp;
@@ -1666,15 +1684,15 @@ TEST_CASE("[Integration] SkillFrameworkV2 - Idempotency save round trip and v4 c
 
   SaveManager saveManager;
   CharacterSaveData snapshot = saveManager.createSnapshot(registry);
-  const nlohmann::json encoded = SaveManager::BuildProgressionJson(snapshot);
-  const CharacterSaveData decoded = SaveManager::ParseProgressionJson(encoded);
+  const nlohmann::json encoded = ProgressionSaveCodec::BuildProgressionJson(snapshot);
+  const CharacterSaveData decoded = ProgressionSaveCodec::ParseProgressionJson(encoded);
 
   // 旧 v4 存档缺失新字段时按空列表解析，不抛异常且可恢复。
   nlohmann::json legacy = encoded;
   legacy.erase("persistent_cooldowns");
   legacy.erase("timed_skill_statuses");
   CharacterSaveData legacy_data;
-  REQUIRE_NOTHROW(legacy_data = SaveManager::ParseProgressionJson(legacy));
+  REQUIRE_NOTHROW(legacy_data = ProgressionSaveCodec::ParseProgressionJson(legacy));
   CHECK(legacy_data.persistent_cooldowns.empty());
   CHECK(legacy_data.timed_skill_statuses.empty());
   entt::registry legacy_registry;

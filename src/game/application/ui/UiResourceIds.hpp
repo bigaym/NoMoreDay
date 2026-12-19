@@ -1,4 +1,5 @@
 #pragma once
+#include "game/foundation/components/RenderCommonComponents.hpp"
 
 #include "game/application/ui/UiRuntimeTypes.hpp"
 

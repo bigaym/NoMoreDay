@@ -1,13 +1,13 @@
 #pragma once
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/data/MosaicData.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
-#include "game/application/render/AirWallRenderer.hpp"
 #include "game/systems/world/EnemySpawnSystem.hpp"
 #include "game/systems/world/FogOfWarSystem.hpp"
 #include "game/systems/world/MapSystem.hpp"
 #include <cassert>
+#include <cstdint>
 #include <memory>
 
 class ResourceManager;
@@ -106,18 +106,20 @@ public:
     return m_currentResonance;
   }
   bool isMosaicLevel() const { return m_isMosaicLevel; }
+  // 关卡激活时递增，渲染层据此重建依赖地图数据的可视化资源。
+  std::uint64_t getLevelRevision() const noexcept { return m_levelRevision; }
 
 private:
   std::unique_ptr<MapSystem> m_mapSystem;
   std::unique_ptr<EnemySpawnSystem> m_enemySystem;
   std::unique_ptr<FogOfWarSystem> m_fogSystem;
-  std::unique_ptr<NoMoreDay::AirWallRenderer> m_airWallRenderer;
 
   // 当前关卡信息
   std::string m_currentBiome;
   int m_currentLevel;
   NoMoreDay::ResonanceResult m_currentResonance;
   bool m_isMosaicLevel = false;
+  std::uint64_t m_levelRevision = 0;
 
   // 资源管理器引用 (GPU 初始化需要)
   ResourceManager *m_resources = nullptr;

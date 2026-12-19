@@ -5,13 +5,15 @@
 #include "game/application/ui/UIRenderer.hpp"
 #include "game/application/ui/UiResourceIds.hpp"
 #include "game/application/ui/UISystem.hpp"
-#include "game/application/ui/WorldUiFrame.hpp"
+#include "game/foundation/ui_shared/WorldUiFrame.hpp"
 #include "core/logging/Logger.hpp"
 #include "core/utils/FmtBuffer.hpp"
 #include "engine/render/CoordSystem.hpp"
 #include "engine/resource/AssetLoadingSystem.hpp"
 #include "engine/resource/UIAssetRegistry.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/StashComponent.hpp"
@@ -28,6 +30,7 @@
 // R10 (B-R0-1): Tracy instrumentation, active only when TRACY_PROFILING=ON
 // (no-op macros otherwise).
 #include <tracy/Tracy.hpp>
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 namespace NoMoreDay::ui {
 

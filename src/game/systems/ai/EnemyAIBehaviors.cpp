@@ -1,3 +1,5 @@
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/systems/ai/EnemyAIBehaviors.hpp"
 #include "core/logging/Logger.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
@@ -6,8 +8,8 @@
 #include "game/foundation/components/Combat.hpp"
 #include "game/foundation/components/EliteModifierComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/ai/AIConstants.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/AIConstants.hpp"
 #include "game/systems/world/TilemapCollisionSystem.hpp"
 #include <cmath>
 

@@ -7,9 +7,8 @@
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiResourceIds.hpp"
 #include "game/application/ui/UIRenderer.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "core/utils/FmtBuffer.hpp"
 

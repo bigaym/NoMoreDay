@@ -10,7 +10,7 @@
 #include "game/application/scene/SceneManager.hpp"
 #include "game/application/scene/StateManager.hpp"
 #include "game/application/ui/GameUiHost.hpp"
-#include "game/application/ui/WorldUiFrame.hpp"
+#include "game/foundation/ui_shared/WorldUiFrame.hpp"
 #include "game/systems/item/HeirloomVault.hpp"
 #include "game/systems/item/SharedStash.hpp"
 #include "game/systems/item/storage/ItemStorageService.hpp"

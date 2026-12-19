@@ -1,11 +1,9 @@
 #pragma once
 #include <cstdint>
-#include <nlohmann/json.hpp>
 
 struct PlayerLevel {
     int value = 1;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PlayerLevel, value)
 
 struct PlayerStats {
     uint64_t killCount = 0; // 击杀计数
@@ -30,7 +28,6 @@ struct PlayerStats {
     bool isRooted = false;
     bool isSilenced = false;
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(PlayerStats, killCount, current_map_kills, deathCount, level, current_xp, required_xp, available_attribute_points, available_skill_points, base_strength, base_dexterity, base_intelligence, base_vitality, last_shadow_trigger_time, isRooted, isSilenced)
 
 // 冲刺技能组件
 struct DashComponent {
@@ -50,7 +47,6 @@ struct DashComponent {
     bool uiFlash = false; // UI闪烁
     float uiFlashTimer = 0.0f; // UI闪烁计时器
 };
-NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(DashComponent, cooldownTimer, cooldownDuration, charges, maxCharges, isDashing, dashTimer, dashDuration, dashSpeed, dirX, dirY, uiFlash, uiFlashTimer)
 
 // 属性分配 UI 状态组件
 struct AttributeUIComponent {
@@ -76,22 +72,4 @@ struct AttributeUIComponent {
         float stationaryTimer = 0.0f;  // 连续静止时长，供姿态类机制累计
     };
     // 手写序列化以兼容旧档：stationaryTimer 缺失时按 0 处理，其余字段布局保持不变
-    inline void to_json(nlohmann::json& j, const MovementStanceComponent& c) {
-        j = nlohmann::json{{"stance", static_cast<uint8_t>(c.stance)},
-                           {"movingTimer", c.movingTimer},
-                           {"requiredMoveTime", c.requiredMoveTime},
-                           {"stationaryTimer", c.stationaryTimer}};
-    }
-    inline void from_json(const nlohmann::json& j, MovementStanceComponent& c) {
-        if (j.contains("stance")) {
-            c.stance = static_cast<MovementStance>(j.at("stance").get<uint8_t>());
-        }
-        if (j.contains("movingTimer")) {
-            j.at("movingTimer").get_to(c.movingTimer);
-        }
-        if (j.contains("requiredMoveTime")) {
-            j.at("requiredMoveTime").get_to(c.requiredMoveTime);
-        }
-        c.stationaryTimer = j.value("stationaryTimer", 0.0f);
-    }
     

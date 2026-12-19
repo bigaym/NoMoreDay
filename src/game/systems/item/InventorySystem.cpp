@@ -3,15 +3,18 @@
 #include "engine/resource/AssetLoadingSystem.hpp"
 #include "game/systems/item/LootGridSystem.hpp"
 #include "game/systems/item/ItemConstants.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/LabelCacheComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp" // ADDED THIS LINE
 #include "game/foundation/components/MaterialBankComponent.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/data/SkillUnlockService.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
+#include "game/systems/item/ItemCurrencyHelper.hpp"
 #include "game/systems/item/SkillScrollItem.hpp"
-#include "game/systems/skill/SkillShopService.hpp"
 #include "game/foundation/components/MapFragmentComponent.hpp" // ADDED THIS LINE
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
@@ -25,6 +28,8 @@
 #include "game/foundation/SharedContext.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/systems/item/ItemEquipValidationService.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 using namespace NoMoreDay;
 
@@ -702,8 +707,7 @@ bool InventorySystem::useItem(entt::registry& registry, entt::entity character, 
         const uint32_t skill_id = scroll->skill_id;
         bool applied = false;
         if (SkillUnlockService::HasPersistentAuxSkill(registry, character, skill_id)) {
-            const int32_t refund =
-                NoMoreDay::systems::SkillShopService::RefundDuplicateSkillScroll(
+            const int32_t refund = RefundDuplicateSkillScroll(
                     registry, character, skill_id);
             applied = refund > 0;
             if (applied) {

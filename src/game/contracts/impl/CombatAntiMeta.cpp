@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/contracts/impl/CombatAntiMeta.hpp"
 #include "core/logging/Logger.hpp"
 #include <algorithm>

@@ -2,7 +2,7 @@
 #include <string_view>
 #include <array>
 #include "game/foundation/components/MapFragmentComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
 
 namespace NoMoreDay {
 

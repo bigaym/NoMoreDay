@@ -1,11 +1,15 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/contracts/CombatFormula.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 #include <algorithm>
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 namespace NoMoreDay {
 namespace {

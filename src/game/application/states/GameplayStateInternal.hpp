@@ -8,6 +8,7 @@
   #include "engine/render/GPUUtils.hpp"
 #include "engine/render/CoordSystem.hpp"
 #include "game/application/scene/StateManager.hpp"
+#include "game/application/scene/SceneManager.hpp"
 #include "core/math/UUID.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
@@ -31,7 +32,7 @@
 #include "game/systems/world/MapSystem.hpp"    // Explicit include
 #include "game/systems/world/PortalSystem.hpp" // Moved up
 #include "game/systems/world/TilemapCollisionSystem.hpp"
-#include "game/systems/world/WorldConstants.hpp"
+#include "game/foundation/components/WorldLayoutConstants.hpp"
 #include "game/application/render/GameplayRenderAdapter.hpp"
 
 // Utilities (formerly in PCH)
@@ -55,7 +56,7 @@
 #include "game/foundation/components/WorldState.hpp"
 #include "game/foundation/components/vfx/MotionTrailComponent.hpp"
 #include "game/systems/ai/AISystem.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/systems/combat/CombatHistorySystem.hpp"
 #include "game/systems/combat/BossFrameworkSystem.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
@@ -89,7 +90,7 @@
 #include "game/systems/vfx/TrailSystem.hpp"
 #include "game/systems/world/FogOfWarSystem.hpp"
 #include "game/systems/world/MapAffixCalculator.hpp"
-#include "game/systems/world/MapAffixRegistry.hpp"
+#include "game/foundation/data/MapAffixRegistry.hpp"
 #include "game/systems/combat/MovementStanceSystem.hpp"
 #include "game/systems/vfx/VFXSequencerSystem.hpp"
 #include "game/application/persistence/SaveManager.hpp"

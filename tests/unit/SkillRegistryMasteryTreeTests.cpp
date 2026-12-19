@@ -1,6 +1,10 @@
-#include "TestCommon.hpp"
+#include "doctest.h"
+
+#include <nlohmann/json.hpp>
 
 #include "game/foundation/data/SkillRegistry.hpp"
+#include "game/foundation/serialization/SkillTreeSerialization.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
 
 namespace NoMoreDay {
 

@@ -3,7 +3,10 @@
 #include "integration/GameplayRuntimeHarness.hpp"
 
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/LightComponent.hpp"
 #include "game/foundation/components/ShadowCasterComponent.hpp"

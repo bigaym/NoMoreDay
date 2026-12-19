@@ -2,7 +2,8 @@
 
 #include "core/logging/Logger.hpp"
 #include "engine/audio/AudioSystem.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/MaterialManager.hpp"
 #include "engine/render/RenderSystem.hpp"
@@ -10,7 +11,7 @@
 #include "engine/render/lighting/LightManager.hpp"
 #include "engine/render/passes/DistortionPass.hpp"
 #include "engine/vfx/VFXSequenceManager.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/vfx/MotionTrailComponent.hpp"
 
 #include <algorithm>

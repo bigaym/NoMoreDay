@@ -1,11 +1,15 @@
 #pragma once
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "TestCommon.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
 #include "game/contracts/impl/StatsSystem.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 namespace NoMoreDay {
 

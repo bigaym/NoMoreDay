@@ -8,7 +8,7 @@
 
 // Include OUTSIDE of namespace to avoid nesting issues
 #include "engine/render/PopupRenderer.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/GPUTextSystem.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 

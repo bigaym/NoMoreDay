@@ -1,4 +1,4 @@
-#include "TestCommon.hpp"
+#include "doctest.h"
 
 #include "game/application/ui/SkillHubViewModel.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"

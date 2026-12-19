@@ -3,6 +3,7 @@
 #include <cstdint>
 
 #include <entt/entt.hpp>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 struct BakedSkillProfile;

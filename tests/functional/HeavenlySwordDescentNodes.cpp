@@ -10,17 +10,17 @@
 // 本文件聚焦统一施法信封与数值外置接线。
 
 #include "TestCommon.hpp"
+#include "game/contracts/impl/ProcBudgetManager.hpp"
+#include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "SkillKeyNodeMatrixTestHelpers.hpp"
 
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/systems/skill/components/PersistentFieldComponents.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/HeavenlySwordDescent.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 
 #include <cstdint>
 #include <unordered_map>

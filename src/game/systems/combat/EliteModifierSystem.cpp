@@ -4,11 +4,13 @@
 #include "engine/render/GPUParticleSystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EliteModifierComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include <algorithm>
 #include <cmath>

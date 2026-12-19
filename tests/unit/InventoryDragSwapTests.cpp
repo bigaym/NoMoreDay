@@ -1,3 +1,4 @@
+#include "game/foundation/components/TransformComponents.hpp"
 #include "TestCommon.hpp"
 #include "game/systems/item/InventorySystem.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"

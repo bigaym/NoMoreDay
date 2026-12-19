@@ -1,7 +1,6 @@
 #pragma once
 
 #include "game/foundation/components/ItemComponent.hpp"
-#include "game/foundation/components/Common.hpp"
 #include <string>
 #include <vector>
 #include <optional>

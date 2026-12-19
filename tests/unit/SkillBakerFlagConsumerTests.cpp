@@ -41,7 +41,8 @@
 
 #include "TestCommon.hpp"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/skill/SkillSpecializationBaker.hpp"
 

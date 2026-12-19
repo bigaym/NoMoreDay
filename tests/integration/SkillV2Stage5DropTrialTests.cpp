@@ -5,12 +5,14 @@
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/AuxSkillUnlockComponent.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillScrollRegistry.hpp"
 #include "game/foundation/data/SkillUnlockService.hpp"
 #include "game/foundation/data/TalentData.hpp"
@@ -27,6 +29,7 @@
 #include <cstdint>
 #include <sstream>
 #include <vector>
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 namespace NoMoreDay {
 namespace {

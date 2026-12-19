@@ -1,14 +1,15 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "doctest.h"
 
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/data/TalentData.hpp"
 #include "game/systems/modifier/EquipmentModifierAdapter.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "game/systems/modifier/ModifierRuntimeTypes.hpp"
 

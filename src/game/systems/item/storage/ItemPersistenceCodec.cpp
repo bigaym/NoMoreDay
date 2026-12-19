@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
@@ -10,6 +11,8 @@
 #include <optional>
 #include <sstream>
 #include <unordered_set>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 namespace fs = std::filesystem;
 

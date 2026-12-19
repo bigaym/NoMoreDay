@@ -1,5 +1,5 @@
 #include "GhostSystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/foundation/components/vfx/VisualGhostComponent.hpp"
 
 namespace NoMoreDay::systems {

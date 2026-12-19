@@ -1,7 +1,7 @@
 #pragma once
 
 #include "game/foundation/components/ItemComponent.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 
 #include <cstdint>

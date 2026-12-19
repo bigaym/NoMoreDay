@@ -1,11 +1,20 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
+#include <taskflow/taskflow.hpp>
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp" // InvulnerableComponent, SuppressorComponent
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/SkillTreeDefs.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "game/foundation/components/ElementalHarmonyComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
@@ -15,7 +24,7 @@
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/impl/CombatAntiMeta.hpp"
-#include "game/systems/combat/CombatConstants.hpp"
+#include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/contracts/CombatFormula.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
 #include "game/systems/combat/AilmentEngine.hpp" // AilmentAdapter (990 凛冬附魔异常判定)
@@ -2459,31 +2468,5 @@ DamagePipeline::CalculateBatchResults(entt::registry &registry,
   return results;
 }
 
-// ---------------------------------------------------------------------------
-// Hook registration (static-init, before main): gameplay domains resolve
-// damage through ResolveDamage / ResolveDamageBatch without a compile-time
-// dependency on the combat domain.
-// ---------------------------------------------------------------------------
-namespace {
-
-class DamageResolutionHookRegistrar {
-public:
-  DamageResolutionHookRegistrar() {
-    DamageResolutionHooks hooks;
-    hooks.execute = [](entt::registry &registry, const DamageRequest &request,
-                       entt::entity target) {
-      return DamagePipeline::Execute(registry, request, target, true);
-    };
-    hooks.calculateBatch = [](entt::registry &registry,
-                              const DamageRequest &request) {
-      return DamagePipeline::CalculateBatchResults(registry, request);
-    };
-    RegisterDamageResolutionHooks(hooks);
-  }
-};
-
-DamageResolutionHookRegistrar g_damageResolutionHookRegistrar;
-
-} // namespace
 
 } // namespace NoMoreDay

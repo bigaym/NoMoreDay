@@ -7,7 +7,7 @@
 #include "engine/render/resources/FramebufferManager.hpp"
 #include "engine/vfx/VFXSequenceManager.hpp"
 #include "game/systems/vfx/VFXSequencerSystem.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 
 #include <chrono>
 #include <filesystem>

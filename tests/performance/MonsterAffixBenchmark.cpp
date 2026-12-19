@@ -1,10 +1,13 @@
 #pragma once
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 
 #include "BenchmarkUtils.hpp"
 #include "TestCommon.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/MonsterAffixRegistry.hpp"
 #include "game/systems/combat/MonsterAffixSystem.hpp"
 #include <algorithm>

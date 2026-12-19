@@ -11,17 +11,17 @@
 //       HasNode。行为侧施法测试见 BladeBoomerangCatchTests。
 // 注：技能 8/10/11/12 生产已切换为生成表（Track A-02），不再有手写绑定表。
 
-#include "TestCommon.hpp"
+#include "doctest.h"
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/systems/skill/SpecStateTable.hpp"
-#include "game/systems/skill/behaviors/BloodSea.hpp"
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
-#include "game/systems/skill/behaviors/generated/BladeBoomerangSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/BloodSeaSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/HeavenlySwordDescentSpecState.gen.hpp"
-#include "game/systems/skill/behaviors/generated/SevenStarSlashSpecState.gen.hpp"
+#include "game/systems/skill/BloodSea.hpp"
+#include "game/systems/skill/HeavenlySwordDescent.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
+#include "game/systems/skill/generated/BladeBoomerangSpecState.gen.hpp"
+#include "game/systems/skill/generated/BloodSeaSpecState.gen.hpp"
+#include "game/systems/skill/generated/HeavenlySwordDescentSpecState.gen.hpp"
+#include "game/systems/skill/generated/SevenStarSlashSpecState.gen.hpp"
 
 #include <array>
 #include <cstdint>

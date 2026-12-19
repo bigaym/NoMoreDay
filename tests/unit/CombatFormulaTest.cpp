@@ -1,6 +1,6 @@
 #pragma once
 
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "game/contracts/CombatFormula.hpp"
 
 namespace NoMoreDay {

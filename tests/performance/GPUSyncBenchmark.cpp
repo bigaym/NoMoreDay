@@ -1,11 +1,12 @@
 #pragma once
 
 #include "BenchmarkUtils.hpp"
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "game/application/render/GPUEntitySync.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include <chrono>
 #include <vector>
 

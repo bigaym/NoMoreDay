@@ -1,6 +1,6 @@
 #include "BenchmarkUtils.hpp"
-#include "TestCommon.hpp"
-#include "engine/render/GPUData.hpp"
+#include "doctest.h"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/GPULootSystem.hpp"
 #include "engine/render/GPUTextSystem.hpp"
 #include "engine/render/GPUUtils.hpp"

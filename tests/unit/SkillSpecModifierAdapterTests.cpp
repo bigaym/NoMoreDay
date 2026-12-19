@@ -2,9 +2,10 @@
 
 #include "doctest.h"
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
 #include "game/foundation/data/TagRegistry.hpp"
-#include "game/systems/modifier/ModifierContext.hpp"
+#include "game/foundation/components/ModifierContext.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "game/systems/modifier/ModifierRuntimeTypes.hpp"
@@ -13,6 +14,7 @@
 #include <array>
 #include <cstdint>
 #include <vector>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace {
 

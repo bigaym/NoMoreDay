@@ -1,10 +1,11 @@
 #pragma once
 
-#include "TestCommon.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "doctest.h"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
-#include "game/systems/physics/PhysicsSystem.hpp"
+#include "game/systems/world/TilemapCollisionSystem.hpp"
 #include <cmath>
 
 namespace NoMoreDay {
@@ -49,7 +50,7 @@ TEST_CASE("[Bugfix] Dash - Dash Tunneling Reproduction") {
     vel.vx = dash.dirX * dash.dashSpeed;
     vel.vy = dash.dirY * dash.dashSpeed;
     
-    PhysicsSystem::performDashStep(registry, player, dash, pos, vel, dt, grid);
+    TilemapCollisionSystem::PerformDashStep(registry, player, dash, pos, vel, dt, grid);
 
     // Check
     // Wall is at 100 (95-105). Player started at 80.

@@ -1,8 +1,14 @@
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
 #include "SkillKeyNodeMatrixTestHelpers.hpp"
+#include "game/contracts/impl/CombatEventDispatcher.hpp"
+#include "game/foundation/data/SkillRegistry.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include <array>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay {
 namespace sknm = test::skill_keynode_matrix;

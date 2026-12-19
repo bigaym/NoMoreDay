@@ -1,6 +1,6 @@
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
 #include "engine/render/shadow/ShadowSDFMath.hpp"
 
 #include <array>

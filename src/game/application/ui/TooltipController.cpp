@@ -5,16 +5,16 @@
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UiDrawList.hpp"
 #include "game/application/ui/UiViewport.hpp"
-#include "game/application/ui/WorldUiFrame.hpp"
+#include "game/foundation/ui_shared/WorldUiFrame.hpp"
 #include "engine/render/CoordSystem.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/foundation/ui_shared/UiShared.hpp"
 
 #include "raylib.h"
 
 #include <algorithm>
 #include <cmath>
+#include "game/foundation/components/skill/SkillIds.hpp"
 
 namespace NoMoreDay::ui {
 

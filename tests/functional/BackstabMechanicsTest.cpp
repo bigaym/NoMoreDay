@@ -2,7 +2,8 @@
 #include "doctest.h"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/systems/ai/EnemyAIBehaviors.hpp"
 #include "game/systems/world/TilemapCollisionSystem.hpp"
 

@@ -2,9 +2,10 @@
 
 #include <entt/entt.hpp>
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/PlayerState.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
 
 TEST_CASE("[Unit] CombatSystem - Player death restores HP/MP without KilledTag") {

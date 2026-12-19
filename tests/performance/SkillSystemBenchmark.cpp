@@ -1,15 +1,16 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
 #include "BenchmarkUtils.hpp"
 #include "TestCommon.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include <vector>
 
 namespace NoMoreDay::tests {

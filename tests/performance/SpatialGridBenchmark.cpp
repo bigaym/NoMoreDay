@@ -1,7 +1,7 @@
 #pragma once
 #include "doctest.h"
 #include "engine/render/SIMDSpatialGrid.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include <vector>
 #include <chrono>
 #include <random>

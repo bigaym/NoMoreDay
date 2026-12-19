@@ -1,6 +1,8 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/modifier/SkillSpecModifierAdapter.hpp"
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/StatModifiers.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 
@@ -8,6 +10,7 @@
 #include <cassert>
 #include <cstdint>
 #include <vector>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 namespace {

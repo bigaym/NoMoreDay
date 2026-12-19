@@ -1,7 +1,7 @@
 #include "doctest.h"
 
 #include "engine/render/GPUParticleSystem.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include <raylib.h>
 #include <vector>
 

@@ -1,8 +1,11 @@
 #pragma once
 
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
 #include "game/systems/world/MapSystem.hpp"
+#include "game/systems/physics/SpatialGrid.hpp"
 #include "raylib.h"
+
+struct DashComponent;
 
 namespace NoMoreDay {
 
@@ -53,6 +56,12 @@ public:
    * @param radius Entity collision radius.
    */
   static void ResolveCollision(const MapSystem &map, const Position &pos, Velocity &vel, float dt, float radius);
+
+  // Handle Dash Movement with CCD (Continuous Collision Detection)
+  static void PerformDashStep(entt::registry& registry, entt::entity entity, DashComponent& dash,
+                              Position& pos, Velocity& vel, float dt,
+                              const NoMoreDay::systems::SpatialHashGrid& grid,
+                              const MapSystem* map = nullptr);
 };
 
 } // namespace NoMoreDay

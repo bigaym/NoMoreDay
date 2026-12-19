@@ -5,7 +5,9 @@
 #include "game/contracts/impl/ProcBudgetManager.hpp"
 #include "game/foundation/SkillFrameworkConfig.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
@@ -13,7 +15,7 @@
 #include "game/foundation/components/PersistentCooldownComponent.hpp"
 #include "game/foundation/components/Progression.hpp"
 #include "game/foundation/components/SkillStatusComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/TriggerRuleComponent.hpp"
 #include "game/foundation/data/AstrolabeRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
@@ -32,7 +34,7 @@
 #include "game/systems/skill/PersistentCooldownService.hpp"
 #include "game/systems/skill/SkillStatusService.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include <taskflow/taskflow.hpp>
 
 #include <algorithm>
@@ -40,6 +42,7 @@
 #include <filesystem>
 #include <string>
 #include <vector>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 namespace {

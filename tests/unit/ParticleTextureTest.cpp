@@ -1,6 +1,7 @@
 #include "doctest.h"
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/particle/ParticleTextureManager.hpp"
 
 #include <cstddef>

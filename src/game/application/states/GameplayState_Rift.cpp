@@ -1,3 +1,4 @@
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/application/states/GameplayStateInternal.hpp"
 
 namespace NoMoreDay {

@@ -1,7 +1,7 @@
 #pragma once
 
 #include "BenchmarkUtils.hpp"
-#include "TestCommon.hpp"
+#include "doctest.h"
 #include "game/foundation/SharedContext.hpp"
 #include "engine/render/GPUEntitySystem.hpp"
 #include "engine/render/GPUFlowFieldSystem.hpp"
@@ -13,7 +13,8 @@
 #include "engine/render/debug/RenderProfiler.hpp"
 #include "engine/resource/ResourceManager.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/RenderCommonComponents.hpp"
 #include "game/application/render/GPUEntityAdapter.hpp"
 #include <algorithm>
 #include <array>

@@ -1,27 +1,31 @@
+#include "game/foundation/data/TagRegistry.hpp"
 /**
  * @file BladeWard.cpp
  * @brief 剑气护体 (ID 4) - 模块化投射/响应护盾交付实现
  */
 
-#include "SkillBehaviorBase.hpp"
-#include "SkillBehaviorRegistry.hpp"
-#include "BladeWardRuntime.hpp"
+#include "game/systems/skill/SkillBehaviorBase.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
+#include "game/foundation/components/skill/BladeWardRuntime.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/components/EffectComponent.hpp"
 #include "game/foundation/components/FactionComponent.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
-#include "game/systems/combat/AilmentEngine.hpp"
+#include "game/contracts/AilmentResolutionHooks.hpp"
 #include "game/systems/physics/PhysicsUtils.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "game/systems/skill/SkillProfileResolve.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/generated/BladeWardSpecState.gen.hpp"
+#include "game/systems/skill/generated/BladeWardSpecState.gen.hpp"
 #include <algorithm>
 #include <cmath>
 #include <vector>
@@ -344,14 +348,14 @@ void ApplyThunderShock(entt::registry &registry, entt::entity owner,
   // 沿用异常契约既有口径。
   const float shockMagnitude =
       skills::GetMech(4u, BladeWardNodes::ThunderCascade, "shock_magnitude", 1.0f);
-  (void)systems::AilmentApplier::Apply(
+  (void)ResolveAilmentApply(
       registry, target,
-      systems::AilmentApplyRequest{AilmentType::Shock, owner, shockMagnitude, 3.0f, 1});
+      AilmentApplyRequest{AilmentType::Shock, owner, shockMagnitude, 3.0f, 1});
 }
 
 } // namespace
 
-void UpdateBladeWardRuntime(entt::registry &registry,
+void UpdateBladeWardRuntimeImpl(entt::registry &registry,
                             systems::SpatialHashGrid &grid, entt::entity entity,
                             BladeWardComponent &ward, float dt) {
   if (!registry.valid(entity)) {
@@ -508,7 +512,7 @@ void UpdateBladeWardRuntime(entt::registry &registry,
   }
 }
 
-void SpawnBladeWardCounterSwords(entt::registry &registry, entt::entity owner,
+void SpawnBladeWardCounterSwordsImpl(entt::registry &registry, entt::entity owner,
                                  uint64_t cast_id, uint8_t count) {
   // count 为 uint8_t，负值/NaN 已在 DoCast 源头钳制；count == 0 即「非正数量不生成」。
   if (!registry.valid(owner) || !registry.all_of<Position>(owner) || count == 0) {
@@ -549,7 +553,7 @@ void SpawnBladeWardCounterSwords(entt::registry &registry, entt::entity owner,
   }
 }
 
-void ApplyBladeWardCounterOnHit(entt::registry &registry, entt::entity owner,
+void ApplyBladeWardCounterOnHitImpl(entt::registry &registry, entt::entity owner,
                                 entt::entity target,
                                 const BladeWardComponent &ward) {
   if (!registry.valid(owner)) {
@@ -600,9 +604,9 @@ void ApplyBladeWardCounterOnHit(entt::registry &registry, entt::entity owner,
         skills::GetMech(4u, BladeWardNodes::FrostArmor, "chill_duration", 2.0f);
     const uint8_t chillStacks = static_cast<uint8_t>(
         skills::GetMech(4u, BladeWardNodes::FrostArmor, "chill_stacks", 1.0f));
-    (void)systems::AilmentApplier::Apply(
+    (void)ResolveAilmentApply(
         registry, entity,
-        systems::AilmentApplyRequest{AilmentType::Chill, owner, chillMagnitude,
+        AilmentApplyRequest{AilmentType::Chill, owner, chillMagnitude,
                                      chillDuration, chillStacks});
     Utils::ApplyKnockback(registry, entity, {center.x, center.y},
                           ward.frost_knockback);
@@ -612,5 +616,17 @@ void ApplyBladeWardCounterOnHit(entt::registry &registry, entt::entity owner,
 }
 
 REGISTER_SKILL_BEHAVIOR(BladeWard)
-void RegisterBladeWard() {}
+
+void RegisterBladeWard() {
+  RegisterBladeWardRuntimeHooks(&UpdateBladeWardRuntimeImpl,
+                                &SpawnBladeWardCounterSwordsImpl,
+                                &ApplyBladeWardCounterOnHitImpl);
+}
+
+namespace {
+struct BladeWardRuntimeRegistrar {
+  BladeWardRuntimeRegistrar() { RegisterBladeWard(); }
+};
+const BladeWardRuntimeRegistrar s_blade_ward_runtime_registrar;
+} // namespace
 } // namespace NoMoreDay::skills

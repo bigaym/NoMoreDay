@@ -12,7 +12,6 @@
 #include "engine/render/CoordSystem.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/foundation/components/Progression.hpp"
-#include "game/foundation/components/Common.hpp"
 #include "game/systems/skill/AstrolabeSystem.hpp"
 #include "raymath.h"
 #include <algorithm>

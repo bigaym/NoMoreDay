@@ -1,6 +1,8 @@
 #pragma once
+#include "game/foundation/data/TagRegistry.hpp"
 
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/DamageType.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/combat/EndgameModifierContract.hpp"
 #include <cstdint>
 #include <entt/entt.hpp>

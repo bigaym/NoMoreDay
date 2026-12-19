@@ -1,10 +1,11 @@
-#include "TestCommon.hpp"
+#include "doctest.h"
 
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/skill/SkillCastConstraintService.hpp"
 
 #include <algorithm>
 #include <vector>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 namespace {

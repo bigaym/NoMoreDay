@@ -1,7 +1,6 @@
 #include "doctest.h"
 
 #include "engine/render/ComputeBuffer.hpp"
-#include "engine/render/GPUData.hpp"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/lighting/ClusteredLightingState.hpp"
 #include "engine/render/passes/LightCullingPass.hpp"

@@ -1,6 +1,5 @@
 #include "SharedStash.hpp"
 #include "game/systems/item/StashConfig.hpp"
-#include "game/foundation/components/Common.hpp"
 
 namespace NoMoreDay {
 

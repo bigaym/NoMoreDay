@@ -1,10 +1,9 @@
 #pragma once
 #include "game/foundation/components/MapFragmentComponent.hpp"
+#include "game/foundation/components/WorldState.hpp"
 #include <entt/entt.hpp>
 #include <mutex>
 #include <vector>
-
-class LevelManager;
 
 namespace NoMoreDay {
 
@@ -30,7 +29,6 @@ public:
 
   // 初始化系统 (注册事件监听器)
   static void Init();
-  static void SetLevelManager(::LevelManager* lm) { s_levelManager = lm; }
 
   // 关闭系统 (取消事件监听器)
   static void Shutdown();
@@ -55,9 +53,9 @@ public:
 private:
   static uint32_t s_killHandlerId;
   static bool s_initialized;
-  static ::LevelManager* s_levelManager;
   static std::vector<DropRequest> s_pendingRequests;
   static std::mutex s_requestMutex;
+  static FragmentElement ResolveCurrentFragmentElement(entt::registry &registry);
 
   // 碎片生成概率计算
   static float GetFragmentDropChance(int victimLevel, bool isElite,

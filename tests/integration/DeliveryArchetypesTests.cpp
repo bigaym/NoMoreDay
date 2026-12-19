@@ -1,7 +1,8 @@
 #include "TestCommon.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/components/DeliveryArchetypes.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
@@ -14,6 +15,8 @@
 #include "game/systems/skill/SkillSystem.hpp"
 #include "game/systems/skill/DataDrivenSkillExecutor.hpp"
 #include "engine/render/GPUSkillEffectSystem.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 
 namespace NoMoreDay {
 

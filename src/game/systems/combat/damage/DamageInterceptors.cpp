@@ -1,8 +1,11 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/damage/DamageInterceptors.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp" // InvulnerableComponent
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp" // BladeWardComponent
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+// BladeWardComponent
 #include "game/foundation/components/SkillStatusComponent.hpp"
 #include "spdlog/spdlog.h"
 #include <algorithm>

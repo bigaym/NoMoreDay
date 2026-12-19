@@ -2,7 +2,8 @@
 
 #include "core/utils/ScopedTimer.hpp"
 #include "engine/render/SIMDSpatialGrid.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 
 namespace NoMoreDay::systems {
 

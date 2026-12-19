@@ -1,6 +1,6 @@
 #pragma once
 
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/data/SkillContract.hpp"
 
 #include <cstdint>

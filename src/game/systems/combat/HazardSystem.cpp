@@ -1,10 +1,12 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/systems/combat/HazardSystem.hpp"
 #include "game/foundation/SharedContext.hpp"
 #include "core/math/ThreadSafeRandom.hpp"
 #include "game/systems/physics/SpatialGrid.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
 #include "game/foundation/components/AIComponent.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/systems/combat/AilmentEngine.hpp"
 #include "game/systems/combat/CombatSystem.hpp"
@@ -16,6 +18,7 @@
 #include <algorithm>
 #include <cmath>
 #include <vector>
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 
 namespace NoMoreDay {

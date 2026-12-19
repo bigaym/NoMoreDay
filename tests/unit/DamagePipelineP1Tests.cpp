@@ -1,10 +1,15 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
 #include "game/foundation/components/Buff.hpp"
 #include "game/foundation/components/Combat.hpp"
-#include "game/foundation/components/Common.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/Projectile.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
+#include "game/contracts/CombatHooks.hpp"
 #include "game/contracts/DamageResolutionHooks.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/systems/combat/DamagePipeline.hpp"
@@ -27,16 +32,8 @@ DamageRequest MakeMeleeRequest(entt::entity attacker, entt::entity defender,
 // 注册与生产钩子语义一致的结算钩子：Execute 落地伤害，calculateBatch 返回
 // 逐目标真实结果（P1-1 契约）。
 void RegisterTestResolutionHooks() {
-  DamageResolutionHooks hooks;
-  hooks.execute = [](entt::registry &registry, const DamageRequest &request,
-                     entt::entity target) {
-    return DamagePipeline::Execute(registry, request, target, false);
-  };
-  hooks.calculateBatch = [](entt::registry &registry,
-                            const DamageRequest &request) {
-    return DamagePipeline::CalculateBatchResults(registry, request);
-  };
-  RegisterDamageResolutionHooks(hooks);
+  // 测试关闭伤害特效，同时保留 Combat 域完整的快照/反击/击杀 Hook。
+  RegisterDamageResolutionHooks(MakeCombatDamageResolutionHooks(false));
 }
 
 } // namespace

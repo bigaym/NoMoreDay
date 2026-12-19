@@ -1,8 +1,11 @@
 #pragma once
-#include "game/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/data/TagRegistry.hpp"
+#include "game/foundation/contracts/DamagePipelineTypes.hpp"
+#include "game/foundation/components/skill/BladeWardComponent.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
-#include "game/systems/skill/behaviors/BladeWardRuntime.hpp"
+#include "game/foundation/components/skill/BladeWardRuntime.hpp"
 #include <entt/entt.hpp>
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
 
 namespace NoMoreDay {
 namespace damage {

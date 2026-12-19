@@ -2,9 +2,6 @@
 
 #include "game/application/ui/PlayerHudController.hpp"
 #include "game/application/ui/UiDrawList.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
-#include "game/foundation/components/Stats.hpp"
 
 #include "raylib.h"
 

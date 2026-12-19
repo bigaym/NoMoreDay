@@ -50,6 +50,7 @@ private:
     void StartTransition();
     void PerformLevelLoad(); // Trigger async load
     void ApplyLoadedLevel(); // Apply loaded data to main thread
+    void SyncActiveSceneContext();
     
     LevelManager& m_levelManager;
     entt::registry& m_registry;

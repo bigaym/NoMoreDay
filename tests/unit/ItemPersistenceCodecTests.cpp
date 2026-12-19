@@ -1,3 +1,4 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "TestCommon.hpp"
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
@@ -7,6 +8,8 @@
 #include <sstream>
 #include <string>
 #include <vector>
+#include "game/foundation/components/skill/SkillIds.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
 
 using namespace NoMoreDay;
 

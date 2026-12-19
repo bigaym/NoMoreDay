@@ -4,8 +4,11 @@
 #include <array>
 #include <cstdint>
 #include <unordered_map>
-#include "game/foundation/components/Stats.hpp"
-#include "game/foundation/components/SkillDefs.hpp"  // For DamageModifier
+#include "game/foundation/components/StatModifiers.hpp"
+#include "game/foundation/components/skill/DamagePool.hpp"
+// For DamageModifier
+#include "game/foundation/serialization/DamageModifierSerialization.hpp"
+#include "game/foundation/serialization/StatsSerialization.hpp"
 #include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include <nlohmann/json.hpp>
 

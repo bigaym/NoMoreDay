@@ -1,16 +1,19 @@
+#include "game/foundation/data/TagRegistry.hpp"
 #include "game/application/ui/PlayerHUD.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/application/ui/UICommon.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
-#include "game/systems/skill/behaviors/BloodSea.hpp"
-#include "game/systems/skill/behaviors/HeavenlySwordDescent.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
 #include "game/application/ui/UIRenderer.hpp"
 #include "engine/resource/AssetLoadingSystem.hpp"
 #include <string>
 #include <cmath>
 #include <map>
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/skill/SummonAndFieldComponents.hpp"
 
 namespace NoMoreDay::systems {
 
@@ -107,7 +110,7 @@ std::string PlayerHUD::ResolveBladeResourceRuntimeDetailText(
 
     if (bladeResource.kind == BladeResourceKind::SpiritBladeTier) {
         const float remaining =
-            skills::QueryHeavenlyFieldHud(registry, player).remaining_duration;
+            SkillBehaviorRegistry::QueryHeavenlyFieldHud(registry, player).remaining_duration;
         if (remaining > 0.0f) {
             return FormatDurationLabel("Field Active", remaining);
         }
@@ -132,7 +135,7 @@ std::string PlayerHUD::ResolveBladeResourceRuntimeFeedbackText(
         if (healthRatio <= 0.35f) {
             return TextFormat("Danger: %.0f%% HP", healthRatio * 100.0f);
         }
-        const auto bloodSea = skills::QueryBloodSeaHud(registry, player);
+        const auto bloodSea = SkillBehaviorRegistry::QueryBloodSeaHud(registry, player);
         if (bloodSea.has_void_keystone && bloodSea.miasma_duration_bonus > 0.0f) {
             return "Miasma Pressure";
         }

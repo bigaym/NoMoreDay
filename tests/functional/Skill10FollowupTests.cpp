@@ -11,14 +11,15 @@
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/foundation/components/AIComponent.hpp"
 #include "game/foundation/components/AdvancedAffixComponents.hpp"
-#include "game/foundation/components/Common.hpp"
-#include "game/foundation/components/SkillDefs.hpp"
+#include "game/foundation/components/TransformComponents.hpp"
+#include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/SkillPointAccess.hpp"
-#include "game/foundation/components/Stats.hpp"
+#include "game/foundation/components/CombatStats.hpp"
 #include "game/foundation/data/SkillMechanicsRegistry.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
-#include "game/systems/skill/behaviors/SkillBehaviorRegistry.hpp"
-#include "game/systems/skill/behaviors/SevenStarSlashShared.hpp"
+#include "game/systems/skill/SkillBehaviorRegistry.hpp"
+#include "game/systems/skill/SevenStarSlashShared.hpp"
 
 #include <cstdint>
 #include <fstream>
