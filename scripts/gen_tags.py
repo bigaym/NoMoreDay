@@ -97,6 +97,13 @@ constexpr std::string_view GetTagName(Tag tag) {
 constexpr std::optional<Tag> TagFromString(std::string_view name) {
 """
 
+    # B2-18：ailment 契约允许显式书写 None 表示无伤害；它不属于标签表项。
+    header_content += """    // B2-18：ailment 契约需显式表达「无伤害」语义（AilmentType::Slow 为纯移速
+    // 减益，不产生 tick 伤害），故把 None 纳入可解析列表。Tag::None == 0，
+    // 原 ParseTagList / SkillDefs::from_json 等既有调用方仍是空掩码，行为不变。
+    if (name == "None") return Tag::None;
+"""
+
     for value, name in tag_to_name.items():
         header_content += f'    if (name == "{name}") return Tag::{name};\n'
 
@@ -124,7 +131,7 @@ inline Tag ParseTagList(const std::vector<std::string>& tags) {
     header_content = header_content.replace("COUNT_PLACEHOLDER", str(len(tag_to_name)))
     header_content = header_content.replace("TABLE_CONTENT_PLACEHOLDER", table_content)
 
-    with open(output_path, "w") as f:
+    with open(output_path, "w", encoding="utf-8", newline="\n") as f:
         f.write(header_content)
 
 

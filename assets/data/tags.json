@@ -31,7 +31,9 @@
         "Movement",
         "SwordSkill",
         "Teleport",
-        "Defense"
+        "Defense",
+        "Return",
+        "Dexterity"
       ]
     },
     {
