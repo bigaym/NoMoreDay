@@ -26,6 +26,10 @@ namespace NoMoreDay::render::resources {
 class TransientResourcePool;
 }
 
+namespace NoMoreDay::render {
+class IParticleEmissionView;
+}
+
 namespace NoMoreDay::render::graph {
 
 struct RenderContext {
@@ -35,6 +39,8 @@ struct RenderContext {
   resources::TransientResourcePool *transientPool = nullptr;
   core::QualityTierManager *qualityManager = nullptr;
   debug::RenderProfiler *renderProfiler = nullptr;
+  // 粒子系统以只读视图注入；Passes 不直接包含 Systems 头文件。
+  render::IParticleEmissionView *particleEmissionView = nullptr;
   resources::FramebufferHandle hdrSceneBuffer = {};
   // Phase D (RG-2): live LDR output of PostProcessPass, published by the pass
   // at the end of its own Execute so downstream consumers (DistortionPass,

@@ -36,6 +36,6 @@ target_link_libraries(NoMoreDayEnginePasses
 )
 target_link_libraries(NoMoreDayEnginePasses PRIVATE NoMoreDayAnalyzeFlags)
 
-target_precompile_headers(NoMoreDayEnginePasses PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
-
+target_precompile_headers(NoMoreDayEnginePasses REUSE_FROM NoMoreDayEngineRenderCore)
+nmd_enable_source_debug_info(NoMoreDayEnginePasses)
 add_dependencies(NoMoreDayEnginePasses GenerateTags)

@@ -3,7 +3,7 @@
 
 #pragma once
 #include "raylib.h"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include <vector>
 #include <string>
 

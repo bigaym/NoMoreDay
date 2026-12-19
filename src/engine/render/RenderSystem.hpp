@@ -3,7 +3,8 @@
 #include "raylib.h"
 #include "engine/render/ComputeBuffer.hpp"
 #include "engine/render/RenderFrameInput.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/resources/FramebufferHandle.hpp"
 #include <string>
 #include <vector>

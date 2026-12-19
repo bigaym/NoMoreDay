@@ -2,7 +2,8 @@
 #include <vector>
 #include <raylib.h>
 #include "engine/render/ComputeBuffer.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderSkillEffectTypes.hpp"
 #include "engine/resource/ResourceManager.hpp"
 #include "engine/render/SkillVfxBudgetPool.hpp"
 #include "engine/render/SkillVfxEvent.hpp"

@@ -6,11 +6,11 @@ add_library(NoMoreDayCore STATIC
     logging/Logger.cpp
 )
 
-target_link_libraries(NoMoreDayCore PUBLIC NoMoreDayTypes)
+target_link_libraries(NoMoreDayCore PUBLIC NoMoreDayTypes NoMoreDayCommonCompileOptions)
 target_link_libraries(NoMoreDayCore PRIVATE spdlog::spdlog)
+nmd_enable_source_debug_info(NoMoreDayCore)
 
 if(WIN32)
-    target_compile_definitions(NoMoreDayCore PRIVATE WIN32_LEAN_AND_MEAN NOGDI NOUSER NOMINMAX)
     target_link_libraries(NoMoreDayCore PRIVATE dbghelp)
 endif()
 

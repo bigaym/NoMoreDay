@@ -10,6 +10,6 @@ add_library(NoMoreDayEngineVfx STATIC
 target_link_libraries(NoMoreDayEngineVfx PUBLIC NoMoreDayEngineRenderCore)
 target_link_libraries(NoMoreDayEngineVfx PRIVATE NoMoreDayAnalyzeFlags)
 
-target_precompile_headers(NoMoreDayEngineVfx PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
-
+target_precompile_headers(NoMoreDayEngineVfx REUSE_FROM NoMoreDayEngineRenderCore)
+nmd_enable_source_debug_info(NoMoreDayEngineVfx)
 add_dependencies(NoMoreDayEngineVfx GenerateTags)

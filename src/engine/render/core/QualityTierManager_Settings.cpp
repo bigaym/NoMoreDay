@@ -1,5 +1,7 @@
 #include "engine/render/core/QualityTierManagerInternal.hpp"
 
+#include <nlohmann/json.hpp>
+
 namespace NoMoreDay::render::core {
 using namespace NoMoreDay::render::core::detail;
 

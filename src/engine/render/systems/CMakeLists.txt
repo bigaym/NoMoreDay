@@ -18,6 +18,9 @@ add_library(NoMoreDayEngineSystems STATIC
     ${CMAKE_SOURCE_DIR}/src/engine/render/PopupRenderer.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/render/RenderSystem.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/render/trail/GPUTrailRenderer.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/render/validation/GPUHardwareValidationGate.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/render/validation/GPUHardwareValidationGate_Evidence.cpp
+    ${CMAKE_SOURCE_DIR}/src/engine/render/validation/GPUHardwareValidationGate_Target.cpp
 )
 
 target_link_libraries(NoMoreDayEngineSystems
@@ -28,6 +31,6 @@ target_link_libraries(NoMoreDayEngineSystems
 )
 target_link_libraries(NoMoreDayEngineSystems PRIVATE NoMoreDayAnalyzeFlags)
 
-target_precompile_headers(NoMoreDayEngineSystems PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
-
+target_precompile_headers(NoMoreDayEngineSystems REUSE_FROM NoMoreDayEngineRenderCore)
+nmd_enable_source_debug_info(NoMoreDayEngineSystems)
 add_dependencies(NoMoreDayEngineSystems GenerateTags)

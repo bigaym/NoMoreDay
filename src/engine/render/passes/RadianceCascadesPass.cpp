@@ -1,14 +1,14 @@
 #include "engine/render/passes/RadianceCascadesPass.hpp"
 
 #include "core/logging/Logger.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderRadianceTypes.hpp"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/RenderConstants.hpp"
 #include "engine/render/core/QualityTierManager.hpp"
 #include "engine/render/core/RenderSyncContracts.hpp"
 #include "engine/render/graph/RenderContext.hpp"
 #include "engine/render/graph/RenderGraph.hpp"
-#include "engine/render/GPUParticleSystem.hpp"
+#include "engine/render/ParticleEmissionView.hpp"
 #include "engine/render/lighting/LightManager.hpp"
 #include "engine/render/resource/TextureArrayManager.hpp"
 #include "engine/render/resources/FramebufferManager.hpp"
@@ -288,7 +288,8 @@ bool RadianceCascadesPass::PrepareVfxEmissionSnapshot(
     return false;
   }
 
-  if (!NoMoreDay::systems::GPUParticleSystem::Get().RenderEmissionSnapshot(
+  if (context.particleEmissionView == nullptr ||
+      !context.particleEmissionView->RenderEmissionSnapshot(
           *context.camera, m_particleEmissive.fbo, context.hdrSceneBuffer.fbo,
           m_particleEmissive.width, m_particleEmissive.height)) {
     return false;

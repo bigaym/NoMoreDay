@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 namespace NoMoreDay::render {
 namespace {

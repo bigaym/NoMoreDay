@@ -34,7 +34,7 @@ MDIRenderer::~MDIRenderer() {
   }
 }
 
-void MDIRenderer::Init(ResourceManager &rm, uint32_t maxEntities) {
+void MDIRenderer::Init(IMDIResourceAccess &resources, uint32_t maxEntities) {
   s_instance = this;
   if (m_quadVAO != 0)
     return; // Already initialized
@@ -49,17 +49,17 @@ void MDIRenderer::Init(ResourceManager &rm, uint32_t maxEntities) {
 
   // 1. Load Shaders
   m_renderShader =
-      rm.loadShader("mdi_render"_hash, "assets/shaders/entity_mdi.vert",
+      resources.loadShader("mdi_render"_hash, "assets/shaders/entity_mdi.vert",
                     "assets/shaders/entity_mdi.frag");
 
   m_cullShader =
-      rm.loadComputeShader("mdi_cull"_hash, "assets/shaders/cull.compute");
+      resources.loadComputeShader("mdi_cull"_hash, "assets/shaders/cull.compute");
 
   m_scatterShader =
-      rm.loadComputeShader("mdi_scatter"_hash, "assets/shaders/scatter_stats.compute");
+      resources.loadComputeShader("mdi_scatter"_hash, "assets/shaders/scatter_stats.compute");
 
   m_packShader =
-      rm.loadComputeShader("mdi_pack"_hash, "assets/shaders/instance_pack.compute");
+      resources.loadComputeShader("mdi_pack"_hash, "assets/shaders/instance_pack.compute");
 
   if (m_renderShader.id == 0 || m_cullShader.id == 0 || m_scatterShader.id == 0 ||
       m_packShader.id == 0) {
@@ -135,8 +135,8 @@ void MDIRenderer::Shutdown() {
   m_packedBuffer.Destroy();
 }
 
-void MDIRenderer::Update(ResourceManager &rm, const PersistentBuffer &entities,
-                         float alpha) {
+void MDIRenderer::Update(IMDIResourceAccess &resources,
+                         const PersistentBuffer &entities, float alpha) {
   // Convenience wrapper
 }
 
@@ -148,7 +148,7 @@ void MDIRenderer::UpdateStat(uint32_t entityIdx, const components::GPUVisualStat
     m_pendingUpdates.push_back(cmd);
 }
 
-void MDIRenderer::FlushStatsUpdates(ResourceManager& rm) {
+void MDIRenderer::FlushStatsUpdates(IMDIResourceAccess& resources) {
     if (m_pendingUpdates.empty()) return;
     
     uint32_t count = (uint32_t)m_pendingUpdates.size();
@@ -212,7 +212,7 @@ void MDIRenderer::FlushStatsRange(size_t count) {
   m_statsBuffer.FlushRange(0, count * sizeof(components::GPUVisualStats));
 }
 
-void MDIRenderer::Cull(ResourceManager &rm, const PersistentBuffer &entities, Vector4 viewBounds) {
+void MDIRenderer::Cull(IMDIResourceAccess &resources, const PersistentBuffer &entities, Vector4 viewBounds) {
   NoMoreDay::utils::ScopedTimer timer("MDI Cull", 3000); 
   using namespace NoMoreDay::RenderConstants;
 
@@ -255,10 +255,10 @@ void MDIRenderer::Cull(ResourceManager &rm, const PersistentBuffer &entities, Ve
   rlDisableShader();
 
   // Execute Instance Pack compute pass (AD-7 32B compact packing)
-  Pack(rm, entities);
+  Pack(resources, entities);
 }
 
-void MDIRenderer::Pack(ResourceManager &rm, const PersistentBuffer &entities) {
+void MDIRenderer::Pack(IMDIResourceAccess &resources, const PersistentBuffer &entities) {
   if (m_packShader.id == 0)
     return;
 
@@ -297,7 +297,7 @@ void MDIRenderer::Pack(ResourceManager &rm, const PersistentBuffer &entities) {
   rlDisableShader();
 }
 
-void MDIRenderer::Render(ResourceManager &rm, const PersistentBuffer &entities,
+void MDIRenderer::Render(IMDIResourceAccess &resources, const PersistentBuffer &entities,
                          float renderAlpha, const Camera2D &camera) {
   NoMoreDay::utils::ScopedTimer timer("MDI Render", 50);
   using namespace NoMoreDay::RenderConstants;
@@ -317,7 +317,7 @@ void MDIRenderer::Render(ResourceManager &rm, const PersistentBuffer &entities,
   rlEnableShader(m_renderShader.id);
 
   // 3. Bind Texture Array
-  unsigned int texArray = rm.getEntityTextureArray();
+  unsigned int texArray = resources.getEntityTextureArray();
   if (texArray != 0) {
     int locTex = rlGetLocationUniform(m_renderShader.id, "entityTextures");
     if (locTex != -1) {

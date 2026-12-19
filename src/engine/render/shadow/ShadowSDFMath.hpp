@@ -1,6 +1,6 @@
 #pragma once
 
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
 
 #include <span>
 

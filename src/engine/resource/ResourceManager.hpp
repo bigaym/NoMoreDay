@@ -5,8 +5,9 @@
 #include <shared_mutex>
 #include <entt/entt.hpp>
 #include "raylib.h"
+#include "engine/render/IMDIResourceAccess.hpp"
 
-class ResourceManager {
+class ResourceManager : public NoMoreDay::render::IMDIResourceAccess {
 public:
     ResourceManager() = default;
     ~ResourceManager();
@@ -36,9 +37,9 @@ public:
     //   doing so double-frees shader.locs (heap corruption) when the manager
     //   later tears down. A consumer that needs an early release must call
     //   ReleaseShader(id) instead of touching GL directly.
-    Shader loadShader(entt::id_type id, const std::string& vsPath, const std::string& fsPath);
+    Shader loadShader(entt::id_type id, const std::string& vsPath, const std::string& fsPath) override;
     // 加载 Compute Shader (see ownership contract above)
-    Shader loadComputeShader(entt::id_type id, const std::string& path);
+    Shader loadComputeShader(entt::id_type id, const std::string& path) override;
     Shader getShader(entt::id_type id);
 
     // Releases the shader owned under `id` (registry unregister + GL release,
@@ -61,7 +62,7 @@ public:
     unsigned int loadTextureArray(const std::vector<std::string>& paths);
     
     // 获取已加载的实体纹理数组
-    unsigned int getEntityTextureArray() const { return m_entityTextureArray; }
+    unsigned int getEntityTextureArray() const override { return m_entityTextureArray; }
     
     // 获取指定纹理名称对应的 Layer Index (-1 if not found)
     int getTextureLayerIndex(const std::string& name) const;

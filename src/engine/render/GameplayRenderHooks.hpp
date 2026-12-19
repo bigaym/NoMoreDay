@@ -1,7 +1,10 @@
 #pragma once
 #include <entt/entt.hpp>
 #include "raylib.h"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderLightingTypes.hpp"
+#include "engine/render/RenderRadianceTypes.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/lighting/GlobalHeightField.hpp"
 #include <vector>
 

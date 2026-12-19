@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/render/RenderConstants.hpp"
+#include "core/render/RenderTypes.hpp"
 #include <cctype>
 #include <cstdint>
 #include <optional>
@@ -8,12 +9,6 @@
 
 namespace NoMoreDay::render::core {
 
-enum class QualityTier : uint8_t {
-  Low = 0,
-  Medium = 1,
-  High = 2,
-  Ultra = 3,
-};
 
 enum class ShadowMode : uint8_t {
   Off = 0,

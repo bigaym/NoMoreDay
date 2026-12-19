@@ -13,16 +13,41 @@ def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def parse_gpu_abi_version(gpu_data_hpp: Path) -> int:
-    text = read_text(gpu_data_hpp)
+_INCLUDE_RE = re.compile(r'^\s*#include\s+"([^"]+)"', re.M)
+
+
+def collect_gpu_header_text(gpu_data_hpp: Path, root: Path) -> str:
+    # 展开 GPU 头聚合 include，支持 ABI 常量与 POD 类型拆分到多个专注头。
+    parts: list[str] = []
+    seen: set[Path] = set()
+
+    def visit(path: Path) -> None:
+        resolved = path.resolve()
+        if resolved in seen or not resolved.exists():
+            return
+        seen.add(resolved)
+        text = read_text(path)
+        parts.append(text)
+        for include_name in _INCLUDE_RE.findall(text):
+            for candidate in (path.parent / include_name, root / "src" / include_name):
+                if candidate.exists():
+                    visit(candidate)
+                    break
+
+    visit(gpu_data_hpp)
+    return "\n".join(parts)
+
+
+def parse_gpu_abi_version(gpu_data_hpp: Path, root: Path) -> int:
+    text = collect_gpu_header_text(gpu_data_hpp, root)
     match = re.search(r"GPU_ABI_VERSION\s*=\s*(\d+)", text)
     if not match:
         raise RuntimeError(f"GPU_ABI_VERSION not found in {gpu_data_hpp}")
     return int(match.group(1))
 
 
-def parse_cpp_struct_names(gpu_data_hpp: Path) -> set[str]:
-    text = read_text(gpu_data_hpp)
+def parse_cpp_struct_names(gpu_data_hpp: Path, root: Path) -> set[str]:
+    text = collect_gpu_header_text(gpu_data_hpp, root)
     return set(
         re.findall(
             r"(?:\balignas\s*\([^)]*\)\s*)?\bstruct\s+(?:alignas\s*\([^)]*\)\s*)?([A-Za-z_]\w*)\s*\{",
@@ -31,8 +56,8 @@ def parse_cpp_struct_names(gpu_data_hpp: Path) -> set[str]:
     )
 
 
-def validate_manifest_structs_in_cpp(manifest: dict[str, Any], gpu_data_hpp: Path) -> None:
-    cpp_structs = parse_cpp_struct_names(gpu_data_hpp)
+def validate_manifest_structs_in_cpp(manifest: dict[str, Any], gpu_data_hpp: Path, root: Path) -> None:
+    cpp_structs = parse_cpp_struct_names(gpu_data_hpp, root)
     missing: list[str] = []
     for struct_item in manifest["gpu_abi"]["structs"]:
         name = struct_item["name"]
@@ -179,8 +204,8 @@ def main() -> int:
 
     start = time.perf_counter()
     manifest = json.loads(read_text(args.manifest))
-    validate_manifest_structs_in_cpp(manifest, args.gpu_data)
-    version = parse_gpu_abi_version(args.gpu_data)
+    validate_manifest_structs_in_cpp(manifest, args.gpu_data, root)
+    version = parse_gpu_abi_version(args.gpu_data, root)
     binding_enum = parse_binding_enum(args.render_constants)
 
     gpu_abi_content = build_gpu_abi_content(manifest, version, binding_enum)

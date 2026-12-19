@@ -17,6 +17,7 @@
 #include <fstream>
 #include <rlgl.h>
 #include <sstream>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 // OpenGL constants
 #ifndef GL_TRIANGLES

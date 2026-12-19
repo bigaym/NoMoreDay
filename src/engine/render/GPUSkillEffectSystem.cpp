@@ -20,6 +20,7 @@
 #include <sstream>
 #include <unordered_map>
 #include <utility>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 namespace NoMoreDay::systems {
 namespace {

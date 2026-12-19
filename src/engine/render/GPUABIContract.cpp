@@ -1,7 +1,7 @@
 #include "engine/render/GPUABIContract.hpp"
 
 #include "core/logging/Logger.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 #include <fstream>
 #include <sstream>

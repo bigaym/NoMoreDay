@@ -44,9 +44,6 @@ add_library(NoMoreDayEngineRenderCore STATIC
     ${CMAKE_SOURCE_DIR}/src/engine/render/shadow/ShadowAtlasAllocator.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/render/shadow/ShadowSDFMath.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/render/shadow/StableLightIdTracker.cpp
-    ${CMAKE_SOURCE_DIR}/src/engine/render/validation/GPUHardwareValidationGate.cpp
-    ${CMAKE_SOURCE_DIR}/src/engine/render/validation/GPUHardwareValidationGate_Evidence.cpp
-    ${CMAKE_SOURCE_DIR}/src/engine/render/validation/GPUHardwareValidationGate_Target.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/render/GPUABIContract.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/render/GPUUtils.cpp
     ${CMAKE_SOURCE_DIR}/src/engine/render/MaterialManager.cpp
@@ -54,13 +51,7 @@ add_library(NoMoreDayEngineRenderCore STATIC
     ${CMAKE_SOURCE_DIR}/src/engine/render/PersistentBuffer.cpp
 )
 
-target_include_directories(NoMoreDayEngineRenderCore PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(NoMoreDayEngineRenderCore SYSTEM PUBLIC
-    ${CMAKE_SOURCE_DIR}/third_party/json/include
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external/glfw/include
-)
+target_link_libraries(NoMoreDayEngineRenderCore PUBLIC NoMoreDayCommonCompileOptions)
 
 target_link_libraries(NoMoreDayEngineRenderCore
     PUBLIC
@@ -80,36 +71,9 @@ if(WIN32)
     # listing user32 here would pull its CloseWindow before raylib's and cause
     # an LNK2005 duplicate.
     target_link_libraries(NoMoreDayEngineRenderCore PUBLIC winmm opengl32 dbghelp)
-    target_compile_definitions(NoMoreDayEngineRenderCore PUBLIC GRAPHICS_API_OPENGL_43)
-
-    if(MSVC)
-        # RelWithDebInfo defaults to /Ob1; upgrade to /Ob2 to avoid D9025 warnings.
-        target_compile_options(NoMoreDayEngineRenderCore PUBLIC
-            $<$<CONFIG:Release>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-            $<$<CONFIG:RelWithDebInfo>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-        )
-        if(ENABLE_RUNTIME_OPT)
-            target_compile_options(NoMoreDayEngineRenderCore PUBLIC
-                $<$<CONFIG:Release>:/Gw /Gy>
-            )
-        endif()
-    endif()
-
-    target_compile_definitions(NoMoreDayEngineRenderCore PUBLIC WIN32_LEAN_AND_MEAN NOGDI NOUSER NOMINMAX)
-endif()
-
-if(COMBAT_DEFENSE_DEBUG)
-    target_compile_definitions(NoMoreDayEngineRenderCore PUBLIC COMBAT_DEFENSE_DEBUG=1)
-else()
-    target_compile_definitions(NoMoreDayEngineRenderCore PUBLIC COMBAT_DEFENSE_DEBUG=0)
-endif()
-
-if(COMBAT_TELEMETRY_ENABLED)
-    target_compile_definitions(NoMoreDayEngineRenderCore PUBLIC COMBAT_TELEMETRY_ENABLED=1)
-else()
-    target_compile_definitions(NoMoreDayEngineRenderCore PUBLIC COMBAT_TELEMETRY_ENABLED=0)
 endif()
 
 target_precompile_headers(NoMoreDayEngineRenderCore PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
 
+nmd_enable_source_debug_info(NoMoreDayEngineRenderCore)
 add_dependencies(NoMoreDayEngineRenderCore GenerateTags)

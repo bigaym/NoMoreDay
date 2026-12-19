@@ -18,6 +18,6 @@ set_source_files_properties(${CMAKE_SOURCE_DIR}/src/engine/resource/ResourceMana
 target_link_libraries(NoMoreDayEngineResource PUBLIC NoMoreDayEngineRenderCore)
 target_link_libraries(NoMoreDayEngineResource PRIVATE NoMoreDayAnalyzeFlags)
 
-target_precompile_headers(NoMoreDayEngineResource PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
-
+target_precompile_headers(NoMoreDayEngineResource REUSE_FROM NoMoreDayEngineRenderCore)
+nmd_enable_source_debug_info(NoMoreDayEngineResource)
 add_dependencies(NoMoreDayEngineResource GenerateTags)

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 namespace NoMoreDay::render {
 

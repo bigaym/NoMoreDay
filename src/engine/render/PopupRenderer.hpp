@@ -4,7 +4,7 @@
 #include <string_view>
 #include <vector>
 #include <raylib.h>
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include "engine/render/PersistentBuffer.hpp"
 
 namespace NoMoreDay::render {

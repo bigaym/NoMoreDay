@@ -1,7 +1,7 @@
 #pragma once
 
 #include "engine/render/ComputeBuffer.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderUITypes.hpp"
 #include <array>
 #include <cstdint>
 #include <raylib.h>

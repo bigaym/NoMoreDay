@@ -1,7 +1,7 @@
 #pragma once
 
 #include "engine/render/ComputeBuffer.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
 #include "engine/render/MaterialDefs.hpp"
 #include "engine/render/RenderConstants.hpp"
 

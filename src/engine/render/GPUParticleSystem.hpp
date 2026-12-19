@@ -5,8 +5,10 @@
 #include <atomic>
 #include <raylib.h>
 #include <raymath.h>
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderAbiAndConstants.hpp"
+#include "engine/render/RenderParticleTypes.hpp"
 #include "engine/render/ComputeBuffer.hpp"
+#include "engine/render/ParticleEmissionView.hpp"
 #include "engine/render/PersistentBuffer.hpp"
 
 namespace NoMoreDay::systems {
@@ -14,7 +16,7 @@ namespace NoMoreDay::systems {
 /**
  * @brief High-performance GPU particle system using Indirect Drawing.
  */
-class GPUParticleSystem {
+class GPUParticleSystem : public render::IParticleEmissionView {
 public:
     // Singleton access
     static GPUParticleSystem& Get();
@@ -28,7 +30,7 @@ public:
     void Update(float dt);
     void Render(const Camera2D& camera);
     bool RenderEmissionSnapshot(const Camera2D& camera, unsigned int outputFramebuffer,
-                               unsigned int restoreFramebuffer, int width, int height);
+                               unsigned int restoreFramebuffer, int width, int height) override;
     
     // Particle emission
     void Emit(const components::GPUParticle& particle);

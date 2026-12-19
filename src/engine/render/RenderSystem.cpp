@@ -6,6 +6,7 @@
 #include "engine/render/GPUFlowFieldSystem.hpp"
 #include "engine/render/GPUABIContract.hpp"
 #include "engine/render/GameplayRenderHooks.hpp"
+#include "engine/render/GPUParticleSystem.hpp"
 #include "engine/render/graph/RenderContext.hpp"
 #include "engine/render/graph/RenderGraph.hpp"
 #include "engine/render/GPUParticleSystem.hpp"
@@ -1728,6 +1729,8 @@ void RenderSystem::render(entt::registry &registry,
   graphContext.qualityManager = &NoMoreDay::render::core::QualityTierManager::Get();
   graphContext.renderProfiler =
       (g_renderProfiler != nullptr) ? g_renderProfiler.get() : nullptr;
+  graphContext.particleEmissionView =
+      &NoMoreDay::systems::GPUParticleSystem::Get();
   graphContext.hdrSceneBuffer =
       useHdrSceneBuffer ? s_hdrSceneBuffer
                         : NoMoreDay::render::resources::FramebufferHandle{};

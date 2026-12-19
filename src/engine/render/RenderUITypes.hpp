@@ -1,0 +1,213 @@
+#pragma once
+#include <raylib.h>
+#include "core/render/RenderTypes.hpp"
+#include <cstdint>
+#include <cstddef>
+#include <type_traits>
+
+namespace NoMoreDay::components {
+
+/**
+ * @brief Structure for GPU damage popups.
+ * 48 Bytes (16 * 3) for alignment.
+ */
+struct GPUPopupInstance {
+  Vector2 position = {0.0f, 0.0f};   // 8
+  Vector2 velocity = {0.0f, 0.0f};   // 8
+  float timer = 0.0f;                // 4
+  float lifeTime = 1.0f;             // 4
+  uint32_t glyphData = 0;            // 4 - Packed: startIdx << 16 | count
+  uint32_t colorPacked = 0xFFFFFFFF; // 4 - RGBA8
+  uint32_t flags = 0;                // 4 - bit0: isCrit, bit1: isStatus
+  float scale = 1.0f;                // 4
+  float padding[2] = {0.0f, 0.0f};   // 8
+
+  GPUPopupInstance() = default;
+};
+
+static_assert(std::is_standard_layout_v<GPUPopupInstance>,
+              "GPUPopupInstance must be standard layout");
+static_assert(sizeof(GPUPopupInstance) == 48,
+              "GPUPopupInstance struct must be 48 bytes for SSBO alignment");
+static_assert(offsetof(GPUPopupInstance, position) == 0, "GPUPopupInstance::position offset mismatch");
+static_assert(offsetof(GPUPopupInstance, velocity) == 8, "GPUPopupInstance::velocity offset mismatch");
+static_assert(offsetof(GPUPopupInstance, timer) == 16, "GPUPopupInstance::timer offset mismatch");
+static_assert(offsetof(GPUPopupInstance, lifeTime) == 20, "GPUPopupInstance::lifeTime offset mismatch");
+static_assert(offsetof(GPUPopupInstance, glyphData) == 24, "GPUPopupInstance::glyphData offset mismatch");
+static_assert(offsetof(GPUPopupInstance, colorPacked) == 28, "GPUPopupInstance::colorPacked offset mismatch");
+static_assert(offsetof(GPUPopupInstance, flags) == 32, "GPUPopupInstance::flags offset mismatch");
+static_assert(offsetof(GPUPopupInstance, scale) == 36, "GPUPopupInstance::scale offset mismatch");
+static_assert(offsetof(GPUPopupInstance, padding) == 40, "GPUPopupInstance::padding offset mismatch");
+
+/**
+ * @brief GPU text command from CPU-side event collection.
+ * 16 bytes, V4 text pipeline command input.
+ */
+struct GPUTextCommand {
+  float worldPosX = 0.0f;          // 4
+  float worldPosY = 0.0f;          // 4
+  uint32_t stringId = 0;           // 4
+  uint32_t colorAndFlags = 0;      // 4
+};
+
+static_assert(std::is_standard_layout_v<GPUTextCommand>,
+              "GPUTextCommand must be standard layout");
+static_assert(sizeof(GPUTextCommand) == 16,
+              "GPUTextCommand struct must be exactly 16 bytes");
+static_assert(offsetof(GPUTextCommand, worldPosX) == 0, "GPUTextCommand::worldPosX offset mismatch");
+static_assert(offsetof(GPUTextCommand, worldPosY) == 4, "GPUTextCommand::worldPosY offset mismatch");
+static_assert(offsetof(GPUTextCommand, stringId) == 8, "GPUTextCommand::stringId offset mismatch");
+static_assert(offsetof(GPUTextCommand, colorAndFlags) == 12, "GPUTextCommand::colorAndFlags offset mismatch");
+
+/**
+ * @brief GPU glyph metric table entry for text layout compute.
+ * 40 bytes, tightly packed scalar payload for ABI stability.
+ */
+struct GPUGlyphMetrics {
+  float uvMinX = 0.0f;             // 4  - Space::FboTexel (v = 0 at top)
+  float uvMinY = 0.0f;             // 4  - Space::FboTexel
+  float uvMaxX = 0.0f;             // 4  - Space::FboTexel
+  float uvMaxY = 0.0f;             // 4  - Space::FboTexel
+  float offsetX = 0.0f;            // 4  - Space::World (baseline-origin glyph offset, see Game.cpp import)
+  float offsetY = 0.0f;            // 4  - Space::World
+  float sizeX = 0.0f;              // 4  - Space::World
+  float sizeY = 0.0f;              // 4  - Space::World
+  float advance = 0.0f;            // 4  - Space::World
+  float reserved = 0.0f;           // 4
+};
+
+static_assert(std::is_standard_layout_v<GPUGlyphMetrics>,
+              "GPUGlyphMetrics must be standard layout");
+static_assert(sizeof(GPUGlyphMetrics) == 40,
+              "GPUGlyphMetrics struct must be exactly 40 bytes");
+static_assert(offsetof(GPUGlyphMetrics, uvMinX) == 0, "GPUGlyphMetrics::uvMinX offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, uvMinY) == 4, "GPUGlyphMetrics::uvMinY offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, uvMaxX) == 8, "GPUGlyphMetrics::uvMaxX offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, uvMaxY) == 12, "GPUGlyphMetrics::uvMaxY offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, offsetX) == 16, "GPUGlyphMetrics::offsetX offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, offsetY) == 20, "GPUGlyphMetrics::offsetY offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, sizeX) == 24, "GPUGlyphMetrics::sizeX offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, sizeY) == 28, "GPUGlyphMetrics::sizeY offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, advance) == 32, "GPUGlyphMetrics::advance offset mismatch");
+static_assert(offsetof(GPUGlyphMetrics, reserved) == 36, "GPUGlyphMetrics::reserved offset mismatch");
+
+/**
+ * @brief GPU text quad generated by layout pass and consumed by draw pass.
+ * 40 bytes.
+ */
+struct GPUTextQuad {
+  float screenPosX = 0.0f;         // 4  - Space::World (legacy name; laid out by text_layout.compute, world-space y-down)
+  float screenPosY = 0.0f;         // 4  - Space::World
+  float sizeX = 0.0f;              // 4  - Space::World
+  float sizeY = 0.0f;              // 4  - Space::World
+  float uvMinX = 0.0f;             // 4  - Space::FboTexel
+  float uvMinY = 0.0f;             // 4  - Space::FboTexel
+  float uvMaxX = 0.0f;             // 4  - Space::FboTexel
+  float uvMaxY = 0.0f;             // 4  - Space::FboTexel
+  uint32_t colorPacked = 0;        // 4
+  float opacity = 1.0f;            // 4
+};
+
+static_assert(std::is_standard_layout_v<GPUTextQuad>,
+              "GPUTextQuad must be standard layout");
+static_assert(sizeof(GPUTextQuad) == 40,
+              "GPUTextQuad struct must be exactly 40 bytes");
+static_assert(offsetof(GPUTextQuad, screenPosX) == 0, "GPUTextQuad::screenPosX offset mismatch");
+static_assert(offsetof(GPUTextQuad, screenPosY) == 4, "GPUTextQuad::screenPosY offset mismatch");
+static_assert(offsetof(GPUTextQuad, sizeX) == 8, "GPUTextQuad::sizeX offset mismatch");
+static_assert(offsetof(GPUTextQuad, sizeY) == 12, "GPUTextQuad::sizeY offset mismatch");
+static_assert(offsetof(GPUTextQuad, uvMinX) == 16, "GPUTextQuad::uvMinX offset mismatch");
+static_assert(offsetof(GPUTextQuad, uvMinY) == 20, "GPUTextQuad::uvMinY offset mismatch");
+static_assert(offsetof(GPUTextQuad, uvMaxX) == 24, "GPUTextQuad::uvMaxX offset mismatch");
+static_assert(offsetof(GPUTextQuad, uvMaxY) == 28, "GPUTextQuad::uvMaxY offset mismatch");
+static_assert(offsetof(GPUTextQuad, colorPacked) == 32, "GPUTextQuad::colorPacked offset mismatch");
+static_assert(offsetof(GPUTextQuad, opacity) == 36, "GPUTextQuad::opacity offset mismatch");
+
+/**
+ * @brief GPU loot instance payload for V4 loot rendering path.
+ * 32 bytes.
+ */
+struct GPULootInstance {
+  float worldPosX = 0.0f;         // 4
+  float worldPosY = 0.0f;         // 4
+  float labelOffsetX = 0.0f;      // 4
+  float labelOffsetY = -24.0f;    // 4
+  uint32_t itemId = 0;            // 4
+  uint32_t rarityColor = 0;       // 4 (RGBA8 packed)
+  float glowIntensity = 0.0f;     // 4
+  uint32_t flags = 0;             // 4
+};
+
+static_assert(std::is_standard_layout_v<GPULootInstance>,
+              "GPULootInstance must be standard layout");
+static_assert(sizeof(GPULootInstance) == 32,
+              "GPULootInstance struct must be exactly 32 bytes");
+static_assert(alignof(GPULootInstance) == alignof(float),
+              "GPULootInstance alignment mismatch");
+static_assert(offsetof(GPULootInstance, worldPosX) == 0, "GPULootInstance::worldPosX offset mismatch");
+static_assert(offsetof(GPULootInstance, worldPosY) == 4, "GPULootInstance::worldPosY offset mismatch");
+static_assert(offsetof(GPULootInstance, labelOffsetX) == 8, "GPULootInstance::labelOffsetX offset mismatch");
+static_assert(offsetof(GPULootInstance, labelOffsetY) == 12, "GPULootInstance::labelOffsetY offset mismatch");
+static_assert(offsetof(GPULootInstance, itemId) == 16, "GPULootInstance::itemId offset mismatch");
+static_assert(offsetof(GPULootInstance, rarityColor) == 20, "GPULootInstance::rarityColor offset mismatch");
+static_assert(offsetof(GPULootInstance, glowIntensity) == 24, "GPULootInstance::glowIntensity offset mismatch");
+static_assert(offsetof(GPULootInstance, flags) == 28, "GPULootInstance::flags offset mismatch");
+
+/**
+ * @brief Structure for GPU Item Label instances (Instanced UI).
+ * STRICTLY 64 BYTES (16 * 4) for alignment.
+ */
+struct GPULabelInstance {
+  Vector2 position = {0.0f, 0.0f};      // 8  - Space::World (Top-Left or Center)
+  Vector2 size = {0.0f, 0.0f};          // 8  - Space::World (Width, Height)
+  Vector4 bgColor = {0, 0, 0, 0};       // 16 - Background Color (RGBA)
+  Vector4 borderColor = {0, 0, 0, 0};   // 16 - Border Color (RGBA)
+  float borderWidth = 0.0f;             // 4  - Border width in pixels
+  float cornerRadius = 0.0f;            // 4  - Radius in pixels
+  float padding[2] = {0.0f, 0.0f};      // 8  - Padding to 64 bytes
+  
+  GPULabelInstance() = default;
+};
+
+// Static assert for alignment safety
+static_assert(std::is_standard_layout_v<GPULabelInstance>,
+              "GPULabelInstance must be standard layout");
+static_assert(sizeof(GPULabelInstance) == 64, "GPULabelInstance must be 64 bytes");
+static_assert(offsetof(GPULabelInstance, position) == 0, "GPULabelInstance::position offset mismatch");
+static_assert(offsetof(GPULabelInstance, size) == 8, "GPULabelInstance::size offset mismatch");
+static_assert(offsetof(GPULabelInstance, bgColor) == 16, "GPULabelInstance::bgColor offset mismatch");
+static_assert(offsetof(GPULabelInstance, borderColor) == 32, "GPULabelInstance::borderColor offset mismatch");
+static_assert(offsetof(GPULabelInstance, borderWidth) == 48, "GPULabelInstance::borderWidth offset mismatch");
+static_assert(offsetof(GPULabelInstance, cornerRadius) == 52, "GPULabelInstance::cornerRadius offset mismatch");
+static_assert(offsetof(GPULabelInstance, padding) == 56, "GPULabelInstance::padding offset mismatch");
+
+/**
+ * @brief Structure for individual GPU glyph instances (Text Rendering).
+ * 48 Bytes (16 * 3) for alignment.
+ */
+struct GPUGlyphInstance {
+  Vector2 position = {0.0f, 0.0f};      // 8  - Space::World
+  Vector2 size = {0.0f, 0.0f};          // 8  - Space::World (glyph size)
+  Vector2 uvMin = {0.0f, 0.0f};         // 8  - Space::FboTexel (Top-left UV)
+  Vector2 uvMax = {0.0f, 0.0f};         // 8  - Space::FboTexel (Bottom-right UV)
+  uint32_t colorPacked = 0xFFFFFFFF;    // 4  - RGBA8 packed color
+  float scale = 1.0f;                   // 4  - Scale factor
+  float padding[2] = {0.0f};            // 8  - Padding to 48 bytes
+  
+  GPUGlyphInstance() = default;
+};
+
+// Ensure Stride is exactly 48 bytes
+static_assert(std::is_standard_layout_v<GPUGlyphInstance>,
+              "GPUGlyphInstance must be standard layout");
+static_assert(sizeof(GPUGlyphInstance) == 48,
+              "GPUGlyphInstance struct must be exactly 48 bytes for SSBO alignment");
+static_assert(offsetof(GPUGlyphInstance, position) == 0, "GPUGlyphInstance::position offset mismatch");
+static_assert(offsetof(GPUGlyphInstance, size) == 8, "GPUGlyphInstance::size offset mismatch");
+static_assert(offsetof(GPUGlyphInstance, uvMin) == 16, "GPUGlyphInstance::uvMin offset mismatch");
+static_assert(offsetof(GPUGlyphInstance, uvMax) == 24, "GPUGlyphInstance::uvMax offset mismatch");
+static_assert(offsetof(GPUGlyphInstance, colorPacked) == 32, "GPUGlyphInstance::colorPacked offset mismatch");
+static_assert(offsetof(GPUGlyphInstance, scale) == 36, "GPUGlyphInstance::scale offset mismatch");
+static_assert(offsetof(GPUGlyphInstance, padding) == 40, "GPUGlyphInstance::padding offset mismatch");
+
+} // namespace NoMoreDay::components

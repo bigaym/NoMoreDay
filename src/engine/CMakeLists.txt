@@ -25,19 +25,14 @@ add_subdirectory(render/passes)
 add_subdirectory(render/systems)
 add_subdirectory(vfx)
 
+# NoMoreDayEngine 是纯聚合目标，不携带源文件，也不生成单独的 PCH。
+
 add_library(NoMoreDayEngine STATIC)
 
+nmd_enable_source_debug_info(NoMoreDayEngine)
 add_dependencies(NoMoreDayEngine GenerateTags)
 
-target_precompile_headers(NoMoreDayEngine PRIVATE ${CMAKE_SOURCE_DIR}/src/pch.hpp)
-
-target_include_directories(NoMoreDayEngine PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(NoMoreDayEngine SYSTEM PUBLIC
-    ${CMAKE_SOURCE_DIR}/third_party/json/include
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external
-    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external/glfw/include
-)
+target_link_libraries(NoMoreDayEngine PUBLIC NoMoreDayCommonCompileOptions)
 
 target_link_libraries(NoMoreDayEngine
     PUBLIC
@@ -62,32 +57,4 @@ if(WIN32)
     # listing user32 here would pull its CloseWindow before raylib's and cause
     # an LNK2005 duplicate.
     target_link_libraries(NoMoreDayEngine PUBLIC winmm opengl32 dbghelp)
-    target_compile_definitions(NoMoreDayEngine PUBLIC GRAPHICS_API_OPENGL_43)
-
-    if(MSVC)
-        # RelWithDebInfo defaults to /Ob1; upgrade to /Ob2 to avoid D9025 warnings.
-        target_compile_options(NoMoreDayEngine PUBLIC
-            $<$<CONFIG:Release>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-            $<$<CONFIG:RelWithDebInfo>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
-        )
-        if(ENABLE_RUNTIME_OPT)
-            target_compile_options(NoMoreDayEngine PUBLIC
-                $<$<CONFIG:Release>:/Gw /Gy>
-            )
-        endif()
-    endif()
-
-    target_compile_definitions(NoMoreDayEngine PUBLIC WIN32_LEAN_AND_MEAN NOGDI NOUSER NOMINMAX)
-endif()
-
-if(COMBAT_DEFENSE_DEBUG)
-    target_compile_definitions(NoMoreDayEngine PUBLIC COMBAT_DEFENSE_DEBUG=1)
-else()
-    target_compile_definitions(NoMoreDayEngine PUBLIC COMBAT_DEFENSE_DEBUG=0)
-endif()
-
-if(COMBAT_TELEMETRY_ENABLED)
-    target_compile_definitions(NoMoreDayEngine PUBLIC COMBAT_TELEMETRY_ENABLED=1)
-else()
-    target_compile_definitions(NoMoreDayEngine PUBLIC COMBAT_TELEMETRY_ENABLED=0)
 endif()

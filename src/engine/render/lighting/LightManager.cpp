@@ -9,6 +9,7 @@
 #include <cstdint>
 #include <limits>
 #include <vector>
+#include "engine/render/RenderAbiAndConstants.hpp"
 
 namespace NoMoreDay::render::lighting {
 namespace {

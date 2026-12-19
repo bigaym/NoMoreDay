@@ -1,9 +1,9 @@
 #pragma once
 
 #include "engine/render/ComputeBuffer.hpp"
-#include "engine/render/GPUData.hpp"
+#include "engine/render/RenderEntityTypes.hpp"
+#include "engine/render/IMDIResourceAccess.hpp"
 #include "engine/render/PersistentBuffer.hpp"
-#include "engine/resource/ResourceManager.hpp"
 #include "raylib.h"
 #include "rlgl.h"
 #include <cstdint>
@@ -60,18 +60,18 @@ public:
   MDIRenderer &operator=(MDIRenderer &&) = default;
 
   // Initialize MDI renderer with resource manager and max entity capacity
-  void Init(ResourceManager &rm, uint32_t maxEntities);
+  void Init(IMDIResourceAccess &resources, uint32_t maxEntities);
 
   /**
    * @brief Update visual-only stats (glow, status effects)
    */
-  void Update(ResourceManager &rm,
+  void Update(IMDIResourceAccess &resources,
               const NoMoreDay::render::PersistentBuffer &entityBuffer,
               float alpha);
   
   // Sparse Update API
   void UpdateStat(uint32_t entityIdx, const components::GPUVisualStats& stats);
-  void FlushStatsUpdates(ResourceManager& rm);
+  void FlushStatsUpdates(IMDIResourceAccess& resources);
 
   // Full Update API (Legacy/Alternative)
   void UpdateStats(const std::vector<components::GPUVisualStats> &stats,
@@ -83,17 +83,17 @@ public:
 
   // Perform GPU culling and command generation
   // viewBounds: x=minX, y=minY, z=maxX, w=maxY (Axis Aligned)
-  void Cull(ResourceManager &rm, const PersistentBuffer &entities, Vector4 viewBounds);
+  void Cull(IMDIResourceAccess &resources, const PersistentBuffer &entities, Vector4 viewBounds);
 
   // Perform GPU instance packing into 32B compact buffer (AD-7)
-  void Pack(ResourceManager &rm, const PersistentBuffer &entities);
+  void Pack(IMDIResourceAccess &resources, const PersistentBuffer &entities);
 
   // Execute indirect draw
   /**
    * @brief Perform MDI Draw call
    * @param entities The buffer containing entity data (Binding 0)
    */
-  void Render(ResourceManager &rm, const PersistentBuffer &entities,
+  void Render(IMDIResourceAccess &resources, const PersistentBuffer &entities,
               float renderAlpha, const Camera2D &camera);
 
   void SetMaxActiveEntities(uint32_t count) { m_maxActiveEntities = count; }
