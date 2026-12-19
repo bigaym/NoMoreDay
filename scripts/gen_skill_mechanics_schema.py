@@ -47,46 +47,29 @@ SOURCE_SUFFIXES = {".cpp", ".hpp", ".cc", ".h"}
 
 # ---------------------------------------------------------------- 源码处理工具
 
+# 字符串/字符字面量整体保留，注释按原有语义替换：行注释移除本体并保留换行，
+# 块注释替换为单个空格；未闭合注释延续到文件末尾，与原状态机保持一致。
+COMMENT_OR_LITERAL_RE = re.compile(
+    r'(?P<string>"(?:\\[\s\S]?|[^"\\])*"?)'
+    r"|(?P<char>'(?:\\[\s\S]?|[^'\\])*'?)"
+    r"|(?P<line_comment>//[^\n]*)"
+    r"|(?P<block_comment>/\*[\s\S]*?\*/)"
+    r"|(?P<unclosed_block_comment>/\*[\s\S]*\Z)"
+)
+
+
+def _replace_comment(match: re.Match[str]) -> str:
+    token_kind = match.lastgroup
+    if token_kind == "line_comment" or token_kind == "unclosed_block_comment":
+        return ""
+    if token_kind == "block_comment":
+        return " "
+    return match.group(0)
+
+
 def strip_comments(text: str) -> str:
     """去除 // 与 /* */ 注释，但保留字符串/字符字面量内的内容。"""
-    out: list[str] = []
-    i, n = 0, len(text)
-    in_str: str | None = None
-    while i < n:
-        c = text[i]
-        if in_str is not None:
-            out.append(c)
-            if c == "\\" and i + 1 < n:
-                out.append(text[i + 1])
-                i += 2
-                continue
-            if c == in_str:
-                in_str = None
-            i += 1
-            continue
-        if c in ('"', "'"):
-            in_str = c
-            out.append(c)
-            i += 1
-            continue
-        if c == "/" and i + 1 < n:
-            if text[i + 1] == "/":
-                j = text.find("\n", i)
-                if j == -1:
-                    break
-                out.append("\n")
-                i = j + 1
-                continue
-            if text[i + 1] == "*":
-                j = text.find("*/", i + 2)
-                if j == -1:
-                    break
-                out.append(" ")
-                i = j + 2
-                continue
-        out.append(c)
-        i += 1
-    return "".join(out)
+    return COMMENT_OR_LITERAL_RE.sub(_replace_comment, text)
 
 
 def match_brace(text: str, open_idx: int) -> int:
@@ -226,36 +209,49 @@ class SourceFacts:
 def collect_facts(sources: dict[Path, str]) -> SourceFacts:
     facts = SourceFacts()
     for path, text in sources.items():
-        # 节点命名空间：namespace XxxNodes { constexpr uint32_t Name = 值; }
-        for m in NODE_NS_RE.finditer(text):
-            end = match_brace(text, m.end() - 1)
-            if end < 0:
-                continue
-            table = facts.node_namespaces.setdefault(m.group(1), {})
-            for cm in CONST_U32_RE.finditer(text[m.end():end]):
-                lm = INT_RE.match(cm.group(2).strip())
-                if lm:
-                    table[cm.group(1)] = int(lm.group(1))
-        # 全文件 constexpr uint32_t 常量
-        for m in CONST_U32_RE.finditer(text):
-            facts.const_exprs.setdefault(m.group(1), []).append((path, m.group(2).strip()))
-        # 本文件 using namespace XxxNodes;
-        for m in USING_NS_RE.finditer(text):
-            facts.file_using_namespaces.setdefault(path, set()).add(m.group(1))
-        # 命名空间别名（A-01 生成式 SpecState 将节点常量重导出为既有命名空间名）
-        for m in NS_ALIAS_RE.finditer(text):
-            facts.namespace_aliases[m.group(1)] = m.group(2)
-        # 结构体/类内的 static constexpr uint32_t kSkillId = ...;
-        for m in STRUCT_RE.finditer(text):
-            brace = text.find("{", m.end())
-            if brace < 0:
-                continue
-            end = match_brace(text, brace)
-            if end < 0:
-                continue
-            for cm in CONST_U32_RE.finditer(text[brace:end]):
-                if cm.group(1) == "kSkillId":
-                    facts.class_k_skill.setdefault(m.group(1), []).append(cm.group(2).strip())
+        # 先以纯子串筛选候选文件，避免对不含目标语法的文件重复运行正则。
+        if "Nodes" in text:
+            # 节点命名空间：namespace XxxNodes { constexpr uint32_t Name = 值; }
+            for m in NODE_NS_RE.finditer(text):
+                end = match_brace(text, m.end() - 1)
+                if end < 0:
+                    continue
+                table = facts.node_namespaces.setdefault(m.group(1), {})
+                for cm in CONST_U32_RE.finditer(text[m.end():end]):
+                    lm = INT_RE.match(cm.group(2).strip())
+                    if lm:
+                        table[cm.group(1)] = int(lm.group(1))
+        if "constexpr" in text:
+            # 全文件 constexpr uint32_t 常量
+            for m in CONST_U32_RE.finditer(text):
+                facts.const_exprs.setdefault(m.group(1), []).append(
+                    (path, m.group(2).strip())
+                )
+        if "using namespace" in text:
+            # 本文件 using namespace XxxNodes;
+            for m in USING_NS_RE.finditer(text):
+                facts.file_using_namespaces.setdefault(path, set()).add(m.group(1))
+        if "namespace" in text:
+            # 命名空间别名（A-01 生成式 SpecState 将节点常量重导出为既有命名空间名）
+            for m in NS_ALIAS_RE.finditer(text):
+                facts.namespace_aliases[m.group(1)] = m.group(2)
+        if "kSkillId" in text:
+            # 结构体/类内的 static constexpr uint32_t kSkillId = ...;
+            for m in STRUCT_RE.finditer(text):
+                brace = text.find("{", m.end())
+                if brace < 0:
+                    continue
+                end = match_brace(text, brace)
+                if end < 0:
+                    continue
+                body = text[brace:end]
+                if "kSkillId" not in body:
+                    continue
+                for cm in CONST_U32_RE.finditer(body):
+                    if cm.group(1) == "kSkillId":
+                        facts.class_k_skill.setdefault(m.group(1), []).append(
+                            cm.group(2).strip()
+                        )
     # 命名空间别名解析：把目标命名空间的节点表挂到别名下（目标可能后于别名所在文件被扫描）。
     for alias, target in facts.namespace_aliases.items():
         if alias not in facts.node_namespaces:

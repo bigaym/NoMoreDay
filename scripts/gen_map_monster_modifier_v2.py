@@ -9,9 +9,9 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
 MAP_AFFIX_HEADER = REPO_ROOT / "src/game/foundation/data/MapAffix.hpp"
-MAP_AFFIX_REGISTRY = REPO_ROOT / "src/game/systems/world/MapAffixRegistry.hpp"
+MAP_AFFIX_REGISTRY = REPO_ROOT / "src/game/foundation/data/MapAffixRegistry.hpp"
 MONSTER_AFFIX_REGISTRY = REPO_ROOT / "src/game/foundation/data/MonsterAffixRegistry.hpp"
-STATS_HEADER = REPO_ROOT / "src/game/foundation/components/Stats.hpp"
+STATS_HEADER = REPO_ROOT / "src/game/foundation/components/StatModifiers.hpp"
 
 MAP_OUTPUT = REPO_ROOT / "assets/data/modifier_v2/map_modifiers.json"
 MONSTER_OUTPUT = REPO_ROOT / "assets/data/modifier_v2/monster_modifiers.json"

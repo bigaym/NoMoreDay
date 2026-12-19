@@ -9,63 +9,39 @@
 #endif
 #endif
 
-// STL
-#include <vector>
-#include <string>
-#include <memory>
+// 稳定高频 STL：容器、字符串、并发与基础元信息。
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cmath>
-#include <random>
+#include <cstddef>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <queue>
+#include <set>
+#include <string>
+#include <string_view>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
-#include <map>
-#include <set>
-#include <queue>
-#include <stack>
-#include <bitset>
-#include <iostream>
-#include <fstream>
-#include <sstream>
-#include <array>
-#include <functional>
-#include <chrono>
-#include <filesystem>
 #include <utility>
-#include <optional>
-#include <variant>
-#include <span>
-#include <concepts>
-#include <numbers>
-#include <cassert>
-#include <type_traits>
-#include <string_view>
-#include <numeric>
-#include <cstdint>
-#include <cstddef>
-#include <atomic>
-#include <mutex>
-#include <thread>
-#include <typeindex>
+#include <vector>
 
-// Third Party - Heavy Headers
-#include <raylib.h> 
+// 高频第三方依赖；xsimd、taskflow 与 JSON 等重型或低频头由使用点显式包含。
+#include <entt/entt.hpp>
+#include <raylib.h>
 #include <raymath.h>
 #include <rlgl.h>
-#include <nlohmann/json.hpp>
 #include <spdlog/spdlog.h>
-#include <xsimd/xsimd.hpp>
 
-#include <entt/entt.hpp>
-#include <taskflow/taskflow.hpp>
-#include <taskflow/algorithm/for_each.hpp>
+// 核心稳定工具。
+#include "core/logging/Logger.hpp"
+#include "core/utils/FmtBuffer.hpp"
+#include "core/utils/HashUtils.hpp"
+#include "core/utils/ScopedTimer.hpp"
 
-// Project Utilities - Core (Stable & Ubiquitous)
-#include "core/logging/Logger.hpp"              // 日志
-#include "core/utils/ScopedTimer.hpp"             // 性能计时器
-#include "core/utils/HashUtils.hpp"             // 哈希工具
-#include "core/utils/FmtBuffer.hpp"            // fmt 缓冲区格式化
-// #include "core/math/PhysicsUtils.hpp"           // 物理 (经常改动，暂不放 PCH)
-
-// Engine - REMOVED to avoid frequent PCH rebuilds
-// #include "engine/render/GPUData.hpp"
-// #include "engine/render/GPUEntitySystem.hpp"
+// 引擎易变头文件不进入 PCH，避免跨层连带重编译。

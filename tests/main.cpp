@@ -1,8 +1,11 @@
 #define DOCTEST_CONFIG_IMPLEMENT
-#include "TestCommon.hpp"
+#include "core/logging/Logger.hpp"
 #include "doctest.h"
 #include "engine/render/GPUUtils.hpp"
 #include "engine/render/lighting/LightManager.hpp"
+#include "game/contracts/CombatHooks.hpp"
+#include "game/contracts/ModifierWatchHooks.hpp"
+#include "game/contracts/SkillStatSourceContributor.hpp"
 #include <raylib.h>
 
 #include <filesystem>
@@ -50,6 +53,10 @@ int main(int argc, char **argv) {
 
   // Initialize GPU Utilities
   NoMoreDay::utils::GPUUtils::Initialize();
+  // 进程级显式注册领域 Hook：与游戏入口保持一致，供未创建 TestSetupScope 的既有测试使用。
+  NoMoreDay::RegisterCombatDomainHooks();
+  NoMoreDay::RegisterSkillStatSourceContributor();
+  NoMoreDay::RegisterModifierRuntimeWatchHooks();
 
   doctest::Context context;
   context.applyCommandLine(argc, argv);

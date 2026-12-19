@@ -8,7 +8,7 @@ import gen_map_monster_modifier_v2 as gen_map
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-MODIFIER_CONTEXT = REPO_ROOT / "src/game/systems/modifier/ModifierContext.hpp"
+MODIFIER_CONTEXT = REPO_ROOT / "src/game/foundation/components/ModifierContext.hpp"
 MONSTER_AFFIX_SYSTEM = REPO_ROOT / "src/game/systems/combat/MonsterAffixSystem.hpp"
 RUNTIME_GENERATOR = REPO_ROOT / "scripts/gen_modifier_runtime.py"
 

@@ -20,6 +20,21 @@ MARKERS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("fallback", re.compile(r"\bfallback\b", re.IGNORECASE)),
 )
 
+# 合并后的标记正则只做单遍扫描，结果仍按 MARKERS 的顺序展开以保持清单输出稳定。
+COMBINED_MARKER_REGEX = re.compile(
+    "|".join(
+        f"(?P<{marker_name}>{marker_regex.pattern})"
+        for marker_name, marker_regex in MARKERS
+    ),
+    re.IGNORECASE,
+)
+
+# 定位注释起始或字符串/字符字面量起点，普通代码整段跳过以降低逐字符开销。
+COMMENT_TOKEN_REGEX = re.compile(r'//|/\*|["\']')
+
+# 原始行不含任何标记子串且未进入块注释时，无需做注释剥离与完整匹配。
+RAW_MARKER_HINT_REGEX = re.compile(r"v[2-5]|legacy|deprecated|fallback", re.IGNORECASE)
+
 TEXT_EXTENSIONS = {
     ".h",
     ".hpp",
@@ -69,49 +84,56 @@ def strip_comments(line_text: str, in_block_comment: bool) -> tuple[str, bool]:
     reflect runtime behaviour), while comment text is ignored.
     """
     length = len(line_text)
-    masked = []
+    parts: list[str] = []
     index = 0
     while index < length:
         if in_block_comment:
-            if line_text.startswith("*/", index):
-                in_block_comment = False
-                masked.append("  ")
-                index += 2
-            else:
-                masked.append(" ")
-                index += 1
+            close_index = line_text.find("*/", index)
+            if close_index < 0:
+                parts.append(" " * (length - index))
+                return "".join(parts), True
+            parts.append(" " * (close_index + 2 - index))
+            index = close_index + 2
+            in_block_comment = False
             continue
-        if line_text.startswith("//", index):
-            masked.append(" " * (length - index))
+        token_match = COMMENT_TOKEN_REGEX.search(line_text, index)
+        if token_match is None:
+            parts.append(line_text[index:])
             break
-        if line_text.startswith("/*", index):
-            in_block_comment = True
-            masked.append("  ")
-            index += 2
+        token_start = token_match.start()
+        if token_start > index:
+            parts.append(line_text[index:token_start])
+        token = token_match.group()
+        if token == "//":
+            parts.append(" " * (length - token_start))
+            break
+        if token == "/*":
+            close_index = line_text.find("*/", token_start + 2)
+            if close_index < 0:
+                parts.append(" " * (length - token_start))
+                in_block_comment = True
+                break
+            parts.append(" " * (close_index + 2 - token_start))
+            index = close_index + 2
             continue
-        char = line_text[index]
-        if char in ('"', "'"):
-            masked.append(char)
-            index += 1
+        if token in ('"', "'"):
+            literal_start = token_start
+            index = token_start + 1
             while index < length:
                 current = line_text[index]
                 if current == "\\":
-                    masked.append(current)
-                    index += 1
-                    if index < length:
-                        masked.append(line_text[index])
-                        index += 1
-                elif current == char:
-                    masked.append(current)
+                    index += 2
+                elif current == token:
                     index += 1
                     break
                 else:
-                    masked.append(current)
                     index += 1
+            index = min(index, length)
+            parts.append(line_text[literal_start:index])
             continue
-        masked.append(char)
-        index += 1
-    return "".join(masked), in_block_comment
+        parts.append(token)
+        index = token_match.end()
+    return "".join(parts), in_block_comment
 
 
 def scan_file(
@@ -125,12 +147,32 @@ def scan_file(
 
     with path.open("r", encoding="utf-8", errors="ignore") as file_stream:
         for line_number, line_text in enumerate(file_stream, start=1):
+            if in_block_comment:
+                if "*/" not in line_text:
+                    continue
+            elif (
+                "/*" not in line_text
+                and RAW_MARKER_HINT_REGEX.search(line_text) is None
+            ):
+                continue
             code_text, in_block_comment = strip_comments(
                 line_text, in_block_comment
             )
-            for marker_name, marker_regex in MARKERS:
-                for hit in marker_regex.finditer(code_text):
-                    classification = classify_match(code_text)
+            marker_starts: dict[str, list[int]] = {}
+            for marker_hit in COMBINED_MARKER_REGEX.finditer(code_text):
+                marker_name = marker_hit.lastgroup
+                if marker_name is not None:
+                    marker_starts.setdefault(marker_name, []).append(
+                        marker_hit.start()
+                    )
+            if not marker_starts:
+                continue
+            classification = classify_match(code_text)
+            for marker_name, _ in MARKERS:
+                starts = marker_starts.get(marker_name)
+                if not starts:
+                    continue
+                for column_start in starts:
                     marker_counts[marker_name] += 1
                     class_counts[classification] += 1
                     matches.append(
@@ -138,7 +180,7 @@ def scan_file(
                             "file": relative_path,
                             "marker": marker_name,
                             "line": line_number,
-                            "column": hit.start() + 1,
+                            "column": column_start + 1,
                             "classification": classification,
                             "excerpt": line_text.strip()[:240],
                         }

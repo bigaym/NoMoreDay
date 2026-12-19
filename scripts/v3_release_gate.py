@@ -77,7 +77,7 @@ def parse_args() -> argparse.Namespace:
         "--test-exe",
         type=Path,
         default=None,
-        help="Optional explicit NoMoreDayTests executable path.",
+        help="Optional explicit NoMoreDayTests executable path (all filters route to it).",
     )
     parser.add_argument(
         "--output-dir",
@@ -147,16 +147,42 @@ def find_waiver(
     return None
 
 
-def find_test_exe(repo_root: Path, args: argparse.Namespace) -> Path | None:
-    candidates: list[Path] = []
+TEST_EXECUTABLE_TARGETS = ("Unit", "Integration", "Tech", "Perf")
+
+
+def find_test_exes(repo_root: Path, args: argparse.Namespace) -> dict[str, Path]:
     if args.test_exe is not None:
-        candidates.append(args.test_exe)
-    candidates.append(repo_root / "bin" / "NoMoreDayTests.exe")
-    candidates.append(repo_root / "bin" / args.config / "NoMoreDayTests.exe")
-    for candidate in candidates:
-        if candidate.exists():
-            return candidate
-    return None
+        if args.test_exe.exists():
+            return {target: args.test_exe for target in TEST_EXECUTABLE_TARGETS}
+        return {}
+    found: dict[str, Path] = {}
+    for target in TEST_EXECUTABLE_TARGETS:
+        for candidate in (
+            repo_root / "bin" / f"NoMoreDayTests_{target}.exe",
+            repo_root / "bin" / args.config / f"NoMoreDayTests_{target}.exe",
+        ):
+            if candidate.exists():
+                found[target] = candidate
+                break
+    return found
+
+
+def select_test_exes(
+    command_tokens: list[str], test_exes: dict[str, Path]
+) -> list[tuple[str, Path]]:
+    joined = " ".join(command_tokens)
+    selected_targets = [
+        target
+        for target in TEST_EXECUTABLE_TARGETS
+        if f"[{target}]" in joined
+    ]
+    if not selected_targets:
+        selected_targets = list(TEST_EXECUTABLE_TARGETS)
+    return [
+        (target, test_exes[target])
+        for target in selected_targets
+        if target in test_exes
+    ]
 
 
 def substitute_tokens(
@@ -422,7 +448,7 @@ def main() -> int:
     waivers = load_waivers(args.waivers)
     screenshot_manifest_path = Path(matrix["screenshotManifest"])
 
-    test_exe = find_test_exe(repo_root, args)
+    test_exes = find_test_exes(repo_root, args)
     metrics: dict[str, float] = {}
     check_results: list[CheckResult] = []
     deferred: list[tuple[str, str, dict[str, Any], dict[str, Any], str, bool]] = []
@@ -458,7 +484,13 @@ def main() -> int:
 
             if check_type == "command":
                 command_tokens = list(check["command"])
-                if "{test_exe}" in " ".join(command_tokens) and test_exe is None:
+                uses_test_exe = "{test_exe}" in " ".join(command_tokens)
+                selected = (
+                    select_test_exes(command_tokens, test_exes)
+                    if uses_test_exe
+                    else [(None, None)]
+                )
+                if uses_test_exe and not selected:
                     check_results.append(
                         CheckResult(
                             check_id=check_id,
@@ -474,15 +506,34 @@ def main() -> int:
                     )
                     continue
 
-                resolved = substitute_tokens(
-                    tokens=command_tokens,
-                    repo_root=repo_root,
-                    build_dir=args.build_dir,
-                    config=args.config,
-                    test_exe=test_exe,
-                )
                 timeout_seconds = int(check.get("timeoutSeconds", 300))
-                code, output, duration = run_command(resolved, repo_root, timeout_seconds)
+                resolved_commands: list[list[str]] = []
+                outputs: list[str] = []
+                duration = 0.0
+                code = 0
+                for _target, test_exe in selected:
+                    resolved = substitute_tokens(
+                        tokens=command_tokens,
+                        repo_root=repo_root,
+                        build_dir=args.build_dir,
+                        config=args.config,
+                        test_exe=test_exe,
+                    )
+                    run_code, output, run_duration = run_command(
+                        resolved, repo_root, timeout_seconds
+                    )
+                    resolved_commands.append(resolved)
+                    outputs.append(output)
+                    duration += run_duration
+                    if run_code != 0:
+                        code = run_code
+                        break
+                resolved = (
+                    resolved_commands[0]
+                    if len(resolved_commands) == 1
+                    else [" && ".join(" ".join(command) for command in resolved_commands)]
+                )
+                output = "\n".join(outputs)
                 status = "pass" if code == 0 else "fail"
                 message = clip_output(output)
                 metric_cfg = check.get("metric")

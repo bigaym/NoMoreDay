@@ -484,7 +484,11 @@ def _missing_gl_targets(gl_found):
         "NoMoreDayEngine",
         "NoMoreDayCore",
         "SkillBehaviors",
-        "NoMoreDayTests",
+        "NoMoreDayTestSupport",
+        "NoMoreDayTests_Unit",
+        "NoMoreDayTests_Integration",
+        "NoMoreDayTests_Tech",
+        "NoMoreDayTests_Perf",
     ]
     joined = " ".join(gl_found).upper()
     return [t for t in required if t.upper() not in joined]

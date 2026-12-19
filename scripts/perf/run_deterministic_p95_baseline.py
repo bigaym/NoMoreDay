@@ -53,7 +53,7 @@ def main() -> int:
     )
     parser.add_argument(
         "--test-binary",
-        default="./bin/NoMoreDayTests.exe",
+        default="./bin/NoMoreDayTests_Perf.exe",
         help="Path to benchmark test binary",
     )
     parser.add_argument(

@@ -5,36 +5,49 @@ REM NoMoreDay Build Script
 REM ============================================================================
 REM Usage: build.bat [options]
 REM
+REM Default:
+REM   Ninja + MSVC, build-ninja/, target NoMoreDay only, cached prechecks.
+REM   Falls back to the Visual Studio generator (build/) when ninja.exe is missing.
+REM
 REM Options:
-REM   clean       - Clean CMake cache (preserves object files)
+REM   unit        - Build NoMoreDayTests_Unit only
+REM   test/tests  - Build all tests through NoMoreDayTests
+REM   all         - Build NoMoreDay and NoMoreDayTests
+REM   ci          - Build all and force a full precheck run
+REM   vs          - Use the Visual Studio generator (build/)
+REM   ninja       - Use the Ninja generator (build-ninja/, default)
+REM   clean       - Clean CMake cache and precheck cache (preserves object files)
 REM   clean-all   - Clean entire build directory
-REM   ninja       - Build using Ninja generator (build-ninja/)
 REM   notest      - Skip building tests
 REM   release     - Build in Release mode (with LTO)
 REM   debug       - Build in Debug mode
 REM   analyze     - Enable MSVC Static Analysis (/analyze)
 REM   asan        - Enable Address Sanitizer (ASan)
-REM   gate        - Run V3 release gate runner after build/test
-REM   combat-gate - Run combat release gate runner after build/test
-REM   check       - Run JSON validation and static analysis only
+REM   gate        - Build all and run V3 release gate runner after build/test
+REM   combat-gate - Build all and run combat release gate runner after build/test
+REM   check       - Run prechecks only (no compilation)
 REM   includes    - Build with /showIncludes to analyze dependencies
-REM   nofastbuild - Disable fast MSVC build options (/MP + multitool)
+REM   nofastbuild - Disable fast MSVC build options
 REM   noruntimeopt- Disable extra runtime optimization flags
+REM   fullpdb     - Generate full RelWithDebInfo PDBs for source targets
+REM   testdebug   - Generate RelWithDebInfo debug info for test executables
 REM   nocache     - Disable compiler cache launcher
-REM   novalidate  - Skip pre-build validation scripts (JSON/ABI checks)
+REM   novalidate  - Skip pre-build prechecks
 REM   nostaleclean- Skip stale build-process cleanup before build
-REM   cache=TOOL  - Select compiler cache tool: auto/sccache/ccache/clcache
-REM   j=N         - Set parallel jobs (default: 16)
+REM   cache=TOOL  - Enable compiler cache and select tool: auto/sccache/ccache/clcache
+REM   j=N         - Set parallel jobs (default: logical cores minus 2)
 REM   index       - Generate index.yaml for clangd-graph-rag
 REM
 REM Examples:
-REM   build.bat                    - Default RelWithDebInfo build
-REM   build.bat asan               - Build with ASan enabled
-REM   build.bat includes > inc.log - Analyze header dependencies
+REM   build.bat                    - Default fast build of NoMoreDay
+REM   build.bat unit               - Build unit test executable
+REM   build.bat test               - Build all test executables
+REM   build.bat all                - Build application and all tests
+REM   build.bat vs all             - Visual Studio generator equivalent
+REM   build.bat testdebug unit     - Build debuggable unit tests
+REM   build.bat check              - Run prechecks only
 REM
-REM Default generator priority:
-REM   1) Visual Studio 2022 (v17)
-REM   2) Visual Studio 2026 (v18)
+REM Default generator priority: Ninja if available, otherwise Visual Studio 2022/2026.
 REM ============================================================================
 
 setlocal enabledelayedexpansion
@@ -44,6 +57,8 @@ set "BUILD_DIR=build"
 set "BUILD_TYPE=RelWithDebInfo"
 set "BUILD_TESTS=ON"
 set "BUILD_TEST_TARGET=ON"
+set "BUILD_TARGET=app"
+set "FORCE_PRECHECK=OFF"
 set "RUN_GATE=OFF"
 set "RUN_COMBAT_GATE=OFF"
 set "COMBAT_GATE_MODE=release"
@@ -53,7 +68,9 @@ set "ENABLE_ASAN=OFF"
 set "SHOW_INCLUDES=OFF"
 set "ENABLE_FAST_BUILD=ON"
 set "ENABLE_RUNTIME_OPT=ON"
-set "ENABLE_COMPILER_CACHE=ON"
+set "ENABLE_FULL_PDB=OFF"
+set "ENABLE_TEST_DEBUG_INFO=OFF"
+set "ENABLE_COMPILER_CACHE=OFF"
 set "ENABLE_PRECHECKS=ON"
 set "ENABLE_STALE_CLEAN=ON"
 set "COMPILER_CACHE_TOOL=AUTO"
@@ -88,10 +105,14 @@ set "VSWHERE_PATH=%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.
 if not exist "%VSWHERE_PATH%" set "VSWHERE_PATH=%ProgramFiles%\Microsoft Visual Studio\Installer\vswhere.exe"
 
 set "VS_DEV_CMD_ACTIVE=0"
+set "VS_ENV_ACTIVE=0"
 where cl.exe >nul 2>nul
 if %errorlevel%==0 (
     where rc.exe >nul 2>nul
-    if !errorlevel! equ 0 set "VS_DEV_CMD_ACTIVE=1"
+    if !errorlevel! equ 0 (
+        set "VS_DEV_CMD_ACTIVE=1"
+        set "VS_ENV_ACTIVE=1"
+    )
 )
 
 if "!VS_DEV_CMD_ACTIVE!"=="0" (
@@ -133,17 +154,8 @@ if "!VS_DEV_CMD_ACTIVE!"=="0" (
 
     if defined VS_INSTALL_DIR (
         echo [Build] Found Visual Studio at: !VS_INSTALL_DIR!
-        if defined VS_SELECTED_GENERATOR echo [Build] Selected CMake generator: !VS_SELECTED_GENERATOR!
-        if exist "!VS_INSTALL_DIR!\VC\Auxiliary\Build\vcvars64.bat" (
-            echo [Build] Activating VS x64 environment...
-            call "!VS_INSTALL_DIR!\VC\Auxiliary\Build\vcvars64.bat" >nul
-            if !errorlevel! equ 0 (
-                echo [Build] Environment OK.
-                set "VS_DEV_CMD_ACTIVE=1"
-            ) else (
-                echo [Build] Warning: Failed to run vcvars64.bat
-            )
-        ) else (
+        if defined VS_SELECTED_GENERATOR echo [Build] Visual Studio installation detected ^(fallback generator: !VS_SELECTED_GENERATOR!^)
+        if not exist "!VS_INSTALL_DIR!\VC\Auxiliary\Build\vcvars64.bat" (
             echo [Build] Warning: vcvars64.bat not found.
         )
     ) else (
@@ -176,6 +188,39 @@ if not defined VS_SELECTED_GENERATOR (
     exit /b 1
 )
 
+REM 无参数默认 Ninja；显式 vs/ninja 覆盖默认选择。
+set "GEN_FROM_ARGS="
+for %%A in (%*) do (
+    if /i "%%~A"=="vs" (
+        set "GEN_FROM_ARGS=VS"
+        set "GENERATOR_NAME=!VS_SELECTED_GENERATOR!"
+        set "BUILD_DIR=build"
+    )
+    if /i "%%~A"=="ninja" (
+        set "GEN_FROM_ARGS=NINJA"
+        set "GENERATOR_NAME=Ninja"
+        set "BUILD_DIR=build-ninja"
+    )
+)
+if not defined GEN_FROM_ARGS (
+    where /q ninja
+    if !errorlevel! equ 0 (
+        set "GENERATOR_NAME=Ninja"
+        set "BUILD_DIR=build-ninja"
+    ) else (
+        echo [Build] Warning: ninja.exe not found in PATH; falling back to "!VS_SELECTED_GENERATOR!" ^(build/^).
+        set "GENERATOR_NAME=!VS_SELECTED_GENERATOR!"
+        set "BUILD_DIR=build"
+    )
+)
+if /i "!GENERATOR_NAME!"=="Ninja" (
+    where /q ninja
+    if errorlevel 1 (
+        echo [Build] ERROR: Ninja generator requested but ninja.exe was not found in PATH.
+        exit /b 1
+    )
+)
+
 :ARGS_LOOP
 if "%~1"=="" goto :ARGS_DONE
 
@@ -183,9 +228,14 @@ if /i "%~1"=="ninja" (
     set "GENERATOR_NAME=Ninja"
     set "BUILD_DIR=build-ninja"
 )
+if /i "%~1"=="vs" (
+    set "GENERATOR_NAME=!VS_SELECTED_GENERATOR!"
+    set "BUILD_DIR=build"
+)
 if /i "%~1"=="clean" (
     echo [Build] Cleaning CMake cache...
     if exist "!BUILD_DIR!\CMakeCache.txt" del /f /q "!BUILD_DIR!\CMakeCache.txt"
+    if exist "!BUILD_DIR!\.precheck_cache.json" del /f /q "!BUILD_DIR!\.precheck_cache.json"
     set "NEED_CONFIG=1"
 )
 if /i "%~1"=="clean-all" (
@@ -195,6 +245,25 @@ if /i "%~1"=="clean-all" (
 )
 if /i "%~1"=="notest" (
     set "BUILD_TEST_TARGET=OFF"
+)
+if /i "%~1"=="unit" (
+    set "BUILD_TARGET=unit"
+)
+if /i "%~1"=="test" (
+    set "BUILD_TARGET=test"
+)
+if /i "%~1"=="tests" (
+    set "BUILD_TARGET=test"
+)
+if /i "%~1"=="all" (
+    set "BUILD_TARGET=all"
+)
+if /i "%~1"=="ci" (
+    set "BUILD_TARGET=all"
+    set "FORCE_PRECHECK=ON"
+)
+if /i "%~1"=="RelWithDebInfo" (
+    set "BUILD_TYPE=RelWithDebInfo"
 )
 if /i "%~1"=="analyze" (
     set "ENABLE_ANALYZE=ON"
@@ -214,6 +283,14 @@ if /i "%~1"=="nofastbuild" (
 )
 if /i "%~1"=="noruntimeopt" (
     set "ENABLE_RUNTIME_OPT=OFF"
+    set "NEED_CONFIG=1"
+)
+if /i "%~1"=="fullpdb" (
+    set "ENABLE_FULL_PDB=ON"
+    set "NEED_CONFIG=1"
+)
+if /i "%~1"=="testdebug" (
+    set "ENABLE_TEST_DEBUG_INFO=ON"
     set "NEED_CONFIG=1"
 )
 if /i "%~1"=="check" (
@@ -256,6 +333,7 @@ if /i "%~1"=="nostaleclean" (
 echo %~1 | findstr /i /r "^cache=.*$" >nul
 if not errorlevel 1 (
     for /f "tokens=2 delims==" %%a in ("%~1") do set "COMPILER_CACHE_TOOL=%%a"
+    set "ENABLE_COMPILER_CACHE=ON"
     set "NEED_CONFIG=1"
 )
 REM Parse j=N or --jobs=N parameter for parallel jobs
@@ -272,56 +350,55 @@ shift
 goto :ARGS_LOOP
 
 :ARGS_DONE
+set "VS_ENV_CACHE="
+for %%I in ("!BUILD_DIR!") do set "VS_ENV_CACHE=%%~fI\vs_env.cmd"
+set "BUILD_DONE_MARKER="
+for %%I in ("!BUILD_DIR!") do set "BUILD_DONE_MARKER=%%~fI\.build_done"
+
+REM 目标矩阵：默认仅主程序；unit/test/all 显式扩展；门禁自动升级 all 并强制 Precheck。
+if /i "!BUILD_TEST_TARGET!"=="OFF" (
+    if /i not "!BUILD_TARGET!"=="app" (
+        echo [Build] notest: skipping test targets ^(mode !BUILD_TARGET! -^> app^).
+        set "BUILD_TARGET=app"
+    )
+)
+if /i "!RUN_GATE!"=="ON" (
+    set "BUILD_TARGET=all"
+    set "FORCE_PRECHECK=ON"
+)
+if /i "!RUN_COMBAT_GATE!"=="ON" (
+    set "BUILD_TARGET=all"
+    set "FORCE_PRECHECK=ON"
+)
+set "CMAKE_BUILD_TARGETS=NoMoreDay"
+if /i "!BUILD_TARGET!"=="unit" set "CMAKE_BUILD_TARGETS=NoMoreDayTests_Unit"
+if /i "!BUILD_TARGET!"=="test" set "CMAKE_BUILD_TARGETS=NoMoreDayTests"
+if /i "!BUILD_TARGET!"=="all" set "CMAKE_BUILD_TARGETS=NoMoreDay NoMoreDayTests"
+echo [Build] Selected CMake generator: !GENERATOR_NAME! ^(!BUILD_DIR!^)
 
 REM ============================================================================
 REM 1. Pre-build Validation (JSON)
 REM ============================================================================
-if /i "!ENABLE_STALE_CLEAN!"=="ON" (
-    echo [Build] Cleaning stale build processes...
-    powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\cleanup_stale_build_processes.ps1" -RepoRoot "%CD%" -MinAgeSeconds 30
-    if errorlevel 1 (
+if /i "!ENABLE_STALE_CLEAN!"=="ON" if not exist "!BUILD_DONE_MARKER!" (
+    set "CLEAN_LOG=!BUILD_LOG_DIR!\nomoreday_cleanup_%RANDOM%_%RANDOM%.log"
+    powershell -NoProfile -ExecutionPolicy Bypass -File "scripts\cleanup_stale_build_processes.ps1" -RepoRoot "%CD%" -MinAgeSeconds 30 > "!CLEAN_LOG!" 2>&1
+    set "CLEAN_EXIT=!errorlevel!"
+    if not "!CLEAN_EXIT!"=="0" (
+        type "!CLEAN_LOG!"
         echo [Build] Warning: stale process cleanup failed, continuing.
     )
+    if exist "!CLEAN_LOG!" del /f /q "!CLEAN_LOG!" >nul 2>nul
 )
 
 if /i "!ENABLE_PRECHECKS!"=="ON" (
-    call :run_quiet_step "Verifying worktree mapping prerequisites" "Worktree mapping prerequisite check failed! Aborting." "python scripts\check_worktree_mapping.py"
-    if errorlevel 1 exit /b 1
-
-    call :run_quiet_step "Checking legacy/version marker reintroduction" "Legacy/version marker reintroduction check failed! Aborting." "python scripts\check_legacy_reintroduction.py"
-    if errorlevel 1 exit /b 1
-
-    call :run_quiet_step "Checking candidate module boundaries" "Module boundary check failed! Aborting." "python scripts\check_module_boundaries.py"
-    if errorlevel 1 exit /b 1
-
-    call :run_quiet_step "Generating render ABI includes" "Render ABI generation failed! Aborting." "python tools\render_abi\generate_gpu_abi.py"
-    if errorlevel 1 exit /b 1
-    call :run_quiet_step "Checking render ABI struct governance" "Render ABI governance check failed! Aborting." "python tools\render_abi\check_no_manual_abi_structs.py"
-    if errorlevel 1 exit /b 1
-
-    call :run_quiet_step "Validating assets" "Asset validation failed! Aborting." "python scripts\validate_json.py"
-    if errorlevel 1 exit /b 1
-
-    REM UMR safety net: all three steps are read-only --check hard gates.
-    REM The first two validate version-controlled source/contract data; the third recompiles
-    REM the runtime binary in memory and compares it with the local artifact without writing files.
-    call :run_quiet_step "Validating Map/Monster modifier generation" "Map/Monster modifier drift detected! Aborting." "python scripts\gen_map_monster_modifier_v2.py --check"
-    if errorlevel 1 exit /b 1
-
-    call :run_quiet_step "Checking monster behavior dispatch contract" "Monster behavior dispatch contract broken! Aborting." "python scripts\check_monster_behavior_dispatch.py"
-    if errorlevel 1 exit /b 1
-
-    REM Skill gates and the runtime freshness check are read-only --check gates and must run
-    REM before any compilation so source data drift is reported instead of baked into artifacts.
-    REM run_quiet_step forwards the exit code, the trailing `if errorlevel 1 exit /b 1` is intentional.
-    call :run_quiet_step "Validating skill spec modifiers" "Skill spec modifier validation failed! Aborting." "python scripts\validate_skill_spec_modifiers.py --check"
-    if errorlevel 1 exit /b 1
-    call :run_quiet_step "Checking skill mechanics schema" "Skill mechanics schema check failed! Aborting." "python scripts\gen_skill_mechanics_schema.py --check"
-    if errorlevel 1 exit /b 1
-
-    REM --ensure generates missing local artifacts only in a clean checkout.
-    REM Existing artifacts use read-only --check, so drift fails instead of being overwritten.
-    call :run_quiet_step "Ensuring modifier runtime binary freshness" "Modifier runtime binary is stale or missing! Aborting." "python scripts\gen_modifier_runtime.py --ensure"
+    set "PRECHECK_ARGS=--build-dir !BUILD_DIR!"
+    set "PRECHECK_ARGS=!PRECHECK_ARGS! --config BUILD_TYPE=!BUILD_TYPE! --config BUILD_TARGET=!BUILD_TARGET!"
+    set "PRECHECK_ARGS=!PRECHECK_ARGS! --config ENABLE_LTO=!ENABLE_LTO! --config ENABLE_ANALYZE=!ENABLE_ANALYZE! --config ENABLE_ASAN=!ENABLE_ASAN!"
+    set "PRECHECK_ARGS=!PRECHECK_ARGS! --config ENABLE_FAST_BUILD=!ENABLE_FAST_BUILD! --config ENABLE_RUNTIME_OPT=!ENABLE_RUNTIME_OPT!"
+    set "PRECHECK_ARGS=!PRECHECK_ARGS! --config ENABLE_FULL_PDB=!ENABLE_FULL_PDB! --config ENABLE_TEST_DEBUG_INFO=!ENABLE_TEST_DEBUG_INFO!"
+    set "PRECHECK_ARGS=!PRECHECK_ARGS! --config ENABLE_COMPILER_CACHE=!ENABLE_COMPILER_CACHE! --config COMPILER_CACHE_TOOL=!COMPILER_CACHE_TOOL!"
+    if /i "!FORCE_PRECHECK!"=="ON" set "PRECHECK_ARGS=!PRECHECK_ARGS! --force"
+    call :run_quiet_step "Running prechecks for !BUILD_DIR!" "Precheck validation failed - Aborting." "python scripts\run_prechecks.py !PRECHECK_ARGS!"
     if errorlevel 1 exit /b 1
 ) else (
     echo [Build] Pre-check scripts skipped ^(novalidate^).
@@ -344,6 +421,8 @@ if exist CMakeCache.txt (
     set "CACHE_ENABLE_SHOW_INCLUDES="
     set "CACHE_ENABLE_FAST_BUILD="
     set "CACHE_ENABLE_RUNTIME_OPT="
+    set "CACHE_NMD_FULL_PDB="
+    set "CACHE_NMD_TEST_DEBUG_INFO="
     set "CACHE_ENABLE_COMPILER_CACHE="
     set "CACHE_COMPILER_CACHE_TOOL="
     set "CACHE_CCACHE_FALLBACK_PATH="
@@ -370,6 +449,12 @@ if exist CMakeCache.txt (
     )
     for /f "tokens=1,* delims==" %%A in ('findstr /b /c:"ENABLE_RUNTIME_OPT:BOOL=" CMakeCache.txt') do (
         set "CACHE_ENABLE_RUNTIME_OPT=%%B"
+    )
+    for /f "tokens=1,* delims==" %%A in ('findstr /b /c:"NMD_FULL_PDB:BOOL=" CMakeCache.txt') do (
+        set "CACHE_NMD_FULL_PDB=%%B"
+    )
+    for /f "tokens=1,* delims==" %%A in ('findstr /b /c:"NMD_TEST_DEBUG_INFO:BOOL=" CMakeCache.txt') do (
+        set "CACHE_NMD_TEST_DEBUG_INFO=%%B"
     )
     for /f "tokens=1,* delims==" %%A in ('findstr /b /c:"NMD_ENABLE_COMPILER_CACHE:BOOL=" CMakeCache.txt') do (
         set "CACHE_ENABLE_COMPILER_CACHE=%%B"
@@ -448,7 +533,19 @@ if exist CMakeCache.txt (
 
     if defined CACHE_ENABLE_RUNTIME_OPT (
         if /i not "!CACHE_ENABLE_RUNTIME_OPT!"=="!ENABLE_RUNTIME_OPT!" (
-            echo [Build] Reconfigure required: ENABLE_RUNTIME_OPT !CACHE_ENABLE_RUNTIME_OPT! -> !ENABLE_RUNTIME_OPT!
+            echo [Build] Reconfigure required: ENABLE_RUNTIME_OPT !CACHE_ENABLE_RUNTIME_OPT! -^> !ENABLE_RUNTIME_OPT!
+            set "NEED_CONFIG=1"
+        )
+    )
+    if defined CACHE_NMD_FULL_PDB (
+        if /i not "!CACHE_NMD_FULL_PDB!"=="!ENABLE_FULL_PDB!" (
+            echo [Build] Reconfigure required: NMD_FULL_PDB !CACHE_NMD_FULL_PDB! -^> !ENABLE_FULL_PDB!
+            set "NEED_CONFIG=1"
+        )
+    )
+    if defined CACHE_NMD_TEST_DEBUG_INFO (
+        if /i not "!CACHE_NMD_TEST_DEBUG_INFO!"=="!ENABLE_TEST_DEBUG_INFO!" (
+            echo [Build] Reconfigure required: NMD_TEST_DEBUG_INFO !CACHE_NMD_TEST_DEBUG_INFO! -^> !ENABLE_TEST_DEBUG_INFO!
             set "NEED_CONFIG=1"
         )
     )
@@ -507,6 +604,9 @@ if "!NEED_CONFIG!"=="1" (
         exit /b 1
     )
 
+    call :ensure_vs_env
+    if errorlevel 1 exit /b 1
+
     echo.
     echo ============================================================
     echo [Build] Configuring project...
@@ -517,10 +617,14 @@ if "!NEED_CONFIG!"=="1" (
     echo   ShowIncludes:  !SHOW_INCLUDES!
     echo   FastBuild:     !ENABLE_FAST_BUILD!
     echo   RuntimeOpt:    !ENABLE_RUNTIME_OPT!
+    echo   FullPdb:       !ENABLE_FULL_PDB!
+    echo   TestDebugInfo: !ENABLE_TEST_DEBUG_INFO!
     echo   CompilerCache: !ENABLE_COMPILER_CACHE! ^(!COMPILER_CACHE_TOOL!^)
     echo   CcacheFallback: !CCACHE_FALLBACK_EXE!
     echo   LTO:           !ENABLE_LTO!
     echo   Generator:     !GENERATOR_NAME!
+    echo   Targets:       !CMAKE_BUILD_TARGETS!
+    echo   ForcePrecheck: !FORCE_PRECHECK!
     echo ============================================================
     echo.
     
@@ -530,6 +634,8 @@ if "!NEED_CONFIG!"=="1" (
     set "CMAKE_OPTS=!CMAKE_OPTS! -DENABLE_SHOW_INCLUDES=!SHOW_INCLUDES!"
     set "CMAKE_OPTS=!CMAKE_OPTS! -DENABLE_FAST_BUILD=!ENABLE_FAST_BUILD!"
     set "CMAKE_OPTS=!CMAKE_OPTS! -DENABLE_RUNTIME_OPT=!ENABLE_RUNTIME_OPT!"
+    set "CMAKE_OPTS=!CMAKE_OPTS! -DNMD_FULL_PDB=!ENABLE_FULL_PDB!"
+    set "CMAKE_OPTS=!CMAKE_OPTS! -DNMD_TEST_DEBUG_INFO=!ENABLE_TEST_DEBUG_INFO!"
     set "CMAKE_OPTS=!CMAKE_OPTS! -DNMD_ENABLE_COMPILER_CACHE=!ENABLE_COMPILER_CACHE!"
     set "CMAKE_OPTS=!CMAKE_OPTS! -DNMD_COMPILER_CACHE_TOOL=!COMPILER_CACHE_TOOL!"
     set "CMAKE_OPTS=!CMAKE_OPTS! -DNMD_CCACHE_DEFAULT_PATH:FILEPATH=!CCACHE_FALLBACK_EXE!"
@@ -561,11 +667,12 @@ if "!NEED_CONFIG!"=="1" (
     if exist "!CONFIG_LOG!" del /f /q "!CONFIG_LOG!" >nul 2>nul
     echo [Build] CMake configure complete.
 
-    REM 3. Symlink compile_commands.json to root for LSP
+    REM 刷新仓库根目录 compile_commands.json，优先使用硬链接
     if exist compile_commands.json (
-        echo [Build] Linking compile_commands.json...
-        if exist "..\compile_commands.json" del /f /q "..\compile_commands.json"
-        mklink "..\compile_commands.json" "compile_commands.json" >nul
+        echo [Build] Exporting compile_commands.json to repo root...
+        if exist "..\compile_commands.json" del /f /q "..\compile_commands.json" >nul 2>nul
+        mklink /H "..\compile_commands.json" "compile_commands.json" >nul 2>nul
+        if errorlevel 1 copy /y "compile_commands.json" "..\compile_commands.json" >nul
     )
 )
 
@@ -573,9 +680,16 @@ REM ============================================================================
 REM 4. Build
 REM ============================================================================
 set "BUILD_LOG=!BUILD_LOG_DIR!\nomoreday_build_%RANDOM%_%RANDOM%.log"
-set "CMAKE_BUILD_TARGETS=NoMoreDay"
-if /i "!BUILD_TEST_TARGET!"=="ON" set "CMAKE_BUILD_TARGETS=ALL_BUILD"
 echo [Build] Building !CMAKE_BUILD_TARGETS! ^(!BUILD_TYPE!, j=!PARALLEL_JOBS!^)...
+REM 首次构建前主动激活 VS 环境，避免依赖失败后的重试路径
+if "!VS_ENV_ACTIVE!"=="0" (
+    call :ensure_vs_env
+    if errorlevel 1 exit /b 1
+)
+set "BUILD_ATTEMPT=1"
+
+:RUN_BUILD
+if exist "!BUILD_DONE_MARKER!" del /f /q "!BUILD_DONE_MARKER!" >nul 2>nul
 if /i "!GENERATOR_NAME!"=="Ninja" (
     cmake --build . --target !CMAKE_BUILD_TARGETS! --parallel !PARALLEL_JOBS! > "!BUILD_LOG!" 2>&1
 ) else if /i "!ENABLE_FAST_BUILD!"=="ON" (
@@ -585,6 +699,16 @@ if /i "!GENERATOR_NAME!"=="Ninja" (
 )
 set "BUILD_EXIT=!errorlevel!"
 
+REM 无修改时无需激活 VS 环境；若首次构建因缺少编译器环境失败，则激活后重试一次
+if not "!BUILD_EXIT!"=="0" if "!BUILD_ATTEMPT!"=="1" if "!VS_ENV_ACTIVE!"=="0" (
+    set "BUILD_ATTEMPT=2"
+    echo [Build] Activating Visual Studio environment and retrying build...
+    call :ensure_vs_env
+    if errorlevel 1 exit /b 1
+    goto :RUN_BUILD
+)
+
+:BUILD_DONE
 if not "!BUILD_EXIT!"=="0" (
     type "!BUILD_LOG!" | findstr /v /i /c:"third_party"
 ) else (
@@ -593,16 +717,16 @@ if not "!BUILD_EXIT!"=="0" (
 if exist "!BUILD_LOG!" del /f /q "!BUILD_LOG!" >nul 2>nul
 
 if not "!BUILD_EXIT!"=="0" exit /b !BUILD_EXIT!
+echo ok> "!BUILD_DONE_MARKER!"
 
 REM ==========================================================================
 REM 5. Export compile_commands.json and optional clangd index
 REM ==========================================================================
 if exist "compile_commands.json" (
-    echo [Build] Exporting compile_commands.json to repo root...
     if exist "..\compile_commands.json" del /f /q "..\compile_commands.json" >nul 2>nul
-    mklink "..\compile_commands.json" "compile_commands.json" >nul 2>nul
+    mklink /H "..\compile_commands.json" "compile_commands.json" >nul 2>nul
     if errorlevel 1 (
-        echo [Build] Symlink unavailable, copying compile_commands.json...
+        echo [Build] Hardlink unavailable, copying compile_commands.json...
         copy /y "compile_commands.json" "..\compile_commands.json" >nul
         if errorlevel 1 (
             echo [Build] ERROR: Failed to export compile_commands.json
@@ -620,7 +744,7 @@ if exist "compile_commands.json" (
         )
 
         echo [Build] Generating compile_commands.json via fallback Ninja configure...
-        cmake -S .. -B ..\build_clangd_index -G Ninja -DCMAKE_BUILD_TYPE=!BUILD_TYPE! -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_TESTING=OFF -DNMD_ENABLE_COMPILER_CACHE=!ENABLE_COMPILER_CACHE! -DNMD_COMPILER_CACHE_TOOL=!COMPILER_CACHE_TOOL! -DNMD_CCACHE_DEFAULT_PATH:FILEPATH=!CCACHE_FALLBACK_EXE!
+        cmake -S .. -B ..\build_clangd_index -G Ninja -DCMAKE_BUILD_TYPE=!BUILD_TYPE! -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_TESTING=OFF -DNMD_FULL_PDB=!ENABLE_FULL_PDB! -DNMD_ENABLE_COMPILER_CACHE=!ENABLE_COMPILER_CACHE! -DNMD_COMPILER_CACHE_TOOL=!COMPILER_CACHE_TOOL! -DNMD_CCACHE_DEFAULT_PATH:FILEPATH=!CCACHE_FALLBACK_EXE!
         if errorlevel 1 (
             echo [Build] ERROR: Fallback Ninja configure failed.
             exit /b 1
@@ -690,7 +814,7 @@ if "!RUN_COMBAT_GATE!"=="ON" (
     echo [Gate] Running Combat release gate runner...
     echo ============================================================
     pushd ..
-    set "COMBAT_GATE_ARGS=--mode !COMBAT_GATE_MODE! --build-dir build --ctest-config !BUILD_TYPE! --performance-config Release --output-dir bin/combat_gate"
+    set "COMBAT_GATE_ARGS=--mode !COMBAT_GATE_MODE! --build-dir !BUILD_DIR! --ctest-config !BUILD_TYPE! --performance-config Release --output-dir bin/combat_gate"
     python scripts\combat_release_gate.py !COMBAT_GATE_ARGS!
     set "COMBAT_GATE_EXIT=!errorlevel!"
     popd
@@ -704,6 +828,55 @@ echo.
 echo [Build] All steps completed successfully!
 cd ..
 goto :eof
+
+:ensure_vs_env
+if "!VS_ENV_ACTIVE!"=="1" exit /b 0
+if not defined VS_INSTALL_DIR (
+    echo [Build] Warning: No supported Visual Studio installation found.
+    exit /b 1
+)
+if not exist "!VS_INSTALL_DIR!\VC\Auxiliary\Build\vcvars64.bat" (
+    echo [Build] Warning: vcvars64.bat not found.
+    exit /b 1
+)
+if defined VS_ENV_CACHE if exist "!VS_ENV_CACHE!" (
+    call "!VS_ENV_CACHE!" >nul 2>&1
+    where cl.exe >nul 2>&1
+    if not errorlevel 1 (
+        set "VS_ENV_ACTIVE=1"
+        exit /b 0
+    )
+)
+echo [Build] Activating Visual Studio x64 environment...
+call "!VS_INSTALL_DIR!\VC\Auxiliary\Build\vcvars64.bat" >nul
+if errorlevel 1 (
+    echo [Build] Warning: Failed to run vcvars64.bat.
+    exit /b 1
+)
+if defined VS_ENV_CACHE (
+    for %%D in ("!VS_ENV_CACHE!") do set "VS_ENV_CACHE_DIR=%%~dpD"
+    if not exist "!VS_ENV_CACHE_DIR!" mkdir "!VS_ENV_CACHE_DIR!" >nul 2>nul
+    > "!VS_ENV_CACHE!" (
+        echo @echo off
+        echo set "PATH=!PATH!"
+        echo set "INCLUDE=!INCLUDE!"
+        echo set "LIB=!LIB!"
+        echo set "LIBPATH=!LIBPATH!"
+        echo set "VCINSTALLDIR=!VCINSTALLDIR!"
+        echo set "VCToolsInstallDir=!VCToolsInstallDir!"
+        echo set "VCToolsVersion=!VCToolsVersion!"
+        echo set "VSINSTALLDIR=!VSINSTALLDIR!"
+        echo set "VisualStudioVersion=!VisualStudioVersion!"
+        echo set "WindowsSdkDir=!WindowsSdkDir!"
+        echo set "WindowsSDKVersion=!WindowsSDKVersion!"
+        echo set "UniversalCRTSdkDir=!UniversalCRTSdkDir!"
+        echo set "UCRTVersion=!UCRTVersion!"
+        echo set "Platform=!Platform!"
+        echo set "VSCMD_ARG_TGT_ARCH=!VSCMD_ARG_TGT_ARCH!"
+    )
+)
+set "VS_ENV_ACTIVE=1"
+exit /b 0
 
 :run_quiet_step
 setlocal

@@ -27,7 +27,7 @@ MIN_PYTHON = (3, 10)
 # A-01 Phase 3：SpecState 生成器输入/产物与校验常量。
 DEFAULT_SPECSTATE_DESCRIPTOR_DIR = ROOT / "assets" / "data" / "skill_specstate"
 DEFAULT_SPECSTATE_OUTPUT_DIR = (
-    ROOT / "src" / "game" / "systems" / "skill" / "behaviors" / "generated"
+    ROOT / "src" / "game" / "systems" / "skill" / "generated"
 )
 DEFAULT_MECHANICS_JSON = ROOT / "assets" / "data" / "skill_mechanics.json"
 DEFAULT_MECHANICS_SCHEMA_JSON = ROOT / "assets" / "data" / "skill_mechanics_schema.json"
@@ -732,7 +732,7 @@ def generate(
 # 输入源为混合方案（D9 §9 R2 裁定）：
 #   - 结构/拓扑：talent_tree + skill_contracts_compact.json + skill_mechanics.json
 #   - 命名：assets/data/skill_specstate/<skill>.json（本文件只承载「节点 id -> 标识符」）
-# 产物：behaviors/generated/<PascalSkill>SpecState.gen.hpp（POD + 绑定表，无 MECH）。
+# 产物：skill/generated/<PascalSkill>SpecState.gen.hpp（POD + 绑定表，无 MECH）。
 # ---------------------------------------------------------------------------
 
 

@@ -1,6 +1,13 @@
 cmake_minimum_required(VERSION 4.2)
 project(NoMoreDay VERSION 0.1.0 LANGUAGES C CXX)
 
+# CMake 4.2 在 MSVC 18 中自动追加 /FS；统一移除后仅由 ASan 分支显式开启。
+string(REPLACE " /FS" "" CMAKE_CXX_COMPILE_OBJECT "${CMAKE_CXX_COMPILE_OBJECT}")
+string(REPLACE " /FS" "" CMAKE_C_COMPILE_OBJECT "${CMAKE_C_COMPILE_OBJECT}")
+
+# 调试信息格式由目标级 MSVC_DEBUG_INFORMATION_FORMAT 属性按配置下发。
+set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "")
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # 关闭非 C++20 Modules 项目的源依赖扫描，消除 MSBuild 对全部目标的扫描调度时延
@@ -19,8 +26,11 @@ option(ENABLE_FAST_BUILD "Enable faster MSVC developer build settings" ON)
 option(ENABLE_RUNTIME_OPT "Enable additional runtime optimization flags for MSVC" ON)
 option(COMBAT_DEFENSE_DEBUG "Enable detailed defense-chain debug logs" OFF)
 option(COMBAT_TELEMETRY_ENABLED "Enable combat telemetry instrumentation" ON)
-option(NMD_ENABLE_COMPILER_CACHE "Enable compiler cache launcher auto-detection" ON)
+# MSVC /Yu PCH 在禁止放宽 time_macros 时无法被 ccache 4.12 缓存，默认关闭并在 build.bat 保留手动开启入口。
+option(NMD_ENABLE_COMPILER_CACHE "Enable compiler cache launcher auto-detection" OFF)
 option(ENABLE_LTO "Enable interprocedural optimization (LTO) for first-party Release builds" OFF)
+option(NMD_FULL_PDB "Generate full RelWithDebInfo PDBs for source targets" OFF)
+option(NMD_TEST_DEBUG_INFO "Generate RelWithDebInfo debug info for test executables" OFF)
 # R10 (收尾, B-R0-1): Tracy client integration. Default OFF = zero behavior /
 # zero artifact impact (the vendored target compiles to nothing). When ON, the
 # vendored client (third_party/tracy, v0.13.1) is built with TRACY_ENABLE +
@@ -33,12 +43,62 @@ set(NMD_CCACHE_DEFAULT_PATH "" CACHE FILEPATH "Fallback path to ccache executabl
 
 add_library(NoMoreDayAnalyzeFlags INTERFACE)
 
+# 源目标调试信息统一由目标级生成器表达式控制，避免影响测试可执行文件。
+function(nmd_enable_source_debug_info target)
+    if(MSVC AND NOT ENABLE_ASAN)
+        set_property(TARGET ${target} PROPERTY MSVC_DEBUG_INFORMATION_FORMAT
+            "$<$<CONFIG:RelWithDebInfo>:Embedded>"
+        )
+    endif()
+endfunction()
+
 # MS-1 establishes the shared-type ownership boundary only. It deliberately
 # has no sources, PCH, or linked targets until a type passes the admission audit.
 add_library(NoMoreDayTypes INTERFACE)
 target_include_directories(NoMoreDayTypes INTERFACE
     ${CMAKE_CURRENT_SOURCE_DIR}/src
 )
+
+# 共享编译环境只通过独立 INTERFACE 目标传播，避免各层复制同一组宏与选项，
+# 同时保持 NoMoreDayTypes 的纯类型边界。
+add_library(NoMoreDayCommonCompileOptions INTERFACE)
+target_include_directories(NoMoreDayCommonCompileOptions INTERFACE
+    ${CMAKE_SOURCE_DIR}/src
+)
+target_include_directories(NoMoreDayCommonCompileOptions SYSTEM INTERFACE
+    ${CMAKE_SOURCE_DIR}/third_party/json/include
+    ${CMAKE_SOURCE_DIR}/third_party/raylib/src
+    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external
+    ${CMAKE_SOURCE_DIR}/third_party/raylib/src/external/glfw/include
+)
+if(WIN32)
+    target_compile_definitions(NoMoreDayCommonCompileOptions INTERFACE
+        GRAPHICS_API_OPENGL_43
+        WIN32_LEAN_AND_MEAN NOGDI NOUSER NOMINMAX
+    )
+endif()
+if(MSVC)
+    # RelWithDebInfo 默认 /Ob1，统一升级为 /Ob2 避免 D9025。
+    target_compile_options(NoMoreDayCommonCompileOptions INTERFACE
+        $<$<CONFIG:Release>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
+        $<$<CONFIG:RelWithDebInfo>:/arch:AVX2 /Oi /Ot /Ob2 /GF>
+    )
+    if(ENABLE_RUNTIME_OPT)
+        target_compile_options(NoMoreDayCommonCompileOptions INTERFACE
+            $<$<CONFIG:Release>:/Gw /Gy>
+        )
+    endif()
+endif()
+if(COMBAT_DEFENSE_DEBUG)
+    target_compile_definitions(NoMoreDayCommonCompileOptions INTERFACE COMBAT_DEFENSE_DEBUG=1)
+else()
+    target_compile_definitions(NoMoreDayCommonCompileOptions INTERFACE COMBAT_DEFENSE_DEBUG=0)
+endif()
+if(COMBAT_TELEMETRY_ENABLED)
+    target_compile_definitions(NoMoreDayCommonCompileOptions INTERFACE COMBAT_TELEMETRY_ENABLED=1)
+else()
+    target_compile_definitions(NoMoreDayCommonCompileOptions INTERFACE COMBAT_TELEMETRY_ENABLED=0)
+endif()
 
 if(NMD_ENABLE_COMPILER_CACHE)
     set(_nmd_cache_program "")
@@ -67,8 +127,25 @@ if(NMD_ENABLE_COMPILER_CACHE)
     endif()
 
     if(_nmd_cache_program)
-        set(CMAKE_C_COMPILER_LAUNCHER "${_nmd_cache_program}")
-        set(CMAKE_CXX_COMPILER_LAUNCHER "${_nmd_cache_program}")
+        # ccache 4.10+ 在 MSVC /Yu PCH 场景下需要外部 PCH 校验和，且仅放宽
+        # pch_defines；禁止 time_macros/include_file_mtime 等时间依赖放宽项。
+        if(CMAKE_GENERATOR MATCHES "Ninja" AND _nmd_cache_program MATCHES "ccache")
+            set(CMAKE_C_COMPILER_LAUNCHER
+                "${CMAKE_COMMAND}" -E env
+                "CCACHE_PCH_EXTSUM=true"
+                "CCACHE_SLOPPINESS=pch_defines"
+                "${_nmd_cache_program}"
+            )
+            set(CMAKE_CXX_COMPILER_LAUNCHER
+                "${CMAKE_COMMAND}" -E env
+                "CCACHE_PCH_EXTSUM=true"
+                "CCACHE_SLOPPINESS=pch_defines"
+                "${_nmd_cache_program}"
+            )
+        else()
+            set(CMAKE_C_COMPILER_LAUNCHER "${_nmd_cache_program}")
+            set(CMAKE_CXX_COMPILER_LAUNCHER "${_nmd_cache_program}")
+        endif()
         message(STATUS "[Cache] Compiler launcher enabled: ${_nmd_cache_program}")
     else()
         message(STATUS "[Cache] Compiler cache requested but no launcher found (tool=${NMD_COMPILER_CACHE_TOOL})")
@@ -78,8 +155,8 @@ endif()
 # --- Address Sanitizer Configuration ---
 if(ENABLE_ASAN)
     message(STATUS "[Security] Enabling Address Sanitizer for MSVC")
-    # ASan requires /Zi (not /ZI) and disabling incremental linking.
-    add_compile_options(/fsanitize=address /Zi)
+    # ASan requires /Zi and /FS.
+    add_compile_options(/fsanitize=address /Zi /FS)
     add_link_options(/INCREMENTAL:NO)
 endif()
 
@@ -96,8 +173,7 @@ endif()
 
 # --- Disable Deprecated Warnings ---
 if(MSVC)
-    set(CMAKE_MSVC_DEBUG_INFORMATION_FORMAT "Embedded")
-    add_compile_options(/wd4996 /wd4541 /Zc:__cplusplus /utf-8 /bigobj /FS /Z7)
+    add_compile_options(/wd4996 /wd4541 /Zc:__cplusplus /utf-8 /bigobj)
 endif()
 
 if(MSVC AND ENABLE_FAST_BUILD)
@@ -137,8 +213,8 @@ endif()
 # --- MSVC Performance Optimizations ---
 # Note: RelWithDebInfo defaults to /Ob1. We upgrade it to /Ob2 to avoid D9025 warnings.
 if(MSVC)
-    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/MD /Z7 /O2 /Ob2 /DNDEBUG" CACHE STRING "" FORCE)
-    set(CMAKE_C_FLAGS_RELWITHDEBINFO "/MD /Z7 /O2 /Ob2 /DNDEBUG" CACHE STRING "" FORCE)
+    set(CMAKE_CXX_FLAGS_RELWITHDEBINFO "/MD /O2 /Ob2 /DNDEBUG" CACHE STRING "" FORCE)
+    set(CMAKE_C_FLAGS_RELWITHDEBINFO "/MD /O2 /Ob2 /DNDEBUG" CACHE STRING "" FORCE)
 endif()
 
 # --- External Dependencies ---
@@ -201,7 +277,7 @@ add_custom_target(GenerateTags DEPENDS ${TAG_HEADER})
 set(SPECSTATE_SCRIPT "${CMAKE_SOURCE_DIR}/scripts/gen_skill_contracts.py")
 set(SPECSTATE_DESCRIPTOR_DIR "${CMAKE_SOURCE_DIR}/assets/data/skill_specstate")
 set(SPECSTATE_GENERATED_DIR
-    "${CMAKE_SOURCE_DIR}/src/game/systems/skill/behaviors/generated")
+    "${CMAKE_SOURCE_DIR}/src/game/systems/skill/generated")
 file(GLOB SPECSTATE_GENERATED_HEADERS CONFIGURE_DEPENDS
     "${SPECSTATE_GENERATED_DIR}/*.gen.hpp")
 
@@ -245,29 +321,43 @@ add_custom_command(
 
 add_custom_target(GenerateModifierRuntime DEPENDS ${MODIFIER_BIN_OUTPUT})
 
+# Game 共享 PCH 宿主：空静态库只负责生成一次 PCH，20 个 Game 子库与
+# SkillBehaviors 通过 REUSE_FROM 复用，不改变源码层依赖图。
+add_library(NoMoreDayGamePch STATIC src/game/NoMoreDayGamePch.cpp)
+target_link_libraries(NoMoreDayGamePch PRIVATE
+    NoMoreDayCommonCompileOptions
+    NoMoreDayAnalyzeFlags
+    raylib
+    glfw
+    spdlog::spdlog
+    EnTT::EnTT
+)
+target_precompile_headers(NoMoreDayGamePch PRIVATE ${CMAKE_SOURCE_DIR}/src/game/pch.hpp)
+nmd_enable_source_debug_info(NoMoreDayGamePch)
+
 # --- Skill Behaviors (Object Library) ---
 # Using OBJECT library ensures all behaviors are linked even if they have no explicit references,
 # which is necessary for the static registration pattern to work.
 file(GLOB_RECURSE SKILL_BEHAVIORS_SOURCES CONFIGURE_DEPENDS "src/game/systems/skill/behaviors/*.cpp")
 
 add_library(SkillBehaviors OBJECT ${SKILL_BEHAVIORS_SOURCES})
-target_include_directories(SkillBehaviors PRIVATE src)
-target_include_directories(SkillBehaviors SYSTEM PRIVATE
-    third_party/json/include
-    third_party/raylib/src
-    third_party/raylib/src/external
-    third_party/raylib/src/external/glfw/include
-)
-target_link_libraries(SkillBehaviors PRIVATE 
-    raylib 
-    glfw 
-    spdlog::spdlog 
-    EnTT::EnTT 
+target_link_libraries(SkillBehaviors PRIVATE
+    NoMoreDayGameSkill
+    NoMoreDayGameContractsCore
+    NoMoreDayGameContracts
+    NoMoreDayGameData
+    NoMoreDayGamePhysics
+    NoMoreDayCommonCompileOptions
+    raylib
+    glfw
+    spdlog::spdlog
+    EnTT::EnTT
     Taskflow
     xsimd
     NoMoreDayAnalyzeFlags
 )
-target_precompile_headers(SkillBehaviors PRIVATE src/game/pch.hpp)
+target_precompile_headers(SkillBehaviors REUSE_FROM NoMoreDayGamePch)
+nmd_enable_source_debug_info(SkillBehaviors)
 
 # --- Layered Static Libraries ---
 # Each layer owns an explicit source manifest (no GLOB_RECURSE). The PUBLIC
@@ -290,13 +380,26 @@ add_subdirectory(src/app)
 
 # --- Main Executable ---
 add_executable(NoMoreDay src/app/main.cpp)
-target_link_libraries(NoMoreDay PRIVATE NoMoreDayApp)
+target_link_libraries(NoMoreDay PRIVATE NoMoreDayApp SkillBehaviors)
 target_link_libraries(NoMoreDay PRIVATE NoMoreDayAnalyzeFlags)
+nmd_enable_source_debug_info(NoMoreDay)
 
 if(MSVC AND ENABLE_RUNTIME_OPT)
     target_link_options(NoMoreDay PRIVATE
         $<$<CONFIG:Release>:/OPT:REF /OPT:ICF>
     )
+endif()
+
+if(MSVC)
+    if(NMD_FULL_PDB)
+        target_link_options(NoMoreDay PRIVATE
+            $<$<CONFIG:RelWithDebInfo>:/DEBUG:FULL /INCREMENTAL:NO /OPT:REF>
+        )
+    elseif(NOT ENABLE_ASAN)
+        target_link_options(NoMoreDay PRIVATE
+            $<$<CONFIG:RelWithDebInfo>:/DEBUG:FASTLINK /INCREMENTAL>
+        )
+    endif()
 endif()
 
 # --- Output & Assets ---
@@ -427,7 +530,7 @@ endif()
 # Required deliverable targets: the layered first-party chain (NoMoreDayCore ->
 # NoMoreDayEngine -> NoMoreDayGame -> NoMoreDayApp), the main executable
 # NoMoreDay, the skill behavior OBJECT library, and (when tests are enabled)
-# the NoMoreDayTests binary. Only the per-config
+# the four test executables. Only the per-config
 # INTERPROCEDURAL_OPTIMIZATION_RELEASE property is touched, so RelWithDebInfo
 # never receives IPO; third-party libraries keep their default (no IPO) state.
 # check_ipo_supported alone is not proof: the report/assertion below pins the
@@ -442,7 +545,19 @@ set(_NMD_IPO_REQUIRED_TARGETS
     SkillBehaviors
 )
 if(BUILD_TESTING)
-    list(APPEND _NMD_IPO_REQUIRED_TARGETS NoMoreDayTests)
+    if(TARGET NoMoreDayTestSupport)
+        list(APPEND _NMD_IPO_REQUIRED_TARGETS NoMoreDayTestSupport)
+    endif()
+    foreach(_nmd_test_ipo_tgt
+        NoMoreDayTests_Unit
+        NoMoreDayTests_Integration
+        NoMoreDayTests_Tech
+        NoMoreDayTests_Perf
+    )
+        if(TARGET ${_nmd_test_ipo_tgt})
+            list(APPEND _NMD_IPO_REQUIRED_TARGETS ${_nmd_test_ipo_tgt})
+        endif()
+    endforeach()
 endif()
 if(ENABLE_LTO AND ipo_supported)
     foreach(_nmd_ipo_tgt IN LISTS _NMD_IPO_REQUIRED_TARGETS)

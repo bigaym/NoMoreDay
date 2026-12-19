@@ -35,8 +35,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--test-exe",
         type=Path,
-        default=Path("bin/NoMoreDayTests.exe"),
-        help="Path to NoMoreDayTests executable.",
+        default=Path("bin/NoMoreDayTests_Integration.exe"),
+        help="Path to integration test executable.",
     )
     parser.add_argument(
         "--test-case",
