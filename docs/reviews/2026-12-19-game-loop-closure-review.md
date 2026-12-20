@@ -705,7 +705,7 @@
 - **本轮变更内容**：
   - 持久化与数据保真：Section 3/9 升级 v6；角色侧新增完整 `HeirloomTemplateMeta` 快照与 `ItemComponent::persistentInstanceId`（全链路 64 位）；移除按 `baseId/rarity/itemLevel` 首匹配模板回退；`SyncEcsItemTreeToStorage` 递归同步 sockets/符文/side table 并校验环与深度；补 `RuneComponent` 自身效果进入 side table；原子写 Windows 使用 `MoveFileExW` 并只在成功后清除损坏保护标记；`loadGlobal`/`loadCharacter` 失败不修改活体、不覆盖原档，`m_globalLoadFailed` 阻止自动回写；新增 `SaveFileAtomic` 失败语义测试与畸形 socket 环/深度、结构损坏测试。
   - 交互与生命周期：统一祭坛封存事务校验（装备白名单、来源槽位消费、side-table active 检查、完整字段/socket 保真）及深层销毁；激活副本在全部非背包/装备容器与 `autoDeposit` 被拒绝；NEW GAME 清空角色私有 storage 容器而保留全局宝库/共享仓；CONTINUE 读取失败停留主菜单并告警；`HeirloomVaultState` 改为异步提交 + 退出安全点 flush + 有限重试；滚轮/键盘刷新行矩形并自动滚入可视区；`Game::run` 独立 `TickToasts` 解除模态对 Toast 计时的阻塞；UTF-8 安全截断抽取到 `FmtBuffer` 并复用于宝库/主菜单/Toast；移除未用头与字体变量、统一 `AchievementId::FirstHeirloom` 与排版尺度。
-  - 测试与文档：`tests/unit/GameLoopClosureWave2Tests.cpp` 扩展为 12 个用例，覆盖完整模板快照/升级/移除原件/低 32 位碰撞、20 条满容量宝库与背包末尾封存、真实 dispatcher 派发/Toast 计时、畸形 rank/成就档、写失败保护、ECS 祭坛完整字段与符文往返、全局并发保存、条件断言移除；性能测试补相对 W1-T0 基线门禁（mean ≤ +10%，P99 ≤ +15%）与真实事件/Toast/Stats 热路径零分配；`ItemPersistenceCodecTests.cpp` 适配 v6 布局；计划与 `docs/dev-log.md` 同步更新。
+  - 测试与文档：`tests/unit/GameLoopClosureWave2Tests.cpp` 扩展为 16 个用例，覆盖完整模板快照/升级/移除原件/低 32 位碰撞、20 条满容量宝库与背包末尾封存、真实 dispatcher 派发/Toast 计时、畸形 rank/成就档、写失败保护、ECS 祭坛完整字段与符文往返、全局并发保存、条件断言移除，以及提交后补强的满背包 pending grant、符文深克隆/侧表、非法词缀与槽位溢出用例；性能测试补相对 W1-T0 基线门禁（mean ≤ +10%，P99 ≤ +15%）与真实事件/Toast/Stats 热路径零分配；`ItemPersistenceCodecTests.cpp` 适配 v6 布局并补 `SaveFileAtomic` 失败注入；计划与 `docs/dev-log.md` 同步更新。
 - **变更文件边界**：`git status --short` 覆盖 `src/`、`tests/`、`docs/` 与 `settings.json`（后者为运行期自动写入的 benchmarkScore/updatedAtUtc，已回退，不纳入提交）；未新增根目录临时文件，构建/测试日志不纳入版本控制。
 - **范围对齐**：对照设计与计划 W1/W2 验收条款，D-1 单权威模型、角色终身元数据保真、全局/角色档隔离、损坏档 fail-closed、D-4 两层性能门禁均已在代码与测试中落地。
 - **质量与风险评估**：
@@ -713,7 +713,7 @@
   - 复核既有实现后复用 `SaveFileAtomic`、`DestroyItemSubtree`、`ItemStorageService` 事务入口与 `CombatEventDispatcher`，未重复制造等价轮子。
 - **发现项**：上一轮 B-1/B-2、H-1/H-2/H-3/H-4/H-5/H-6/H-7、M-1~M-9、L-1~L-4 均已关闭；本轮未发现新的阻塞项或高风险缺陷。
 - **验证证据（2026-12-20，`build-ninja`，`RelWithDebInfo`）**：
-  - `cmd /c build.bat unit`：EXIT=0；`bin\NoMoreDayTests_Unit.exe "--test-case=[Unit] GameLoopClosure Wave2*"`：12 cases / 688 assertions 全部通过。
+  - `cmd /c build.bat unit`：EXIT=0；`bin\NoMoreDayTests_Unit.exe "--test-case=[Unit] GameLoopClosure Wave2*"`：16 cases / 815 assertions 全部通过。
   - `ctest --test-dir build-ninja -C RelWithDebInfo -R "^nmd\.tests\.closure\." --output-on-failure`：2/2 通过（Unit 1.73s / Performance 0.49s）。
   - `ctest --test-dir build-ninja -C RelWithDebInfo -LE performance -E "SkillFrameworkV2Benchmark.Perf|nmd.tests.gpu.hardware" --output-on-failure`：72/72 通过（139.54s；GPU 8 项因无头环境仅运行可执行子集，2 项环境相关测试如上排除）。
   - `python scripts/run_prechecks.py --build-dir build-ninja --force`：EXIT=0。
@@ -721,3 +721,23 @@
   - 无头环境无法进行真实窗口交互式 GUI 烟测；祭坛/宝库滚轮与键盘操作、主菜单排行榜浮层视觉、Toast 字体渲染已通过逻辑与布局测试覆盖，但高分屏与真实输入手感仍需实机复核。
   - 硬件 GPU 测试 `nmd.tests.gpu.hardware` 与既有基准 `SkillFrameworkV2Benchmark.Perf` 在本机环境分别因缺少 `FixtureRenderDriver` 与基准比率噪声被排除；与 Wave 2 改动路径无关。
 - **下一步动作**：提交 Wave 2 全量修复与文档更新。
+
+### 提交后复核与修复验证（2026-12-20）
+
+- **触发**：`c18e40e7` 提交后继续对真实运行路径做代码复核，发现若干首轮跟进审查遗漏的边界缺陷，需在提交后追加修复并重新验证。
+- **发现与修复**：
+  - 背包越界与发放原子性：`GameplayState_Init` 与 `SaveManager::ConsumePendingHeirloomGrant` 原先直接 `push_back` 到 ECS 背包，超过 40 槽后物品无法落盘；现统一按容量内空槽放置，溢出则销毁并保留 pending 状态。只有 storage 授予、ECS 投影与背包放置全部成功后才清除 `pendingHeirloomGrant`，失败路径递归释放副本并保留全局宝库。
+  - ECS 空槽与身份：`SyncRuntimeInventoryAndEquipmentToStorageImpl` 原实现只跳过空槽，导致 storage 中已删除物品的旧 handle 仍在落盘；现校验 ECS 物品不超过 storage 容量，空槽通过 `ReleaseSlotStorageHandle` 递归释放并清空，重分配时释放旧实例；`ResolveEcsPersistentInstanceId` 通过 `allocatePersistentInstanceId()` 分配当前 store 未占用的 64 位实例 ID，避免截断碰撞或未绑定槽位的孤儿句柄。
+  - 传家宝副本克隆：`GrantHeirloomCopy` 在 `ItemStore::create` 扩容前缓存源物品标量与 sockets 快照，修复 `source` 悬空；新副本与符文递归分配唯一实例 ID，子节点克隆失败时清理已创建子树。
+  - 符文侧表归属：父装备侧表不再聚合子符文的 status/granted 数据，每个符文在自身 side table 保存自身效果，父装备只保存自身词缀与能力，读档按各自实例恢复。
+  - 解析与原子写：`ItemPersistenceCodec::decode` 拒绝 `socketCount > 6`、声明数量外的非空 socket 及非法 `AffixType`；`SaveFileAtomic` 改为先暂存并原子提交 `.bak`，备份提交失败保持原目标不变，最终目标校验失败时用备份恢复。
+  - 热路径分配：`StatSourceContributor` 属性缩放不再复制完整 `Affix`（含 vector 成员），仅为 `AffixDispatcher` 所需标量构造临时副本，保持语义并满足零堆分配热路径。
+- **测试补强**：`tests/unit/GameLoopClosureWave2Tests.cpp` 扩至 16 个用例 / 815 assertions，补满背包 pending grant 原子回退、符文 socket 深克隆与 side table 往返、非法词缀拒绝、ECS/storage 槽位溢出与空槽释放；`tests/unit/ItemPersistenceCodecTests.cpp` 补 `SaveFileAtomic` 备份提交失败注入（1 case / 18 assertions）。
+- **验证证据（`build-ninja`，`RelWithDebInfo`）**：
+  - `cmd /c "call build.bat all > build_all_final.log 2>&1"`：EXIT=0。
+  - `python scripts/run_prechecks.py --build-dir build-ninja --force`：EXIT=0。
+  - closure CTest：2/2 通过（Unit 1.81s / Performance 0.51s）。
+  - 全量非性能 CTest（排除既有环境相关项）：72/72 通过（145.94s）。
+  - `GameLoopClosure Wave2*`：16/16 通过；`SaveFileAtomic*`：1/1 通过。
+- **残余风险**：无头环境无法完成真实窗口 GUI 实机烟测；`SkillFrameworkV2Benchmark.Perf` 与 `nmd.tests.gpu.hardware` 仍为既有基准噪声/缺少 `FixtureRenderDriver` 的环境排除项。
+- **下一步动作**：追加提交上述提交后修复与文档更新。

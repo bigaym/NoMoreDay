@@ -99,6 +99,17 @@ void encodeAffixList(std::vector<uint8_t> &payload,
   }
 }
 
+bool isValidSerializedAffixType(uint32_t rawType) {
+  if (rawType <= static_cast<uint32_t>(AffixType::PlusSkillLevelGeneric)) {
+    return true;
+  }
+  if (rawType >= static_cast<uint32_t>(AffixType::Legendary_Start) &&
+      rawType <= static_cast<uint32_t>(AffixType::Legendary_End)) {
+    return true;
+  }
+  return rawType == static_cast<uint32_t>(AffixType::Count);
+}
+
 bool decodeAffixList(const uint8_t *&ptr, const uint8_t *end,
                      std::vector<Affix> &out) {
   uint32_t count = 0;
@@ -120,7 +131,7 @@ bool decodeAffixList(const uint8_t *&ptr, const uint8_t *end,
     if (!readBytes(ptr, end, type) || !readBytes(ptr, end, a.value) ||
         !readBytes(ptr, end, tier) || !readBytes(ptr, end, isPrefix) ||
         !readBytes(ptr, end, requiredTags) || !readBytes(ptr, end, modCount) ||
-        modCount > kMaxRuntimeAffixIdListSize) {
+        modCount > kMaxRuntimeAffixIdListSize || !isValidSerializedAffixType(type)) {
       return false;
     }
     a.type = static_cast<AffixType>(type);
@@ -1409,14 +1420,18 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
       return it->second == 2;
     }
     const ItemInstance *inst = validationService.getStore().get(h);
-    if (inst == nullptr) {
+    if (inst == nullptr || inst->socketCount > inst->sockets.size()) {
       return false;
     }
-    const size_t count =
-        (std::min)(static_cast<size_t>(inst->socketCount),
-                   static_cast<size_t>(6));
-    for (size_t s = 0; s < count; ++s) {
+    const size_t count = static_cast<size_t>(inst->socketCount);
+    for (size_t s = 0; s < inst->sockets.size(); ++s) {
       const ItemHandle sockH = inst->sockets[s];
+      if (s >= count) {
+        if (sockH) {
+          return false;
+        }
+        continue;
+      }
       if (!sockH) {
         continue;
       }
@@ -1432,11 +1447,24 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
     if (!socketGraphValid) {
       return;
     }
-    const size_t declared =
-        (std::min)(static_cast<size_t>(inst.socketCount),
-                   static_cast<size_t>(6));
-    for (size_t s = 0; s < declared; ++s) {
+    if (inst.socketCount > inst.sockets.size()) {
+      LOG_ERROR("ItemPersistenceCodec: Invalid socket count {} on item {}",
+                inst.socketCount, h.index);
+      socketGraphValid = false;
+      return;
+    }
+    const size_t declared = static_cast<size_t>(inst.socketCount);
+    for (size_t s = 0; s < inst.sockets.size(); ++s) {
       const ItemHandle sockH = inst.sockets[s];
+      if (s >= declared) {
+        if (sockH) {
+          LOG_ERROR("ItemPersistenceCodec: Non-empty socket slot {} beyond declared count {} on item {}",
+                    s, declared, h.index);
+          socketGraphValid = false;
+          return;
+        }
+        continue;
+      }
       if (sockH && (!validationService.getStore().isValid(sockH) ||
                     sockH == h)) {
         LOG_ERROR("ItemPersistenceCodec: Invalid or self-referencing socket handle on item {}",
@@ -1616,16 +1644,48 @@ bool ItemPersistenceCodec::SaveFileAtomic(const std::string &targetPath,
       return false;
     }
 
-    // 3. 覆盖前将已有目标文件备份为 .bak (M6: 备份失败中止本次保存，保留已有原档)
+    // 3. 覆盖前先将旧目标暂存到旁路，并原子提交为 .bak；备份失败时目标保持原样。
+    const std::string backupPath = targetPath + ".bak";
+    const fs::path backupStagingPath(backupPath + ".tmp");
+    bool committedBackup = false;
     if (createBackup && fs::exists(target, ec)) {
-      std::string backupPath = targetPath + ".bak";
-      fs::copy_file(target, backupPath, fs::copy_options::overwrite_existing, ec);
-      if (ec) {
-        LOG_ERROR("SaveFileAtomic: Failed to create backup {}, aborting save to protect original: {}",
+      fs::remove(backupStagingPath, ec);
+      ec.clear();
+      fs::copy_file(target, backupStagingPath,
+                    fs::copy_options::overwrite_existing, ec);
+      std::error_code sourceSizeEc;
+      const auto sourceSize = fs::file_size(target, sourceSizeEc);
+      const auto stagedSize = fs::file_size(backupStagingPath, ec);
+      if (sourceSizeEc || ec || stagedSize != sourceSize) {
+        LOG_ERROR("SaveFileAtomic: Failed to stage backup {}, aborting save to protect original: {}",
                   backupPath, ec.message());
         fs::remove(temp, ec);
+        fs::remove(backupStagingPath, ec);
         return false;
       }
+#ifdef _WIN32
+      const fs::path backup(backupPath);
+      if (!MoveFileExW(backupStagingPath.c_str(), backup.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD winError = GetLastError();
+        LOG_ERROR("SaveFileAtomic: Failed to commit backup {} before replacing target "
+                  "(win32 error {}).",
+                  backupPath, winError);
+        fs::remove(temp, ec);
+        fs::remove(backupStagingPath, ec);
+        return false;
+      }
+#else
+      fs::rename(backupStagingPath, fs::path(backupPath), ec);
+      if (ec) {
+        LOG_ERROR("SaveFileAtomic: Failed to commit backup {} before replacing target: {}",
+                  backupPath, ec.message());
+        fs::remove(temp, ec);
+        fs::remove(backupStagingPath, ec);
+        return false;
+      }
+#endif
+      committedBackup = true;
     }
 
     // 4. 原子重命名覆盖目标文件；Windows 上用 MoveFileExW 原子替换，
@@ -1651,10 +1711,28 @@ bool ItemPersistenceCodec::SaveFileAtomic(const std::string &targetPath,
 #endif
     }
 
-    // 5. 校验目标文件大小
+    // 5. 校验目标文件大小；失败时用已经提交的备份恢复原档
     auto finalSize = fs::file_size(target, ec);
     if (ec || finalSize != data.size()) {
       LOG_ERROR("SaveFileAtomic: Final target file verification failed");
+      if (committedBackup) {
+        // 新目标校验失败时用备份恢复原文件，避免留下损坏的新档。
+#ifdef _WIN32
+        const fs::path backup(backupPath);
+        const BOOL restored = MoveFileExW(
+            backup.c_str(), target.c_str(),
+            MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH);
+        if (!restored) {
+          LOG_ERROR("SaveFileAtomic: Failed to restore target after verification failure (win32 error {}).",
+                    GetLastError());
+        }
+#else
+        fs::rename(fs::path(backupPath), target, ec);
+#endif
+        fs::remove(backupPath, ec);
+      } else {
+        fs::remove(target, ec);
+      }
       return false;
     }
 

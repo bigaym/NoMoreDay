@@ -311,7 +311,8 @@ TEST_CASE("[Unit] GameLoopClosure Wave2 - Heirloom Section 9 v6 codec and "
   REQUIRE(v4Granted);
   const ItemSideTableData *v4Side =
       decodedV4.getStore().getSideTable(v4Granted);
-  CHECK((v4Side == nullptr || v4Side->heirloom_active_this_run == 0));
+  REQUIRE(v4Side != nullptr);
+  CHECK(v4Side->heirloom_active_this_run == 0);
 
   // v2/v3 进一步缺少 Section 3 的状态技能与授予技能字段。
   for (uint32_t version : {2u, 3u}) {
@@ -1268,8 +1269,9 @@ TEST_CASE("[Unit] GameLoopClosure Wave2 - SharedContext vault cache rebuild "
   REQUIRE(granted != entt::null);
   CHECK_FALSE(ctx.pendingHeirloomGrant);
   CHECK(ctx.pendingHeirloomSlot == 0);
-  REQUIRE(inventory.items.size() == initialItemSlots + 1);
-  CHECK(inventory.items.back() == granted);
+  REQUIRE(inventory.items.size() == initialItemSlots);
+  CHECK(inventory.items[0] == granted);
+  CHECK(inventory.items.back() == entt::null);
   REQUIRE(targetReg.all_of<HeirloomComponent>(granted));
   const auto &grantedHeirloom = targetReg.get<HeirloomComponent>(granted);
   CHECK(grantedHeirloom.is_active_this_run);
@@ -1284,7 +1286,7 @@ TEST_CASE("[Unit] GameLoopClosure Wave2 - SharedContext vault cache rebuild "
   REQUIRE(grantedSide != nullptr);
   CHECK(grantedSide->heirloom_active_this_run == 1);
   CHECK(ConsumePendingHeirloomGrant(targetReg, ctx, inventory) == entt::null);
-  CHECK(inventory.items.size() == initialItemSlots + 1);
+  CHECK(inventory.items.size() == initialItemSlots);
 
   // 无全局档时清空宝库槽位与派生缓存。
   SaveManager emptySm;
@@ -1556,8 +1558,7 @@ TEST_CASE("[Unit] GameLoopClosure Wave2 - ECS item side data, socketed rune and 
   CHECK(weaponSide->runtime_implicits[0].value == 4.0f);
   CHECK(weaponSide->modifier_record_ids ==
         std::vector<uint32_t>({700001u, 700002u}));
-  CHECK(weaponSide->status_skill_ids ==
-        std::vector<uint32_t>({3001u, 3002u}));
+  CHECK(weaponSide->status_skill_ids == std::vector<uint32_t>({3001u}));
   CHECK(weaponSide->granted_active_skill_id == 1001u);
   REQUIRE(weaponSide->conversions.size() == 1);
   CHECK(weaponSide->conversions[0].ratio == 0.25f);
@@ -1654,5 +1655,244 @@ TEST_CASE("[Unit] GameLoopClosure Wave2 - queued global save requests persist "
   CHECK(loaded.getSlotHandle(SlotRef{ContainerKind::SharedStash, 0, 0, 1}));
 
   std::filesystem::remove_all(kTestSaveDir, ec);
+}
+
+TEST_CASE("[Unit] GameLoopClosure Wave2 - pending grant stays atomic on full "
+          "inventory or storage failure") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  ItemStorageService storage;
+  CreateItemInSlot(storage, ContainerKind::Inventory, 0, 5501, 1001, 40,
+                   Rarity::Legendary);
+  REQUIRE(storage.SealHeirloom(
+              SlotRef{ContainerKind::Inventory, 0, 0, 0},
+              MakeMeta(2, 40, Rarity::Legendary, 123456, "Atomic Grant")) ==
+          StorageError::Ok);
+
+  // ʹ�ô洢��������Ŀ������ʱ Grant ���ܳɹ���pending ������Ա�������һ����ʧ��
+  for (uint16_t i = 0; i < 40; ++i) {
+    REQUIRE(CreateItemInSlot(storage, ContainerKind::Inventory, i,
+                             5600u + i, 1001, 5, Rarity::Common));
+  }
+  entt::registry registry;
+  InventoryComponent inventory;
+  const size_t initialSlots = inventory.items.size();
+  SharedContext ctx;
+  ctx.itemStorage = &storage;
+  HeirloomVault cache = BuildHeirloomVaultView(storage);
+  ctx.heirloomVault = &cache;
+  ctx.pendingHeirloomGrant = true;
+  ctx.pendingHeirloomSlot = 0;
+
+  CHECK(ConsumePendingHeirloomGrant(registry, ctx, inventory) == entt::null);
+  CHECK(ctx.pendingHeirloomGrant);
+  CHECK(ctx.pendingHeirloomSlot == 0);
+
+  // Grant ���ڴ洢��λ״̬���⣬���� ECS ���Ѿ�û�пղ�λʱ��Keep pending��
+  REQUIRE(storage.destroyItem(
+              SlotRef{ContainerKind::Inventory, 0, 0, 0}) == StorageError::Ok);
+  REQUIRE(inventory.items.size() == initialSlots);
+  std::vector<entt::entity> dummySlots;
+  dummySlots.reserve(initialSlots);
+  for (size_t i = 0; i < initialSlots; ++i) {
+    dummySlots.push_back(registry.create());
+    inventory.items[i] = dummySlots.back();
+  }
+  CHECK(ConsumePendingHeirloomGrant(registry, ctx, inventory) == entt::null);
+  CHECK(ctx.pendingHeirloomGrant);
+  CHECK(ctx.pendingHeirloomSlot == 0);
+  CHECK_FALSE(storage.getSlotHandle(
+      SlotRef{ContainerKind::Inventory, 0, 0, 0}));
+
+  // ���ECS��λ����ɹ����ſ�����Ŀ��ζ��ͬһ�����ɱ�����Ĵ���
+  inventory.items[0] = entt::null;
+  const entt::entity granted =
+      ConsumePendingHeirloomGrant(registry, ctx, inventory);
+  REQUIRE(granted != entt::null);
+  CHECK_FALSE(ctx.pendingHeirloomGrant);
+  CHECK(ctx.pendingHeirloomSlot == 0);
+  CHECK(inventory.items[0] == granted);
+  CHECK(registry.all_of<HeirloomComponent>(granted));
+  CHECK(storage.getSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}));
+  REQUIRE(storage.getHeirloomVaultSlots()[0]);
+}
+
+TEST_CASE("[Unit] GameLoopClosure Wave2 - grant clones rune sockets and side "
+          "data with fresh persistent ids") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  ItemStorageService storage;
+  ItemStore &store = storage.getStoreMutable();
+  ItemInstance root{};
+  root.instanceId = 0xAAAABBBB00000001ULL;
+  root.baseId = 1001;
+  root.quantity = 1;
+  root.itemLevel = 40;
+  root.rarity = static_cast<uint8_t>(Rarity::Legendary);
+  const ItemHandle rootHandle = store.create(root);
+  REQUIRE(rootHandle);
+
+  ItemInstance rune{};
+  rune.instanceId = 0xCCCCDDDD00000001ULL;
+  rune.baseId = 990001;
+  rune.quantity = 1;
+  rune.itemLevel = 10;
+  rune.rarity = static_cast<uint8_t>(Rarity::Common);
+  const ItemHandle runeHandle = store.create(rune);
+  REQUIRE(runeHandle);
+
+  store.mutate(rootHandle, [&](ItemInstance &inst) {
+    inst.sockets[0] = runeHandle;
+    inst.socketCount = 1;
+  });
+  ItemSideTableData runeSide;
+  runeSide.modifier_record_ids = {710001u};
+  runeSide.status_skill_ids = {3002u};
+  runeSide.granted_active_skill_id = 1002u;
+  store.setSideTable(runeHandle, runeSide);
+  REQUIRE(storage.setSlotHandle(
+      SlotRef{ContainerKind::Inventory, 0, 0, 0}, rootHandle));
+
+  REQUIRE(storage.SealHeirloom(
+              SlotRef{ContainerKind::Inventory, 0, 0, 0},
+              MakeMeta(2, 40, Rarity::Legendary, 654321, "Rune Copy")) ==
+          StorageError::Ok);
+  uint16_t copySlot = 0xFFFF;
+  REQUIRE(storage.GrantHeirloomCopy(0, &copySlot) == StorageError::Ok);
+  const ItemHandle copyHandle = storage.getSlotHandle(
+      SlotRef{ContainerKind::Inventory, 0, 0, copySlot});
+  REQUIRE(copyHandle);
+  const ItemInstance *copy = store.get(copyHandle);
+  REQUIRE(copy != nullptr);
+  CHECK(copy->instanceId != root.instanceId);
+  REQUIRE(copy->socketCount == 1);
+  const ItemHandle copiedRuneHandle = copy->sockets[0];
+  REQUIRE(copiedRuneHandle);
+  CHECK(copiedRuneHandle != runeHandle);
+  const ItemInstance *copiedRune = store.get(copiedRuneHandle);
+  REQUIRE(copiedRune != nullptr);
+  CHECK(copiedRune->instanceId != rune.instanceId);
+  CHECK(copiedRune->instanceId != 0);
+  const ItemSideTableData *copiedRuneSide =
+      store.getSideTable(copiedRuneHandle);
+  REQUIRE(copiedRuneSide != nullptr);
+  CHECK(copiedRuneSide->modifier_record_ids == std::vector<uint32_t>{710001u});
+  CHECK(copiedRuneSide->status_skill_ids == std::vector<uint32_t>{3002u});
+  CHECK(copiedRuneSide->granted_active_skill_id == 1002u);
+
+  const ItemSideTableData *copySide = store.getSideTable(copyHandle);
+  REQUIRE(copySide != nullptr);
+  CHECK(copySide->heirloom_active_this_run == 1);
+  CHECK(copySide->has_heirloom_template_snapshot == 1);
+  CHECK(copySide->heirloom_template_snapshot.display_name == "Rune Copy");
+}
+
+TEST_CASE("[Unit] GameLoopClosure Wave2 - codec rejects invalid affix types and "
+          "malformed socket declarations without mutating target") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  ItemStorageService badAffixSource;
+  const ItemHandle badAffixHandle = CreateItemInSlot(
+      badAffixSource, ContainerKind::Inventory, 0, 9101, 1001, 10, Rarity::Rare);
+  REQUIRE(badAffixHandle);
+  ItemSideTableData badSide;
+  Affix badAffix;
+  badAffix.type = static_cast<AffixType>(9999);
+  badSide.runtime_affixes.push_back(badAffix);
+  badAffixSource.getStoreMutable().setSideTable(badAffixHandle, badSide);
+  std::stringstream badAffixOut;
+  REQUIRE(ItemPersistenceCodec::encode(badAffixSource, badAffixOut, nullptr,
+                                       ContainerDirtyFlags::All, ""));
+  const std::string badAffixBytes = badAffixOut.str();
+
+  ItemStorageService target;
+  const ItemHandle sentinel = CreateItemInSlot(
+      target, ContainerKind::Inventory, 0, 777, 1001, 1, Rarity::Common);
+  REQUIRE(sentinel);
+  std::stringstream badAffixIn(badAffixBytes);
+  CHECK_FALSE(ItemPersistenceCodec::decode(badAffixIn, target, nullptr));
+  CHECK(target.getSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}) ==
+        sentinel);
+  CHECK(target.getStore().isValid(sentinel));
+
+  // ���ɺϷ��ֽڣ��ٷֱ�д socketCount ��Խ���Լ� δ��������β���ǿ� socket��
+  ItemStorageService cleanSource;
+  REQUIRE(CreateItemInSlot(cleanSource, ContainerKind::Inventory, 0, 9201,
+                           1001, 10, Rarity::Common));
+  std::stringstream cleanOut;
+  REQUIRE(ItemPersistenceCodec::encode(cleanSource, cleanOut, nullptr,
+                                       ContainerDirtyFlags::All, ""));
+  const std::string cleanBytes = cleanOut.str();
+
+  const std::string badCountBytes = RewriteItemStoreSections(
+      cleanBytes, 6, [](uint32_t type, std::vector<uint8_t> &payload) {
+        if (type != static_cast<uint32_t>(SectionType::ItemInstances)) {
+          return;
+        }
+        REQUIRE(payload.size() >= 12 + sizeof(ItemInstance));
+        ItemInstance inst{};
+        std::memcpy(&inst, payload.data() + 12, sizeof(ItemInstance));
+        inst.socketCount = 7;
+        std::memcpy(payload.data() + 12, &inst, sizeof(ItemInstance));
+      });
+  std::stringstream badCountIn(badCountBytes);
+  CHECK_FALSE(ItemPersistenceCodec::decode(badCountIn, target, nullptr));
+  CHECK(target.getSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}) ==
+        sentinel);
+
+  const std::string hiddenSocketBytes = RewriteItemStoreSections(
+      cleanBytes, 6, [](uint32_t type, std::vector<uint8_t> &payload) {
+        if (type != static_cast<uint32_t>(SectionType::ItemInstances)) {
+          return;
+        }
+        REQUIRE(payload.size() >= 12 + sizeof(ItemInstance));
+        ItemInstance inst{};
+        std::memcpy(&inst, payload.data() + 12, sizeof(ItemInstance));
+        inst.socketCount = 0;
+        inst.sockets.fill(ItemHandle{0, 0});
+        inst.sockets[0] = ItemHandle{1, 1};
+        std::memcpy(payload.data() + 12, &inst, sizeof(ItemInstance));
+      });
+  std::stringstream hiddenSocketIn(hiddenSocketBytes);
+  CHECK_FALSE(ItemPersistenceCodec::decode(hiddenSocketIn, target, nullptr));
+  CHECK(target.getSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}) ==
+        sentinel);
+}
+
+TEST_CASE("[Unit] GameLoopClosure Wave2 - runtime sync rejects overflow and "
+          "clears stale empty storage slots") {
+  TestSetupScope scope;
+  ItemTemplateRegistry::Instance().initializeDefaults();
+
+  entt::registry registry;
+  const entt::entity player =
+      CreateSaveablePlayer(registry, "SyncGuardHero");
+  auto &inventory = registry.emplace<InventoryComponent>(player);
+  inventory.items.resize(inventory.capacity > 0 ? inventory.capacity : 40,
+                         entt::null);
+  REQUIRE(inventory.items.size() == 40);
+
+  ItemStorageService storage;
+  REQUIRE(CreateItemInSlot(storage, ContainerKind::Inventory, 0, 9301, 1001, 10,
+                           Rarity::Rare));
+  REQUIRE(CreateItemInSlot(storage, ContainerKind::Equipment, 0, 9302, 1001, 10,
+                           Rarity::Common, 1));
+
+  // ʵ�� ECS �������� 40 ��ʱͬ��������ʧ��ǰ�� storage ���ɱ��ġ�
+  const entt::entity overflow = ItemFactory::createWeapon(registry, 1, Rarity::Common);
+  inventory.items.resize(41, entt::null);
+  inventory.items[40] = overflow;
+  CHECK_FALSE(SyncRuntimeInventoryAndEquipmentToStorage(registry, storage));
+  CHECK(storage.getSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}));
+
+  // 40 �� ECS ��λ��Ϊ��ʱ��storage ���Ű��Ŀղ�λ���衰�øɾ���
+  inventory.items.resize(40, entt::null);
+  registry.emplace<EquipmentComponent>(player);
+  CHECK(SyncRuntimeInventoryAndEquipmentToStorage(registry, storage));
+  CHECK_FALSE(storage.getSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}));
+  CHECK_FALSE(storage.getSlotHandle(SlotRef{ContainerKind::Equipment, 1, 0, 0}));
 }
 

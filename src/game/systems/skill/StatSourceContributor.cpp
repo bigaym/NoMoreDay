@@ -758,26 +758,30 @@ static void ContributeAttributeStats(entt::registry &registry,
           a.type == AffixType::PlusSkillLevelGeneric ||
           a.type == AffixType::PlusAllSkills ||
           a.type == AffixType::TitanGrip;
-      Affix scaledAffix;
-      const Affix *effective = &a;
-      if (scale != 1.0f && !isSpecialAffix) {
-        scaledAffix = a;
-        scaledAffix.value = a.value * scale;
-        effective = &scaledAffix;
-      }
-      const Affix &aff = *effective;
-      if (isSpecialAffix) {
-        AffixDispatcher::Get().Dispatch(ctx, aff);
-      } else if (aff.required_tags != Tag::None) {
+      const bool applyScale = scale != 1.0f && !isSpecialAffix;
+      const float effectiveValue = applyScale ? a.value * scale : a.value;
+      if (isSpecialAffix || a.required_tags == Tag::None) {
+        if (!applyScale) {
+          AffixDispatcher::Get().Dispatch(ctx, a);
+        } else {
+          // 仅填充分发器会读取的标量字段，避免 Affix 全量拷贝触发堆分配。
+          Affix scaledAffix;
+          scaledAffix.type = a.type;
+          scaledAffix.value = effectiveValue;
+          scaledAffix.tier = a.tier;
+          scaledAffix.isPrefix = a.isPrefix;
+          scaledAffix.required_tags = a.required_tags;
+          scaledAffix.isLegendary = a.isLegendary;
+          AffixDispatcher::Get().Dispatch(ctx, scaledAffix);
+        }
+      } else {
         global_mods.stat_modifiers.push_back({
-            .value = aff.value,
-            .type = static_cast<StatType>(aff.type),
+            .value = effectiveValue,
+            .type = static_cast<StatType>(a.type),
             .mode = ModifierMode::PercentAdd,
-            .required_tags = aff.required_tags,
+            .required_tags = a.required_tags,
             .source = ModifierSource::Item
         });
-      } else {
-        AffixDispatcher::Get().Dispatch(ctx, aff);
       }
     }
   };

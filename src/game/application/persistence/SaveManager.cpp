@@ -82,6 +82,92 @@ struct GlobalSaveState {
 };
 
 namespace {
+
+bool PlaceInventoryEntity(InventoryComponent &inventory, entt::entity item) {
+  if (item == entt::null) {
+    return false;
+  }
+  if (inventory.items.size() < static_cast<size_t>(inventory.capacity)) {
+    inventory.items.resize(static_cast<size_t>(inventory.capacity), entt::null);
+  }
+  for (auto &slot : inventory.items) {
+    if (slot == entt::null) {
+      slot = item;
+      return true;
+    }
+  }
+  return false;
+}
+
+bool HasInventorySpace(const InventoryComponent &inventory) {
+  for (const entt::entity slot : inventory.items) {
+    if (slot == entt::null) {
+      return true;
+    }
+  }
+  return inventory.items.size() < static_cast<size_t>(inventory.capacity);
+}
+
+bool IsHandleBoundToAnySlot(const ItemStorageService &storage,
+                            ItemHandle handle) {
+  const auto contains = [handle](const std::vector<ItemHandle> &slots) {
+    return std::find(slots.begin(), slots.end(), handle) != slots.end();
+  };
+  if (contains(storage.getInventorySlots()) ||
+      contains(storage.getEquipmentSlots()) ||
+      contains(storage.getBagSlots()) ||
+      contains(storage.getHeirloomVaultSlots())) {
+    return true;
+  }
+  for (const auto &page : storage.getPersonalStashPages()) {
+    if (contains(page)) {
+      return true;
+    }
+  }
+  for (const auto &page : storage.getSharedStashPages()) {
+    if (contains(page)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void DestroyStorageItemSubtree(ItemStore &store, ItemHandle handle,
+                               std::unordered_set<uint32_t> &activePath,
+                               size_t depth) {
+  if (!handle || !store.isValid(handle)) {
+    return;
+  }
+  if (depth > 32 || !activePath.insert(handle.index).second) {
+    LOG_ERROR("SaveManager: Storage socket cycle/depth detected while releasing handle {}.",
+              handle.index);
+    return;
+  }
+  const ItemInstance snapshot = *store.get(handle);
+  for (const ItemHandle child : snapshot.sockets) {
+    if (child) {
+      DestroyStorageItemSubtree(store, child, activePath, depth + 1);
+    }
+  }
+  activePath.erase(handle.index);
+  store.destroy(handle);
+}
+
+// 清除槽位；若旧句柄已无任何槽位引用，则递归销毁子树，避免孤儿物品继续落盘。
+void ReleaseSlotStorageHandle(ItemStorageService &storage, const SlotRef &slot) {
+  const ItemHandle oldHandle = storage.getSlotHandle(slot);
+  if (!oldHandle) {
+    return;
+  }
+  storage.setSlotHandle(slot, ItemHandle{});
+  if (!storage.getStore().isValid(oldHandle) ||
+      IsHandleBoundToAnySlot(storage, oldHandle)) {
+    return;
+  }
+  std::unordered_set<uint32_t> activePath;
+  DestroyStorageItemSubtree(storage.getStoreMutable(), oldHandle, activePath, 0);
+}
+
 bool WriteGlobalSnapshot(const ItemStorageService &snapshot,
                          const std::string &targetPath,
                          const std::string &tempPath) {
@@ -412,20 +498,21 @@ entt::entity ConsumePendingHeirloomGrant(entt::registry &registry,
     return entt::null;
   }
   const uint16_t selectedSlot = context.pendingHeirloomSlot;
-  context.pendingHeirloomGrant = false;
-  context.pendingHeirloomSlot = 0;
-
   ItemStorageService *storage = context.itemStorage;
   if (storage == nullptr) {
     LOG_WARN("[Heirloom] Pending grant skipped: item storage missing.");
     return entt::null;
   }
-
-  uint16_t grantedInventorySlot = 0;
+  // 先确认角色 ECS 背包有空槽，避免把授予物品写进不存在的 40 槽之外。
+  if (!HasInventorySpace(inventory)) {
+    LOG_WARN("[Heirloom] Pending grant skipped: inventory has no free slot.");
+    return entt::null;
+  }
+  uint16_t grantedInventorySlot = 0xFFFF;
   const StorageError result =
       storage->GrantHeirloomCopy(selectedSlot, &grantedInventorySlot);
   entt::entity grantedEntity = entt::null;
-  if (result == StorageError::Ok) {
+  if (result == StorageError::Ok && grantedInventorySlot != 0xFFFF) {
     const auto &inventorySlots = storage->getInventorySlots();
     if (grantedInventorySlot < inventorySlots.size()) {
       grantedEntity = ProjectStoredItemToEcs(
@@ -434,17 +521,41 @@ entt::entity ConsumePendingHeirloomGrant(entt::registry &registry,
         registry.emplace_or_replace<IDComponent>(
             grantedEntity, Utils::UUID::generate());
         registry.emplace<PersistentTag>(grantedEntity);
-        inventory.items.push_back(grantedEntity);
+        if (!PlaceInventoryEntity(inventory, grantedEntity)) {
+          LOG_WARN("[Heirloom] Failed to place granted entity into inventory; "
+                   "restoring pending grant and releasing storage slot {}.",
+                   selectedSlot);
+          if (registry.valid(grantedEntity)) {
+            registry.destroy(grantedEntity);
+          }
+          ReleaseSlotStorageHandle(
+              *storage,
+              SlotRef{ContainerKind::Inventory, 0, 0, grantedInventorySlot});
+          grantedEntity = entt::null;
+        }
       } else {
-        LOG_WARN("[Heirloom] Failed to project granted slot {} to ECS.",
-                 selectedSlot);
+        LOG_WARN("[Heirloom] Failed to project granted slot {} to ECS; "
+                 "restoring pending grant.", selectedSlot);
+        ReleaseSlotStorageHandle(
+            *storage,
+            SlotRef{ContainerKind::Inventory, 0, 0, grantedInventorySlot});
       }
+    } else {
+      LOG_WARN("[Heirloom] Grant slot {} is outside inventory capacity; "
+               "restoring pending grant.", grantedInventorySlot);
+      ReleaseSlotStorageHandle(
+          *storage,
+          SlotRef{ContainerKind::Inventory, 0, 0, grantedInventorySlot});
     }
   } else {
     LOG_WARN("[Heirloom] Failed to grant selected slot {} (error={}).",
              selectedSlot, static_cast<int>(result));
   }
 
+  if (grantedEntity != entt::null) {
+    context.pendingHeirloomGrant = false;
+    context.pendingHeirloomSlot = 0;
+  }
   if (context.heirloomVault != nullptr) {
     *context.heirloomVault = BuildHeirloomVaultView(*storage);
   }
@@ -854,21 +965,6 @@ void SyncEquippedStatusSkillIdsToStorage(entt::registry &registry,
       std::vector<uint32_t> grantedIds;
       CollectGrantedActiveSkillIdsFromAffixes(item->implicits, grantedIds);
       CollectGrantedActiveSkillIdsFromAffixes(item->affixes, grantedIds);
-      for (const entt::entity runeEntity : item->sockets) {
-        if (runeEntity == entt::null) {
-          continue;
-        }
-        const RuneComponent *rune = registry.try_get<RuneComponent>(runeEntity);
-        if (rune == nullptr) {
-          continue;
-        }
-        CollectStatusSkillIdsFromAffixes(rune->weaponEffects, statusIds);
-        CollectStatusSkillIdsFromAffixes(rune->jewelryEffects, statusIds);
-        CollectStatusSkillIdsFromAffixes(rune->armorEffects, statusIds);
-        CollectGrantedActiveSkillIdsFromAffixes(rune->weaponEffects, grantedIds);
-        CollectGrantedActiveSkillIdsFromAffixes(rune->jewelryEffects, grantedIds);
-        CollectGrantedActiveSkillIdsFromAffixes(rune->armorEffects, grantedIds);
-      }
       const HeirloomComponent *heirloom =
           registry.try_get<HeirloomComponent>(itemEntity);
       const uint8_t activeFlag =
@@ -1086,15 +1182,9 @@ ItemInstance BuildRuntimeItemInstance(const ItemComponent &item) {
 }
 
 uint64_t ResolveEcsPersistentInstanceId(ItemComponent &item,
-                                        entt::entity entity) {
+                                        ItemStorageService &storage) {
   if (item.persistentInstanceId == 0) {
-    if (item.id != 0) {
-      item.persistentInstanceId = static_cast<uint64_t>(item.id);
-    } else {
-      item.persistentInstanceId =
-          0x8000000000000000ULL |
-          (static_cast<uint64_t>(entity) & 0x7FFFFFFFULL);
-    }
+    item.persistentInstanceId = storage.allocatePersistentInstanceId();
   }
   return item.persistentInstanceId;
 }
@@ -1158,21 +1248,7 @@ ItemSideTableData BuildEcsSideTableSnapshot(
                     side.modifier_record_ids.end()),
         side.modifier_record_ids.end());
   }
-  for (const entt::entity runeEntity : item.sockets) {
-    if (runeEntity == entt::null || !registry.valid(runeEntity)) {
-      continue;
-    }
-    const auto *rune = registry.try_get<RuneComponent>(runeEntity);
-    if (rune == nullptr) {
-      continue;
-    }
-    CollectStatusSkillIdsFromAffixes(rune->weaponEffects, statusIds);
-    CollectStatusSkillIdsFromAffixes(rune->jewelryEffects, statusIds);
-    CollectStatusSkillIdsFromAffixes(rune->armorEffects, statusIds);
-    CollectGrantedActiveSkillIdsFromAffixes(rune->weaponEffects, grantedIds);
-    CollectGrantedActiveSkillIdsFromAffixes(rune->jewelryEffects, grantedIds);
-    CollectGrantedActiveSkillIdsFromAffixes(rune->armorEffects, grantedIds);
-  }
+  // 每个子符文各自持久化侧表；父装备侧表只保存父自身词缀与符文自身能力，避免重复聚合。
   side.status_skill_ids =
       NormalizeStatusSkillIds(std::move(statusIds), "SaveManager.EcsSync");
   if (IsAuxActiveSkillId(item.granted_active_skill_id)) {
@@ -1248,7 +1324,7 @@ bool SyncEcsItemTreeToStorageInternal(entt::registry &registry,
   if (item == nullptr) {
     return false;
   }
-  const uint64_t instanceId = ResolveEcsPersistentInstanceId(*item, itemEntity);
+  const uint64_t instanceId = ResolveEcsPersistentInstanceId(*item, storage);
 
   std::array<ItemHandle, 6> childHandles{};
   size_t childCount = 0;
@@ -1312,13 +1388,27 @@ bool SyncRuntimeInventoryAndEquipmentToStorageImpl(
 
   std::unordered_set<uint32_t> activePath;
   // 背包槽位完全以 ECS 投影为准；空槽位必须显式清掉旧 storage handle。
-  for (size_t i = 0; i < inventory.items.size(); ++i) {
+  const size_t inventoryCapacity = storage.getInventorySlots().size();
+  for (size_t i = inventoryCapacity; i < inventory.items.size(); ++i) {
+    const entt::entity extra = inventory.items[i];
+    if (extra != entt::null && registry.valid(extra) &&
+        registry.try_get<ItemComponent>(extra) != nullptr) {
+      LOG_ERROR("SaveManager: ECS inventory item at slot {} exceeds storage "
+                "capacity {}.",
+                i, inventoryCapacity);
+      return false;
+    }
+  }
+  for (size_t i = 0; i < inventoryCapacity; ++i) {
     const SlotRef invRef{ContainerKind::Inventory, 0, 0,
                          static_cast<uint16_t>(i)};
-    const entt::entity itemEntity = inventory.items[i];
+    const entt::entity itemEntity =
+        i < inventory.items.size() ? inventory.items[i] : entt::null;
     if (itemEntity == entt::null || !registry.valid(itemEntity) ||
         registry.try_get<ItemComponent>(itemEntity) == nullptr) {
-      storage.setSlotHandle(invRef, ItemHandle{});
+      if (storage.getSlotHandle(invRef)) {
+        ReleaseSlotStorageHandle(storage, invRef);
+      }
       continue;
     }
     ItemHandle handle{};
@@ -1326,8 +1416,15 @@ bool SyncRuntimeInventoryAndEquipmentToStorageImpl(
                                           activePath, 0)) {
       return false;
     }
+    const ItemHandle oldHandle = storage.getSlotHandle(invRef);
+    if (oldHandle && oldHandle != handle) {
+      ReleaseSlotStorageHandle(storage, invRef);
+    }
     ClearSlotReferencesForHandle(storage, handle, invRef);
-    storage.setSlotHandle(invRef, handle);
+    if (!storage.setSlotHandle(invRef, handle)) {
+      LOG_ERROR("SaveManager: Failed to set inventory slot {} handle.", i);
+      return false;
+    }
   }
 
   if (equipment == nullptr) {
@@ -1337,10 +1434,14 @@ bool SyncRuntimeInventoryAndEquipmentToStorageImpl(
        slot < equipment->slots.size() &&
        slot < static_cast<size_t>(EquipmentSlot::Ring);
        ++slot) {
+    const SlotRef eqRef{ContainerKind::Equipment,
+                        static_cast<uint8_t>(slot), 0, 0};
     const entt::entity itemEntity = equipment->slots[slot];
-    // 装备空槽位保留 storage 预置槽位，兼容仅存储轨预置的夹具与读档测试。
     if (itemEntity == entt::null || !registry.valid(itemEntity) ||
         registry.try_get<ItemComponent>(itemEntity) == nullptr) {
+      if (storage.getSlotHandle(eqRef)) {
+        ReleaseSlotStorageHandle(storage, eqRef);
+      }
       continue;
     }
     ItemHandle handle{};
@@ -1348,10 +1449,15 @@ bool SyncRuntimeInventoryAndEquipmentToStorageImpl(
                                           activePath, 0)) {
       return false;
     }
-    const SlotRef eqRef{ContainerKind::Equipment,
-                        static_cast<uint8_t>(slot), 0, 0};
+    const ItemHandle oldHandle = storage.getSlotHandle(eqRef);
+    if (oldHandle && oldHandle != handle) {
+      ReleaseSlotStorageHandle(storage, eqRef);
+    }
     ClearSlotReferencesForHandle(storage, handle, eqRef);
-    storage.setSlotHandle(eqRef, handle);
+    if (!storage.setSlotHandle(eqRef, handle)) {
+      LOG_ERROR("SaveManager: Failed to set equipment slot {} handle.", slot);
+      return false;
+    }
   }
   return true;
 }

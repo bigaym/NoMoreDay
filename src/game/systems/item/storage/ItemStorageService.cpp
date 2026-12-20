@@ -81,6 +81,26 @@ uint64_t ItemStorageService::generateInstanceId() noexcept {
   return static_cast<uint64_t>(micros) + (m_nextInstanceId++);
 }
 
+uint64_t ItemStorageService::allocatePersistentInstanceId() {
+  for (int attempt = 0; attempt < 256; ++attempt) {
+    const uint64_t candidate = generateInstanceId();
+    if (candidate == 0) {
+      continue;
+    }
+    bool exists = false;
+    m_store.visit([&exists, candidate](ItemHandle, const ItemInstance &inst) {
+      if (inst.instanceId == candidate) {
+        exists = true;
+      }
+    });
+    if (!exists) {
+      return candidate;
+    }
+  }
+  // 极端冲突下继续推进单调计数，保证返回非零且不重复的 ID。
+  return generateInstanceId();
+}
+
 ItemHandle *ItemStorageService::getSlotPointer(const SlotRef &slot) {
   switch (slot.kind) {
   case ContainerKind::Inventory:
@@ -1016,6 +1036,11 @@ StorageError ItemStorageService::GrantHeirloomCopy(
     LOG_ERROR("[ItemStorage] GrantHeirloomCopy rejected: vault original is marked active.");
     return StorageError::TypeMismatch;
   }
+  // 克隆过程中 m_store.create 可能导致底层存储扩容，提前缓存标量，避免 source 悬空。
+  const uint32_t sourceBaseId = source->baseId;
+  const uint32_t sourceItemLevel = source->itemLevel;
+  const uint8_t sourceRarity = source->rarity;
+
   uint16_t freeSlot = static_cast<uint16_t>(m_inventorySlots.size());
   for (size_t i = 0; i < m_inventorySlots.size(); ++i) {
     if (!m_inventorySlots[i]) {
@@ -1044,13 +1069,15 @@ StorageError ItemStorageService::GrantHeirloomCopy(
       activePath.erase(srcHandle.index);
       return ItemHandle{};
     }
+    // 先完整快照原件（含 sockets），后续 create 可能让 srcInst 失效。
     ItemInstance proto = *srcInst;
     ItemSideTableData sourceSide;
     const bool hasSourceSide = m_store.getSideTable(srcHandle) != nullptr;
     if (hasSourceSide) {
       sourceSide = *m_store.getSideTable(srcHandle);
     }
-    proto.instanceId = generateInstanceId();
+    const std::array<ItemHandle, 6> sourceSockets = proto.sockets;
+    proto.instanceId = allocatePersistentInstanceId();
     proto.sockets.fill(ItemHandle{0, 0});
     proto.socketCount = 0;
     const ItemHandle newHandle = m_store.create(proto);
@@ -1062,11 +1089,11 @@ StorageError ItemStorageService::GrantHeirloomCopy(
     if (hasSourceSide) {
       m_store.setSideTable(newHandle, sourceSide);
     }
-    for (size_t i = 0; i < proto.sockets.size(); ++i) {
-      if (!proto.sockets[i]) {
+    for (size_t i = 0; i < sourceSockets.size(); ++i) {
+      if (!sourceSockets[i]) {
         continue;
       }
-      const ItemHandle child = cloneSubtree(proto.sockets[i], depth + 1);
+      const ItemHandle child = cloneSubtree(sourceSockets[i], depth + 1);
       if (!child) {
         activePath.erase(srcHandle.index);
         return ItemHandle{};
@@ -1100,21 +1127,21 @@ StorageError ItemStorageService::GrantHeirloomCopy(
   }
   if (templateMeta.original_level_requirement == 0) {
     templateMeta.original_level_requirement =
-        static_cast<uint8_t>(std::min<uint32_t>(source->itemLevel, 255));
+        static_cast<uint8_t>(std::min<uint32_t>(sourceItemLevel, 255));
   }
   if (templateMeta.original_rarity == 0) {
-    templateMeta.original_rarity = source->rarity;
+    templateMeta.original_rarity = sourceRarity;
   }
   if (templateMeta.display_name.empty()) {
     if (const ItemTemplate *tpl =
-            ItemTemplateRegistry::Instance().find(source->baseId)) {
+            ItemTemplateRegistry::Instance().find(sourceBaseId)) {
       templateMeta.display_name = tpl->name;
     }
   }
   if (templateMeta.tier == 0) {
-    if (source->rarity >= static_cast<uint8_t>(Rarity::Mythic)) {
+    if (sourceRarity >= static_cast<uint8_t>(Rarity::Mythic)) {
       templateMeta.tier = 3;
-    } else if (source->rarity >= static_cast<uint8_t>(Rarity::Legendary)) {
+    } else if (sourceRarity >= static_cast<uint8_t>(Rarity::Legendary)) {
       templateMeta.tier = 2;
     } else {
       templateMeta.tier = 1;

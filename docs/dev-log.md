@@ -173,12 +173,30 @@ R2 清理（死代码/兼容回退）：
 - 主要修复：
   - 数据与持久化：`ItemStore` 文件版本升至 v6（Section 9 沿用 v5 模板元数据布局，Section 3 增加角色侧完整传家宝模板快照与 64 位 `persistentInstanceId`）；移除模板首匹配启发式；递归同步 ECS sockets/符文/side table 并校验环/深度；修复符文自身 `RuneComponent` 效果侧表写入；`SaveFileAtomic` Windows 使用原子替换且在成功后清除损坏保护；`loadGlobal`/`loadCharacter` 失败保持活体不改写并禁止自动回写；`RemoveHeirloom` 深层销毁；激活副本在全部非背包/装备容器与 `autoDeposit` 被拒绝。
   - 交互与生命周期：祭坛封存统一校验并保留完整字段/sockets；NEW GAME 清空角色私有 storage 容器；CONTINUE 读档失败停留主菜单并告警；宝库全局保存改为异步提交 + 安全点 flush + 有限重试；滚轮/键盘更新行矩形并自动滚入可视区；`Game::run` 独立推进 Toast 计时；统一 UTF-8 安全截断与中文显示尺度；清理未用 include/字体/字面量成就 ID。
-  - 测试与文档：`GameLoopClosureWave2Tests.cpp` 现有 12 个用例，新增满容量 20 条宝库/背包末尾封存、真实 `CombatEventDispatcher` 成就/Toast、完整模板快照升级与移除原件读档、64 位 ID 碰撞、畸形数据 fail-closed、ECS 符文/socket 往返与并发保存等覆盖；性能测试补相对 W1-T0 基线（mean ≤ +10%、P99 ≤ +15%）与真实热路径零分配断言；计划、审查报告与 dev-log 同步。
+  - 测试与文档：`GameLoopClosureWave2Tests.cpp` 现有 16 个用例，新增满容量 20 条宝库/背包末尾封存、真实 `CombatEventDispatcher` 成就/Toast、完整模板快照升级与移除原件读档、64 位 ID 碰撞、畸形数据 fail-closed、ECS 符文/socket 往返与并发保存等覆盖；性能测试补相对 W1-T0 基线（mean ≤ +10%、P99 ≤ +15%）与真实热路径零分配断言；计划、审查报告与 dev-log 同步。
 - 最终验证证据（`build-ninja`，`RelWithDebInfo`）：
-  - `cmd /c build.bat unit` EXIT=0；`bin\NoMoreDayTests_Unit.exe "--test-case=[Unit] GameLoopClosure Wave2*"`：12 cases / 688 assertions 通过。
+  - `cmd /c build.bat unit` EXIT=0；`bin\NoMoreDayTests_Unit.exe "--test-case=[Unit] GameLoopClosure Wave2*"`：16 cases / 815 assertions 通过。
   - `ctest --test-dir build-ninja -C RelWithDebInfo -R "^nmd\.tests\.closure\." --output-on-failure`：2/2 通过（Unit 1.73s / Performance 0.49s）。
   - `ctest --test-dir build-ninja -C RelWithDebInfo -LE performance -E "SkillFrameworkV2Benchmark.Perf|nmd.tests.gpu.hardware" --output-on-failure`：72/72 通过（139.54s）。
   - `python scripts/run_prechecks.py --build-dir build-ninja --force` EXIT=0。
   - 性能复测：closure.Performance 3/3 通过；200 敌人/3600 帧相对基线 `mean_ratio=0.219863`、`p99_ratio=0.280112`（阈值 1.10/1.15），绝对 `mean_ms=0.00877553 p95_ms=0.0144 p99_ms=0.0200`，真实事件/Toast/Stats 热路径零堆分配。
 - 范围与残余风险：`settings.json` 为运行期自动更新的 benchmarkScore/updatedAtUtc，已回退不随提交；无头环境未做真实窗口 GUI 交互烟测，渲染/输入手感留作实机复核；`SkillFrameworkV2Benchmark.Perf` 与 `nmd.tests.gpu.hardware` 作为既有环境相关项排除（分别受基准噪声与缺少 FixtureRenderDriver 影响）。
 - 提交：本轮修复与文档已收口，按用户指令准备提交。
+
+### Wave 2 提交后代码复核修复与核验（2026-12-20）
+
+- 背景：提交 `c18e40e7` 后继续复核，发现若干需要补强的边界：新局/传家宝发放直接尾插背包可超过 40 槽；ECS 背包/装备空槽同步会遗留旧 storage handle、重分配物品时可能留下孤儿实例；`GrantHeirloomCopy` 在克隆期间 `ItemStore` 扩容会使 `source` 指针失效，且子符文克隆失败后的清理依赖残缺 handle；codec 未拒绝越界 `socketCount`/非法 `AffixType`，`SaveFileAtomic` 备份失败前可能已覆盖目标；激活传家宝属性缩放仍在热路径构造完整 `Affix`。
+- 已修复：
+  - `SaveManager`：新局初始物品与一次性传家宝发放按背包空槽定位（不越过容量）；背包/装备同步校验 ECS 物品数量不超过 storage 槽位，空槽通过递归销毁释放旧 handle 并显式清空，重分配物品时释放旧实例，阻止未绑定槽位的孤儿句柄落盘；只有 ECS 投影和背包放置全部成功后才清除 `pendingHeirloomGrant`；`ResolveEcsPersistentInstanceId` 通过 `allocatePersistentInstanceId` 保证 64 位实例 ID 不碰撞；每个符文自身能力写入自身 side table，父装备不再聚合子符文 status/granted。
+  - `ItemStorageService`：`GrantHeirloomCopy` 在创建前缓存源物品标量与 socket 快照并向 `ItemStore` 分配唯一 64 位实例 ID；深克隆失败时按已创建子树递归清理。
+  - `ItemPersistenceCodec`：拒绝 `socketCount > 6`、声明数量外的非空 socket 与未列入白名单的 `AffixType`；`SaveFileAtomic` 先暂存并原子提交 `.bak`，提交失败保持原目标不变，最终目标大小校验失败时用备份恢复。
+  - `GameplayState_Init`：初始红/蓝药水与测试物品按容量内空槽放置，溢出时销毁并记录错误，不再尾插越过 40 槽。
+  - `StatSourceContributor`：属性缩放只为 `AffixDispatcher` 需要的标量字段构造临时 `Affix`，避免复制 vector 成员造成热路径堆分配。
+- 测试补强：`GameLoopClosureWave2Tests.cpp` 增至 16 个用例（815 assertions），新增满背包 pending grant 原子回退、符文字节点深克隆与 side table 往返、非法词缀类型拒绝、ECS/storage 溢出与空槽释放覆盖；`ItemPersistenceCodecTests.cpp` 新增 `SaveFileAtomic` 备份提交失败注入（1 case / 18 assertions 通过）。
+- 最终验证（`build-ninja`，`RelWithDebInfo`）：
+  - `cmd /c "call build.bat all > build_all_final.log 2>&1"` EXIT=0。
+  - `python scripts/run_prechecks.py --build-dir build-ninja --force` EXIT=0。
+  - `ctest --test-dir build-ninja -C RelWithDebInfo -R nmd.tests.closure --output-on-failure`：2/2 通过（Unit 1.81s、Performance 0.51s）。
+  - `ctest --test-dir build-ninja -C RelWithDebInfo -LE performance -E "SkillFrameworkV2Benchmark.Perf|nmd.tests.gpu.hardware" --output-on-failure`：72/72 通过（145.94s）。
+  - `bin\NoMoreDayTests_Unit.exe "--test-case=*GameLoopClosure Wave2*"`：16/16 通过；SaveFileAtomic 注入用例 1/1 通过。
+- 残余风险：与上一轮相同，无头环境未做真实窗口 GUI 实机烟测；`SkillFrameworkV2Benchmark.Perf` 与 `nmd.tests.gpu.hardware` 仍为既有环境/基准噪声相关排除项。

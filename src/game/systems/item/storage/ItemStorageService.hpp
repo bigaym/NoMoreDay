@@ -138,6 +138,8 @@ public:
   void setNextInstanceId(uint64_t nextId) noexcept {
     m_nextInstanceId = nextId;
   }
+  /// 分配在当前存储中未被占用的完整 64 位实例 ID，供运行时新建 ECS 物品与传家宝副本使用。
+  [[nodiscard]] uint64_t allocatePersistentInstanceId();
 
   // --- 仓库分页管理与元数据 ---
   [[nodiscard]] uint16_t getUnlockedPages(ContainerKind kind) const noexcept;

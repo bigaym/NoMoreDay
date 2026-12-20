@@ -8,6 +8,27 @@
 
 namespace NoMoreDay {
 
+namespace {
+
+// 将实体写入背包首个空槽，保持槽位数组容量语义，避免尾插越过 40 槽后读档丢失。
+bool PlaceInventoryEntity(InventoryComponent &inventory, entt::entity item) {
+  if (item == entt::null) {
+    return false;
+  }
+  if (inventory.items.size() < static_cast<size_t>(inventory.capacity)) {
+    inventory.items.resize(static_cast<size_t>(inventory.capacity), entt::null);
+  }
+  for (auto &slot : inventory.items) {
+    if (slot == entt::null) {
+      slot = item;
+      return true;
+    }
+  }
+  return false;
+}
+
+} // namespace
+
 void GameplayState::InitializeEntities() {
   auto &registry = *m_context->registry;
   auto &resourceManager = *m_context->resources;
@@ -147,18 +168,27 @@ void GameplayState::InitializeEntities() {
   auto redPot = ItemFactory::createPotion(registry, 0, 10);
   registry.emplace_or_replace<IDComponent>(redPot, Utils::UUID::generate());
   registry.emplace<PersistentTag>(redPot); // Persist across scene transitions
-  inv.items.push_back(redPot);
+  if (!PlaceInventoryEntity(inv, redPot)) {
+    LOG_ERROR("GameplayState::InitializeEntities: failed to place initial red potion in inventory.");
+    registry.destroy(redPot);
+  }
   auto bluePot = ItemFactory::createPotion(registry, 1, 10);
   registry.emplace_or_replace<IDComponent>(bluePot, Utils::UUID::generate());
   registry.emplace<PersistentTag>(bluePot); // Persist across scene transitions
-  inv.items.push_back(bluePot);
+  if (!PlaceInventoryEntity(inv, bluePot)) {
+    LOG_ERROR("GameplayState::InitializeEntities: failed to place initial blue potion in inventory.");
+    registry.destroy(bluePot);
+  }
 
   // --- Legendary Merging Test Items ---
   // 1. Catalyst
   auto core = ItemFactory::createMaterial(registry, 10001, 5);
   registry.emplace_or_replace<IDComponent>(core, Utils::UUID::generate());
   registry.emplace<PersistentTag>(core);
-  inv.items.push_back(core);
+  if (!PlaceInventoryEntity(inv, core)) {
+    LOG_ERROR("GameplayState::InitializeEntities: failed to place initial catalyst in inventory.");
+    registry.destroy(core);
+  }
 
   // 2. Base Item (Unique/Mythic with LP)
   auto baseFunc = ItemFactory::createWeapon(registry, 10, Rarity::Mythic);
@@ -167,7 +197,10 @@ void GameplayState::InitializeEntities() {
   baseItem.name = "Blade of Testing (LP2)";
   registry.emplace_or_replace<IDComponent>(baseFunc, Utils::UUID::generate());
   registry.emplace<PersistentTag>(baseFunc);
-  inv.items.push_back(baseFunc);
+  if (!PlaceInventoryEntity(inv, baseFunc)) {
+    LOG_ERROR("GameplayState::InitializeEntities: failed to place initial base weapon in inventory.");
+    registry.destroy(baseFunc);
+  }
 
   // 3. Fodder Item (Exalted with 4 T6/T7)
   auto fodderFunc = ItemFactory::createWeapon(
@@ -186,7 +219,10 @@ void GameplayState::InitializeEntities() {
   }
   registry.emplace_or_replace<IDComponent>(fodderFunc, Utils::UUID::generate());
   registry.emplace<PersistentTag>(fodderFunc);
-  inv.items.push_back(fodderFunc);
+  if (!PlaceInventoryEntity(inv, fodderFunc)) {
+    LOG_ERROR("GameplayState::InitializeEntities: failed to place initial fodder weapon in inventory.");
+    registry.destroy(fodderFunc);
+  }
 
   // 新局传家宝发放：从宝库槽位复制激活副本到背包，保留宝库原件。
   if (m_context != nullptr && m_context->pendingHeirloomGrant) {

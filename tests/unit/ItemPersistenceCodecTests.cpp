@@ -1109,6 +1109,23 @@ TEST_CASE("[Unit] ItemPersistenceCodec - SaveFileAtomic") {
   CHECK(fs::exists(backupPath));
   CHECK(fs::file_size(backupPath) == data1.size());
 
+  // 3. 备份提交失败：旧 .bak 被目录占用时保留原目标并拒绝覆盖
+  fs::remove(backupPath, ec);
+  REQUIRE(fs::create_directories(backupPath, ec));
+  const std::vector<uint8_t> data3 = {'N', 'M', 'D', 'S', 0x11, 0x12, 0x13, 0x14, 0x15};
+  CHECK_FALSE(ItemPersistenceCodec::SaveFileAtomic(targetPath, tempPath, data3, true));
+  CHECK(fs::exists(targetPath));
+  CHECK(fs::file_size(targetPath) == data2.size());
+  CHECK_FALSE(fs::exists(tempPath));
+  CHECK_FALSE(fs::exists(backupPath + ".tmp"));
+
+  // 4. 清除故障后成功覆盖，.bak 应保存覆盖前原目标内容
+  fs::remove_all(backupPath, ec);
+  CHECK(ItemPersistenceCodec::SaveFileAtomic(targetPath, tempPath, data3, true) == true);
+  CHECK(fs::file_size(targetPath) == data3.size());
+  CHECK(fs::exists(backupPath));
+  CHECK(fs::file_size(backupPath) == data2.size());
+
   // 清理测试产物
   fs::remove_all(testDir, ec);
 }
