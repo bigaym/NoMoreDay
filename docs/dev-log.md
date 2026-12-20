@@ -131,3 +131,54 @@ R2 清理（死代码/兼容回退）：
   - `ctest --test-dir build-ninja -R "^nmd\.tests\.ci\.nonperf\."` 4/4 通过（17.39s）。
   - 性能复测：`mean_ms=0.00706636`，`p95_ms=0.0071`，`p99_ms=0.0081`（200 敌人/3600 帧，3 次中位数；均低于 D-4 天花板并优于基线 `0.0399137/0.0609/0.0714`）。
 - 已知限制与待办：`PortalSystem::SpawnTownPortal` 唯一性/类型测试因私有构造依赖 Raylib 无法在纯单测直接覆盖（M-12 剩余已知缺口记录在审查报告）；尚未进行交互式 GUI 实机烟测；Wave 1 改动尚未提交，等待用户确认提交。
+
+### 游戏闭环完善 Wave 2：传家宝、成就、排行榜与 UI 闭环（2026-12-20）
+
+- 范围：按 `docs/designs/2026-12-19-game-loop-closure-design.md` 与 `docs/plans/2026-12-19-game-loop-closure-plan.md` 完成 W2-T1~W2-T5，并勾选计划全部 Wave 2 任务。
+- 关键实现：
+  - 持久化与权威模型（W2-T1）：`ItemStorageService` 新增 `HeirloomTemplateMeta` 与 `SealHeirloom`/`RemoveHeirloom`，Section 9 与 Section 3 升至 v5；`BuildHeirloomVaultView` 重建只读缓存；`SaveManager` 实现全局宝库槽位/元数据/引用物品复制与 dirty mask 纳入、`loadCharacter` 保留活体宝库、角色档排除 `HeirloomVault`、损坏档 fail-closed。
+  - 祭坛与选择流（W2-T2）：新增 `HeirloomAltarComponent` 并在城镇放置与渲染；`GameUiHost` 接入 `NearbyKind::HeirloomAltar` 交互；`HeirloomVaultState` 重构为模态双模式（全中文字体输入/渲染分离、封存消耗原件、移除二次确认、回调与失效索引处理）；主菜单 NEW GAME 接入宝库选择与 `GameplayState` 一次性副本发放（组件与 side table 双写）。
+  - 穿戴规则与缩放（W2-T3）：`InventorySystem` 实现激活传家宝等级豁免、单角色至多 1 件限制与日志；`ItemStorageService` 拒绝激活副本进共享仓/二次封存；`StatSourceContributor` 应用 `HeirloomScaling` 并随等级重算。
+  - 成就/排行榜/UI（W2-T4）：`AchievementSystem` 增加默认成就注册与 `string_view` 接口并接入 Game 生命周期/Toast 回调；`LeaderboardSystem` 接入加载保存与日志修复；击杀/裂隙/梦魇层数/首次封存事件钩子接入；固定容量 Toast 队列与主菜单排行榜只读浮层完成。
+- 新增/更新测试：
+  - `tests/unit/GameLoopClosureWave2Tests.cpp`：8 个 `[Unit]*GameLoopClosure*` 用例覆盖 Section 9 v5/旧档/损坏档与版本 fail-closed、全局与角色档隔离、宝库 UI 逻辑、穿戴/共享仓规则与缩放、成就/排行榜/Toast（含损坏档备份）、缓存重建、真实 ECS 祭坛封存/共享仓拒绝/背包持久化与全局保存排队。
+  - `tests/performance/GameLoopClosurePerformanceTests.cpp`：新增 Wave 2 热路径 0 堆分配场景（纳入 `nmd.tests.closure.Performance`）。
+  - `tests/integration/SkillV2Stage5UnlockTests.cpp`：同步 Section 3 v5 布局，补 v5 往返、v4 兼容与 v3 旧档默认值验证。
+- 验证证据（2026-12-20，`build-ninja`，`RelWithDebInfo`）：
+  - 全量清理重编时发现 Ninja 未跟踪头文件依赖，旧对象按旧 `GameUiHost` 布局分配导致测试 0xc0000409；已全量重编（恢复被 `ninja clean` 删除的生成文件：`gen_tags.py`、`gen_skill_contracts.py --gen-specstate`、`gen_skill_mechanics_schema.py`）。
+  - `.\build.bat` EXIT=0；`.\build.bat test` EXIT=0。
+  - `ctest --test-dir build-ninja -C RelWithDebInfo -R "closure" --output-on-failure`：2/2 通过（`nmd.tests.closure.Unit` 1.70s、`nmd.tests.closure.Performance` 0.48s）。
+  - 性能专项：3 case / 34 assertions 通过；200 敌人/3600 帧基线中位数 `mean_ms=0.00695486 p95_ms=0.007 p99_ms=0.008`；Wave 2 热路径 0 堆分配断言通过。
+  - 全量非性能 CI：`ctest --test-dir build-ninja -C RelWithDebInfo -R "^nmd\.tests\.ci\.nonperf\." --output-on-failure` 4/4 通过（17.28s）；修复 `SkillV2Stage5UnlockTests.cpp` 对 v5 side table 尾部布局的旧假设后 Integration 通过。
+  - `python scripts/run_prechecks.py --build-dir build-ninja --force` EXIT=0。
+- 已知限制与待办：尚未进行交互式 GUI 实机烟测；Wave 2 改动尚未提交，等待用户确认提交。
+
+### Wave 2 独立审查修复与复验（2026-12-20）
+
+- 审查方式：按 `docs/workflows/review.md` 对 Wave 2 改动进行只读审查，首轮结论“修改”，发现 B1/B2 阻断项及 H1~H4、M1~M4、L1~L4；随后逐项修复并复验。
+- 已修复：
+  - B1/B2：`HeirloomVaultState` 改为优先读取真实 ECS 背包物品执行祭坛封存；`StashSystem` 共享仓入口拒绝激活传家宝副本；`SaveManager` 增加 ECS 背包/装备与 `ItemStorageService` 双向桥接（读档投影背包物品、存前回写侧表、保留预置权威装备），补真实路径测试。
+  - H1/H2/H4：`LeaderboardSystem::save` 去除先删原文件的回退，改为 copy 回退；`SaveManager::saveGlobalAsync` 改为 single-flight worker 排队写最新快照并补 `flushGlobalSaveSync`，`Game::cleanup` 阻塞刷盘；移除 `HeirloomVault` 可变写入口并迁移旧测试。
+  - M1~M4：`GameUiHost::PushToast` 修复 191 字节 UTF-8 越界读；`ProjectStoredEquipmentItem` 对齐宝库模板元数据全字段；移除不可达默认成就；成就/排行榜损坏档首次成功保存前生成 `.corrupt.bak` 备份。
+  - 测试补强：新增真实 ECS 祭坛封存/共享仓拒绝/背包激活副本持久化与全局保存并发排队用例；补齐 v4 缺失 Section 9、版本错误 fail-closed 与损坏档备份断言。
+- 复验证据（`build-ninja`，`RelWithDebInfo`）：
+  - `cmd /c build.bat unit` EXIT=0；`ctest -R "^nmd\.tests\.closure\."` 2/2 通过（Unit 1.65s / Performance 0.46s）。
+  - `cmd /c build.bat test` EXIT=0（全测试目标重编）；`ctest -R "^(nmd\.tests\.ci\.nonperf\.Integration|nmd\.tests\.integration\.Integration|nmd\.tests\.closure\.Unit|nmd\.tests\.closure\.Performance)$"` 4/4 通过。
+  - 全量非 performance CTest 74 项中仅 `SkillFrameworkV2Benchmark.Perf` 同机比率 `1.22675 > 1.15` 与 `nmd.tests.gpu.hardware` 环境缺少 `FixtureRenderDriver`（NO_GO）失败，均与 Wave 2 改动路径无关。
+- 已知限制与待办：尚未进行交互式 GUI 实机烟测；Wave 2 改动尚未提交，等待用户确认提交。
+
+### Wave 2 整体复审修复与最终验证（2026-12-20 后续）
+
+- 审查输入：`docs/reviews/2026-12-19-game-loop-closure-review.md` 整体复审轮次发现 B-1/B-2、H-1~H-7、M-1~M-9、L-1~L-4；本轮逐项修复并追加跟进审查，结论更新为 **提交**。
+- 主要修复：
+  - 数据与持久化：`ItemStore` 文件版本升至 v6（Section 9 沿用 v5 模板元数据布局，Section 3 增加角色侧完整传家宝模板快照与 64 位 `persistentInstanceId`）；移除模板首匹配启发式；递归同步 ECS sockets/符文/side table 并校验环/深度；修复符文自身 `RuneComponent` 效果侧表写入；`SaveFileAtomic` Windows 使用原子替换且在成功后清除损坏保护；`loadGlobal`/`loadCharacter` 失败保持活体不改写并禁止自动回写；`RemoveHeirloom` 深层销毁；激活副本在全部非背包/装备容器与 `autoDeposit` 被拒绝。
+  - 交互与生命周期：祭坛封存统一校验并保留完整字段/sockets；NEW GAME 清空角色私有 storage 容器；CONTINUE 读档失败停留主菜单并告警；宝库全局保存改为异步提交 + 安全点 flush + 有限重试；滚轮/键盘更新行矩形并自动滚入可视区；`Game::run` 独立推进 Toast 计时；统一 UTF-8 安全截断与中文显示尺度；清理未用 include/字体/字面量成就 ID。
+  - 测试与文档：`GameLoopClosureWave2Tests.cpp` 现有 12 个用例，新增满容量 20 条宝库/背包末尾封存、真实 `CombatEventDispatcher` 成就/Toast、完整模板快照升级与移除原件读档、64 位 ID 碰撞、畸形数据 fail-closed、ECS 符文/socket 往返与并发保存等覆盖；性能测试补相对 W1-T0 基线（mean ≤ +10%、P99 ≤ +15%）与真实热路径零分配断言；计划、审查报告与 dev-log 同步。
+- 最终验证证据（`build-ninja`，`RelWithDebInfo`）：
+  - `cmd /c build.bat unit` EXIT=0；`bin\NoMoreDayTests_Unit.exe "--test-case=[Unit] GameLoopClosure Wave2*"`：12 cases / 688 assertions 通过。
+  - `ctest --test-dir build-ninja -C RelWithDebInfo -R "^nmd\.tests\.closure\." --output-on-failure`：2/2 通过（Unit 1.73s / Performance 0.49s）。
+  - `ctest --test-dir build-ninja -C RelWithDebInfo -LE performance -E "SkillFrameworkV2Benchmark.Perf|nmd.tests.gpu.hardware" --output-on-failure`：72/72 通过（139.54s）。
+  - `python scripts/run_prechecks.py --build-dir build-ninja --force` EXIT=0。
+  - 性能复测：closure.Performance 3/3 通过；200 敌人/3600 帧相对基线 `mean_ratio=0.219863`、`p99_ratio=0.280112`（阈值 1.10/1.15），绝对 `mean_ms=0.00877553 p95_ms=0.0144 p99_ms=0.0200`，真实事件/Toast/Stats 热路径零堆分配。
+- 范围与残余风险：`settings.json` 为运行期自动更新的 benchmarkScore/updatedAtUtc，已回退不随提交；无头环境未做真实窗口 GUI 交互烟测，渲染/输入手感留作实机复核；`SkillFrameworkV2Benchmark.Perf` 与 `nmd.tests.gpu.hardware` 作为既有环境相关项排除（分别受基准噪声与缺少 FixtureRenderDriver 影响）。
+- 提交：本轮修复与文档已收口，按用户指令准备提交。

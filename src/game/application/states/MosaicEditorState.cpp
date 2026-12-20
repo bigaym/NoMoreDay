@@ -1,4 +1,5 @@
 #include "game/application/states/MosaicEditorState.hpp"
+#include "game/application/states/AchievementSystem.hpp"
 #include "game/foundation/data/BiomeTypes.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/application/scene/StateManager.hpp"
@@ -705,6 +706,9 @@ void MosaicEditorState::ConfirmAndGenerate() {
       LOG_INFO("Dimensional State Activated: BaseLv={}, DS={}, Rarity={:.1f}%, Quant={:.1f}%", 
                worldState.selectedBaseLevel, worldState.difficultyScore, worldState.calculatedRarity*100.0f, worldState.calculatedQuantity*100.0f);
   }
+
+  // 首次进入裂隙即记录成就，重复进入由解锁逻辑幂等处理。
+  AchievementSystem::Get().Unlock(AchievementId::EnterRift);
 
   if (!m_context->registry->ctx().contains<NoMoreDay::RiftCompletionPromptState>()) {
     m_context->registry->ctx().emplace<NoMoreDay::RiftCompletionPromptState>();

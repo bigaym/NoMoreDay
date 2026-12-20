@@ -20,7 +20,7 @@ namespace NoMoreDay {
 inline constexpr uint32_t ITEM_STORE_MAGIC = 0x4E4D4453;
 
 /**
- * @brief 当前二进制持久化格式版本号 (v4)。
+ * @brief 当前二进制持久化格式版本号 (v5)。
  * 契约说明：ItemInstance 结构体基于 static_assert(std::is_trivially_copyable_v) 进行整块 POD 序列化，
  * 若未来向 ItemInstance 增删字段、调整对齐或改变词缀/插槽容量，必须递增 ITEM_STORE_BINARY_VERSION。
  * v2 变更：Section 3 (ItemSideTables) 每个条目在 damage_modifiers 之后新增 modifier_record_ids
@@ -29,9 +29,12 @@ inline constexpr uint32_t ITEM_STORE_MAGIC = 0x4E4D4453;
  * （长度前缀 + uint32 元素序列）。
  * v4 变更：Section 3 每个条目在 status_skill_ids 之后新增 granted_active_skill_id 字段
  * （uint32，未授予/非法值写 0 哨兵）。
- * 解码器保持读取 v2/v3 存档（缺失字段取缺省值）；v1 存档仍被显式拒绝（不提供 v1 迁移）。
+ * v5 变更：Section 3 末尾追加 heirloom_active_this_run (uint8)；Section 9 追加账号级
+ * 传家宝模板元数据表（tier/original_level_requirement/original_rarity/created_timestamp/display_name）。
+ * v6 变更：Section 3 追加完整运行时 implicits/affixes 与激活传家宝模板快照。
+ * 解码器保持读取 v2/v3/v4/v5 存档（缺失字段取缺省值）；v1 存档仍被显式拒绝（不提供 v1 迁移）。
  */
-inline constexpr uint32_t ITEM_STORE_BINARY_VERSION = 4;
+inline constexpr uint32_t ITEM_STORE_BINARY_VERSION = 6;
 
 /**
  * @brief 解码器可读取的最低二进制版本（v2 起支持旁表变长字段）。

@@ -146,15 +146,15 @@ const ui::GameUiLearnedSkillView *FindLearnedSkill(
 
 } // namespace
 
-TEST_CASE("[Integration] Stage5 Unlock - item side table v4 round-trip, v3 "
+TEST_CASE("[Integration] Stage5 Unlock - item side table v6 round-trip, v5/v4/v3 "
           "readable, future version rejected") {
   TestSetupScope scope;
   ItemTemplateRegistry::Instance().initializeDefaults();
 
   static_assert(sizeof(ItemInstance) == 192,
                 "ItemInstance must stay 192 bytes.");
-  static_assert(ITEM_STORE_BINARY_VERSION == 4,
-                "Item side table granted skill needs binary v4.");
+  static_assert(ITEM_STORE_BINARY_VERSION == 6,
+                "Item side table template snapshot needs binary v6.");
   static_assert(ITEM_STORE_MIN_READABLE_VERSION == 2,
                 "v3 old stores must remain readable.");
 
@@ -167,12 +167,56 @@ TEST_CASE("[Integration] Stage5 Unlock - item side table v4 round-trip, v3 "
 
   ItemSideTableData side;
   side.granted_active_skill_id = 1006;
+  side.heirloom_active_this_run = 1;
   store.setSideTable(handle, side);
 
   std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
   REQUIRE(ItemPersistenceCodec::encodeStore(store, out));
-  const std::string v4Bytes = out.str();
+  const std::string v6Bytes = out.str();
 
+  {
+    std::stringstream in(v6Bytes, std::ios::in | std::ios::binary);
+    ItemStore restored;
+    REQUIRE(ItemPersistenceCodec::decodeStore(in, restored));
+    const ItemSideTableData *restoredSide = restored.getSideTable(handle);
+    REQUIRE(restoredSide != nullptr);
+    CHECK(restoredSide->granted_active_skill_id == 1006u);
+    CHECK(restoredSide->heirloom_active_this_run == 1);
+  }
+
+  // 去掉 v6 追加的“无模板快照标记 + 两个空运行时词缀列表计数”，形成 v5 旧档。
+  const std::string v5Bytes = RewriteItemStoreSections(
+      v6Bytes, 5, [](uint32_t type, std::vector<uint8_t> &payload) {
+        if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+          REQUIRE(payload.size() >= 9);
+          const uint32_t zero = 0;
+          REQUIRE(payload[payload.size() - 9] == 0);
+          REQUIRE(std::memcmp(payload.data() + payload.size() - 8, &zero,
+                              sizeof(zero)) == 0);
+          REQUIRE(std::memcmp(payload.data() + payload.size() - 4, &zero,
+                              sizeof(zero)) == 0);
+          payload.resize(payload.size() - 9);
+        }
+      });
+  {
+    std::stringstream in(v5Bytes, std::ios::in | std::ios::binary);
+    ItemStore restored;
+    REQUIRE(ItemPersistenceCodec::decodeStore(in, restored));
+    const ItemSideTableData *restoredSide = restored.getSideTable(handle);
+    REQUIRE(restoredSide != nullptr);
+    CHECK(restoredSide->heirloom_active_this_run == 1);
+    CHECK(restoredSide->has_heirloom_template_snapshot == 0);
+  }
+
+  // v4 旧档缺少末尾的 heirloom_active_this_run 字节，读档补未激活。
+  const std::string v4Bytes = RewriteItemStoreSections(
+      v5Bytes, 4, [](uint32_t type, std::vector<uint8_t> &payload) {
+        if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+          REQUIRE(payload.size() >= 1);
+          REQUIRE(payload.back() == 1);
+          payload.resize(payload.size() - 1);
+        }
+      });
   {
     std::stringstream in(v4Bytes, std::ios::in | std::ios::binary);
     ItemStore restored;
@@ -180,9 +224,10 @@ TEST_CASE("[Integration] Stage5 Unlock - item side table v4 round-trip, v3 "
     const ItemSideTableData *restoredSide = restored.getSideTable(handle);
     REQUIRE(restoredSide != nullptr);
     CHECK(restoredSide->granted_active_skill_id == 1006u);
+    CHECK(restoredSide->heirloom_active_this_run == 0);
   }
 
-  // v3 旧档缺少末尾的 granted 字段，读档补 0。
+  // v3 旧档缺少末尾的 granted 字段，读档补哨兵。
   const std::string v3Bytes = RewriteItemStoreSections(
       v4Bytes, 3, [](uint32_t type, std::vector<uint8_t> &payload) {
         if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
@@ -201,11 +246,12 @@ TEST_CASE("[Integration] Stage5 Unlock - item side table v4 round-trip, v3 "
     REQUIRE(restoredSide != nullptr);
     // v3 旧档缺少 granted_active_skill_id，读档补哨兵。
     CHECK(restoredSide->granted_active_skill_id == INVALID_SKILL_ID);
+    CHECK(restoredSide->heirloom_active_this_run == 0);
   }
 
   // 未来版本必须显式拒绝，而不是静默降级解析。
   const std::string futureBytes = RewriteItemStoreSections(
-      v4Bytes, ITEM_STORE_BINARY_VERSION + 1,
+      v6Bytes, ITEM_STORE_BINARY_VERSION + 1,
       [](uint32_t, std::vector<uint8_t> &) {});
   std::stringstream futureIn(futureBytes, std::ios::in | std::ios::binary);
   ItemStore futureStore;

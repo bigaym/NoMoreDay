@@ -113,18 +113,36 @@ TEST_CASE("[Unit] HeirloomVault - Core Rules") {
     auto player = registry.create();
     
     SUBCASE("Vault Management") {
-        HeirloomVault vault;
-        size_t initialSize = vault.size();
-        
-        auto itemEnt = registry.create();
-        auto& item = registry.emplace<ItemComponent>(itemEnt);
-        item.name = "Heirloom Test";
-        
-        vault.addHeirloom(item, 10, Rarity::Legendary);
-        CHECK(vault.size() == initialSize + 1);
-        
-        vault.removeHeirloom(initialSize);
-        CHECK(vault.size() == initialSize);
+        ItemStorageService storage;
+        ItemInstance item;
+        item.instanceId = 42;
+        item.baseId = 1001;
+        item.itemLevel = 60;
+        item.rarity = static_cast<uint8_t>(Rarity::Legendary);
+        item.attack = 25;
+        ItemHandle handle = storage.getStoreMutable().create(item);
+        storage.setSlotHandle(SlotRef{ContainerKind::Inventory, 0, 0, 0}, handle);
+
+        HeirloomTemplateMeta meta;
+        meta.tier = 2;
+        meta.original_level_requirement = 60;
+        meta.original_rarity = static_cast<uint8_t>(Rarity::Legendary);
+        meta.display_name = "Heirloom Test";
+        CHECK(storage.SealHeirloom(
+                  SlotRef{ContainerKind::Inventory, 0, 0, 0}, meta) ==
+              StorageError::Ok);
+
+        HeirloomVault view = BuildHeirloomVaultView(storage);
+        CHECK(view.size() == 1);
+        CHECK(view.getHeirloom(0) != nullptr);
+        if (view.getHeirloom(0) != nullptr) {
+            CHECK(view.getHeirloom(0)->heirloom.display_name ==
+                  "Heirloom Test");
+        }
+
+        CHECK(storage.RemoveHeirloom(0) == StorageError::Ok);
+        HeirloomVault emptyView = BuildHeirloomVaultView(storage);
+        CHECK(emptyView.size() == 0);
     }
 }
 

@@ -133,6 +133,7 @@ struct SetBonus {
 // 标记实体为物品的组件
 struct ItemComponent {
   uint32_t id = 0;                          // 物品的数据库/配置ID
+  uint64_t persistentInstanceId = 0;        // 完整持久化实例身份（避免 32 位截断碰撞）
   uint32_t baseId = 0;                      // 基底定义ID (BaseItemDef, 用于按ID查基础属性)
   std::string name;                         // 物品名称
   ItemType type = ItemType::Material;       // 物品类型

@@ -2,10 +2,9 @@
 // 传家宝宝库管理系统 - 处理跨存档的传家宝存储与加载
 #pragma once
 
-#include "core/logging/Logger.hpp"
 #include "game/foundation/components/HeirloomComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
-#include "game/systems/item/HeirloomScaling.hpp"
+#include "game/foundation/components/HeirloomScaling.hpp"
 #include <concepts>
 #include <string>
 #include <string_view>
@@ -19,6 +18,8 @@ namespace NoMoreDay {
 struct HeirloomData {
   ItemComponent item;
   HeirloomComponent heirloom;
+  /// 权威存储槽位索引（供封存/移除/发放按槽位回写）
+  uint16_t slot_index{0};
 
   // 用于 UI 显示的预计算字段
   float effective_power_at_level_1{0.0f};
@@ -34,57 +35,6 @@ public:
   /// 最大传家宝数量
   static constexpr size_t kMaxHeirlooms = 20;
 
-  /// 添加传家宝
-  /// @param item 物品数据
-  /// @param level_requirement 等级要求
-  /// @param rarity 稀有度
-  /// @return 是否添加成功 (可能因数量限制失败)
-  bool addHeirloom(const ItemComponent &item, uint8_t level_requirement,
-                   Rarity rarity) {
-    if (m_heirlooms.size() >= kMaxHeirlooms) {
-      LOG_WARN("[HeirloomVault] Vault is full ({} items), cannot add more.",
-               kMaxHeirlooms);
-      return false;
-    }
-
-    HeirloomData data;
-    data.item = item;
-    data.heirloom.tier = calculateTier(rarity);
-    data.heirloom.original_level_requirement = level_requirement;
-    data.heirloom.created_timestamp =
-        std::chrono::duration_cast<std::chrono::seconds>(
-            std::chrono::system_clock::now().time_since_epoch())
-            .count();
-    data.heirloom.display_name = item.name;
-    data.heirloom.original_rarity = static_cast<uint8_t>(rarity);
-
-    // 预计算有效战力
-    data.effective_power_at_level_1 =
-        HeirloomScaling::calculateEffectivePowerPercent(1, level_requirement);
-    data.effective_power_at_level_50 =
-        HeirloomScaling::calculateEffectivePowerPercent(50, level_requirement);
-
-    m_heirlooms.push_back(std::move(data));
-    LOG_INFO("[HeirloomVault] Added heirloom: {} (Tier {})", item.name,
-             data.heirloom.tier);
-
-    return true;
-  }
-
-  /// 移除传家宝
-  /// @param index 宝库中的索引
-  /// @return 是否移除成功
-  bool removeHeirloom(size_t index) {
-    if (index >= m_heirlooms.size()) {
-      return false;
-    }
-
-    LOG_INFO("[HeirloomVault] Removed heirloom: {}",
-             m_heirlooms[index].item.name);
-    m_heirlooms.erase(m_heirlooms.begin() + static_cast<ptrdiff_t>(index));
-    return true;
-  }
-
   /// 获取所有传家宝 (只读)
   [[nodiscard]] std::span<const HeirloomData> getHeirlooms() const noexcept {
     return m_heirlooms;
@@ -98,6 +48,14 @@ public:
     return m_heirlooms.size() >= kMaxHeirlooms;
   }
 
+  /// 清空视图（重建只读缓存前调用）
+  void clear() noexcept { m_heirlooms.clear(); }
+
+  /// 整体替换视图数据（仅供权威存储重建函数使用）
+  void replaceAll(std::vector<HeirloomData> heirlooms) {
+    m_heirlooms = std::move(heirlooms);
+  }
+
   /// 获取指定传家宝
   [[nodiscard]] const HeirloomData *getHeirloom(size_t index) const noexcept {
     if (index >= m_heirlooms.size()) {
@@ -107,19 +65,12 @@ public:
   }
 
 private:
-  /// 根据稀有度计算传家宝等级
-  [[nodiscard]] static uint8_t calculateTier(Rarity rarity) noexcept {
-    switch (rarity) {
-    case Rarity::Mythic:
-      return 3;
-    case Rarity::Legendary:
-      return 2;
-    default:
-      return 1;
-    }
-  }
-
   std::vector<HeirloomData> m_heirlooms;
 };
+
+class ItemStorageService;
+
+/// 从 ItemStorageService 权威存储重建传家宝宝库只读视图。
+HeirloomVault BuildHeirloomVaultView(const ItemStorageService &storage);
 
 } // namespace NoMoreDay

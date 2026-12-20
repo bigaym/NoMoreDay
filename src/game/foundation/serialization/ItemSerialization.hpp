@@ -4,6 +4,7 @@
 #include <nlohmann/json.hpp>
 
 #include "game/foundation/components/ItemStats.hpp"
+#include "game/foundation/components/HeirloomComponent.hpp"
 #include "game/foundation/components/MaterialBankComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
@@ -195,6 +196,24 @@ inline void from_json(const nlohmann::json &j, SetBonus &s) {
     s.bonuses.clear();
   }
   s.status_skill_ids = ParseStatusSkillIdsField(j, "SetBonus");
+}
+inline void to_json(nlohmann::json &j, const HeirloomComponent &h) {
+  j = nlohmann::json{{"tier", h.tier},
+                     {"original_level_requirement",
+                      h.original_level_requirement},
+                     {"created_timestamp", h.created_timestamp},
+                     {"is_active_this_run", h.is_active_this_run},
+                     {"display_name", h.display_name},
+                     {"original_rarity", h.original_rarity}};
+}
+inline void from_json(const nlohmann::json &j, HeirloomComponent &h) {
+  h.tier = j.value("tier", static_cast<uint8_t>(1));
+  h.original_level_requirement =
+      j.value("original_level_requirement", static_cast<uint8_t>(1));
+  h.created_timestamp = j.value("created_timestamp", int64_t{0});
+  h.is_active_this_run = j.value("is_active_this_run", false);
+  h.display_name = j.value("display_name", std::string{});
+  h.original_rarity = j.value("original_rarity", static_cast<uint8_t>(0));
 }
 inline void to_json(nlohmann::json &j, const ItemComponent &i) {
   j = nlohmann::json{{"id", i.id},

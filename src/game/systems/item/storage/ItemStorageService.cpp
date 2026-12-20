@@ -1,13 +1,50 @@
 #include "game/systems/item/storage/ItemStorageService.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
+#include "game/foundation/components/ItemComponent.hpp"
+#include "core/logging/Logger.hpp"
 #include <algorithm>
+#include <array>
 #include <chrono>
+#include <unordered_set>
 
 namespace NoMoreDay {
 
 namespace {
 // 缺少 maxStack 模板的物品的回退堆叠上限；镜像旧版 MaterialRegistry JSON 默认值 ("max_stack")。
 constexpr uint32_t kDefaultMaxStack = 9999;
+
+bool IsHeirloomSealableKind(ItemKind kind) {
+  switch (kind) {
+  case ItemKind::Weapon:
+  case ItemKind::Armor:
+  case ItemKind::Shield:
+  case ItemKind::Jewelry:
+    return true;
+  default:
+    return false;
+  }
+}
+
+void DestroyItemSubtree(ItemStore &store, ItemHandle handle,
+                        std::unordered_set<uint32_t> &activePath,
+                        size_t depth) {
+  if (!handle || !store.isValid(handle)) {
+    return;
+  }
+  if (depth > 32 || !activePath.insert(handle.index).second) {
+    LOG_ERROR("[ItemStorage] DestroyItemSubtree: socket cycle/depth detected, refusing traversal at handle {}.",
+              handle.index);
+    return;
+  }
+  ItemInstance snapshot = *store.get(handle);
+  for (size_t i = 0; i < snapshot.sockets.size(); ++i) {
+    if (snapshot.sockets[i]) {
+      DestroyItemSubtree(store, snapshot.sockets[i], activePath, depth + 1);
+    }
+  }
+  activePath.erase(handle.index);
+  store.destroy(handle);
+}
 } // namespace
 
 ItemStorageService::ItemStorageService() {
@@ -34,6 +71,7 @@ ItemStorageService::ItemStorageService() {
   }
 
   m_heirloomVault.assign(kHeirloomVaultCapacity, ItemHandle{0, 0});
+  m_heirloomVaultMeta.assign(kHeirloomVaultCapacity, HeirloomTemplateMeta{});
 }
 
 uint64_t ItemStorageService::generateInstanceId() noexcept {
@@ -158,6 +196,15 @@ bool ItemStorageService::canStoreItem(ContainerKind kind, uint8_t container,
 
   const ItemTemplate *tpl = ItemTemplateRegistry::Instance().find(inst->baseId);
 
+  // 激活传家宝副本只允许留在角色背包/装备栏，统一拒绝所有仓库/转移入口。
+  if (const auto *side = m_store.getSideTable(handle);
+      side != nullptr && side->heirloom_active_this_run != 0 &&
+      kind != ContainerKind::Inventory && kind != ContainerKind::Equipment) {
+    LOG_WARN("[ItemStorage] Active heirloom copy cannot enter container kind {}.",
+             static_cast<int>(kind));
+    return false;
+  }
+
   switch (kind) {
   case ContainerKind::Inventory:
     return true;
@@ -199,8 +246,14 @@ bool ItemStorageService::canStoreItem(ContainerKind kind, uint8_t container,
   case ContainerKind::PersonalStash:
     return page < m_personalStashUnlockedPages;
 
-  case ContainerKind::SharedStash:
+  case ContainerKind::SharedStash: {
+    // 激活传家宝副本禁止进入共享仓库，防跨角色多穿。
+    if (const auto *side = m_store.getSideTable(handle);
+        side && side->heirloom_active_this_run != 0) {
+      return false;
+    }
     return page < m_sharedStashUnlockedPages;
+  }
 
   case ContainerKind::HeirloomVault:
     if (tpl && (tpl->type == ItemType::Quest ||
@@ -234,6 +287,11 @@ StorageError ItemStorageService::moveItem(const SlotRef &from,
   if (!m_store.isValid(hFrom)) {
     return StorageError::NotFound;
   }
+  if (from.kind == ContainerKind::HeirloomVault ||
+      to.kind == ContainerKind::HeirloomVault) {
+    LOG_WARN("[ItemStorage] Direct move involving HeirloomVault rejected; use SealHeirloom.");
+    return StorageError::TypeMismatch;
+  }
 
   const ItemHandle hTo = *pTo;
   if (m_store.isValid(hTo)) {
@@ -241,6 +299,11 @@ StorageError ItemStorageService::moveItem(const SlotRef &from,
   }
 
   if (!canStoreItem(to.kind, to.container, to.page, hFrom)) {
+    if (const auto *side = m_store.getSideTable(hFrom);
+        to.kind == ContainerKind::SharedStash && side &&
+        side->heirloom_active_this_run != 0) {
+      LOG_WARN("[ItemStorage] Active heirloom copy rejected from shared stash.");
+    }
     return StorageError::TypeMismatch;
   }
 
@@ -263,6 +326,11 @@ StorageError ItemStorageService::swapItem(const SlotRef &a, const SlotRef &b) {
 
   const ItemHandle hA = *pA;
   const ItemHandle hB = *pB;
+  if (a.kind == ContainerKind::HeirloomVault ||
+      b.kind == ContainerKind::HeirloomVault) {
+    LOG_WARN("[ItemStorage] Direct swap involving HeirloomVault rejected.");
+    return StorageError::TypeMismatch;
+  }
 
   if (m_store.isValid(hA) &&
       !canStoreItem(b.kind, b.container, b.page, hA)) {
@@ -421,6 +489,11 @@ StorageError ItemStorageService::transferItem(const SlotRef &from,
   if (!m_store.isValid(hFrom)) {
     return StorageError::NotFound;
   }
+  if (from.kind == ContainerKind::HeirloomVault ||
+      to.kind == ContainerKind::HeirloomVault) {
+    LOG_WARN("[ItemStorage] Transfer involving HeirloomVault rejected; use SealHeirloom/RemoveHeirloom.");
+    return StorageError::TypeMismatch;
+  }
 
   const ItemHandle hTo = *pTo;
   if (!m_store.isValid(hTo)) {
@@ -458,6 +531,14 @@ StorageError ItemStorageService::autoDeposit(const SlotRef &from,
   const ItemInstance *inst = m_store.get(hFrom);
   if (!inst) {
     return StorageError::NotFound;
+  }
+
+  if (const auto *side = m_store.getSideTable(hFrom);
+      targetKind != ContainerKind::Inventory && side &&
+      side->heirloom_active_this_run != 0) {
+    LOG_WARN("[ItemStorage] autoDeposit rejected: active heirloom copy cannot "
+             "enter stash containers.");
+    return StorageError::TypeMismatch;
   }
 
   // 1. 尝试堆叠合并
@@ -507,6 +588,10 @@ StorageError ItemStorageService::autoDeposit(const SlotRef &from,
 void ItemStorageService::sortContainer(ContainerKind kind, uint8_t container,
                                        uint16_t page,
                                        SlotFilterPredicate filter) {
+  if (kind == ContainerKind::HeirloomVault) {
+    // 宝库槽位与模板元数据一一对应，不允许独立重排。
+    return;
+  }
   std::vector<ItemHandle> *slotArray = nullptr;
   if (kind == ContainerKind::Inventory) {
     slotArray = &m_inventorySlots;
@@ -516,8 +601,6 @@ void ItemStorageService::sortContainer(ContainerKind kind, uint8_t container,
   } else if (kind == ContainerKind::SharedStash &&
              page < m_sharedStash.size()) {
     slotArray = &m_sharedStash[page];
-  } else if (kind == ContainerKind::HeirloomVault) {
-    slotArray = &m_heirloomVault;
   }
 
   if (!slotArray || slotArray->empty()) {
@@ -595,6 +678,10 @@ StorageError ItemStorageService::destroyItem(const SlotRef &slot,
   ItemHandle *pSlot = getSlotPointer(slot);
   if (!pSlot) {
     return StorageError::InvalidSlot;
+  }
+  if (slot.kind == ContainerKind::HeirloomVault) {
+    LOG_WARN("[ItemStorage] destroyItem rejected on HeirloomVault; use RemoveHeirloom.");
+    return StorageError::TypeMismatch;
   }
   const ItemHandle h = *pSlot;
   const ItemInstance *inst = m_store.get(h);
@@ -761,28 +848,47 @@ void ItemStorageService::setUnlockedPages(ContainerKind kind,
 void ItemStorageService::clearContainer(ContainerKind kind, uint8_t container,
                                         uint16_t page) {
   (void)container;
+  // 清空前同步销毁本容器槽位持有的存储实例树，避免 New Game/读档恢复时
+  // 仅清槽位而把旧物品与侧表泄漏在 ItemStore 中。
+  auto destroySlots = [this](std::vector<ItemHandle> &slots) {
+    std::unordered_set<uint32_t> activePath;
+    for (ItemHandle &slot : slots) {
+      const ItemHandle h = slot;
+      slot = ItemHandle{0, 0};
+      if (h && m_store.isValid(h)) {
+        DestroyItemSubtree(m_store, h, activePath, 0);
+      }
+    }
+  };
   switch (kind) {
   case ContainerKind::Inventory:
+    destroySlots(m_inventorySlots);
     m_inventorySlots.assign(kInventoryCapacity, ItemHandle{0, 0});
     break;
   case ContainerKind::Equipment:
+    destroySlots(m_equipmentSlots);
     m_equipmentSlots.assign(kEquipmentCapacity, ItemHandle{0, 0});
     break;
   case ContainerKind::BagSlots:
+    destroySlots(m_bagSlots);
     m_bagSlots.assign(kBagSlotsCapacity, ItemHandle{0, 0});
     break;
   case ContainerKind::PersonalStash:
     if (page < m_personalStash.size()) {
+      destroySlots(m_personalStash[page]);
       m_personalStash[page].assign(kStashPageCapacity, ItemHandle{0, 0});
     }
     break;
   case ContainerKind::SharedStash:
     if (page < m_sharedStash.size()) {
+      destroySlots(m_sharedStash[page]);
       m_sharedStash[page].assign(kStashPageCapacity, ItemHandle{0, 0});
     }
     break;
   case ContainerKind::HeirloomVault:
+    destroySlots(m_heirloomVault);
     m_heirloomVault.assign(kHeirloomVaultCapacity, ItemHandle{0, 0});
+    m_heirloomVaultMeta.assign(kHeirloomVaultCapacity, HeirloomTemplateMeta{});
     break;
   case ContainerKind::MaterialBank:
     m_materialBank.clear();
@@ -802,8 +908,226 @@ void ItemStorageService::clearAll() {
     page.assign(kStashPageCapacity, ItemHandle{0, 0});
   }
   m_heirloomVault.assign(kHeirloomVaultCapacity, ItemHandle{0, 0});
+  m_heirloomVaultMeta.assign(kHeirloomVaultCapacity, HeirloomTemplateMeta{});
   m_materialBank.clear();
   m_store.clear();
+}
+
+StorageError ItemStorageService::SealHeirloom(const SlotRef &from,
+                                              const HeirloomTemplateMeta &meta,
+                                              uint16_t *outSlotIndex) {
+  if (from.kind != ContainerKind::Inventory) {
+    LOG_WARN("[ItemStorage] SealHeirloom rejected: source must be backpack inventory.");
+    return StorageError::InvalidSlot;
+  }
+  ItemHandle *pFrom = getSlotPointer(from);
+  if (!pFrom) {
+    return StorageError::InvalidSlot;
+  }
+  const ItemHandle hFrom = *pFrom;
+  const ItemInstance *inst = m_store.get(hFrom);
+  if (!inst) {
+    return StorageError::NotFound;
+  }
+  if (const auto *side = m_store.getSideTable(hFrom);
+      side && side->heirloom_active_this_run != 0) {
+    LOG_WARN("[ItemStorage] SealHeirloom rejected: active heirloom copy cannot be sealed again.");
+    return StorageError::TypeMismatch;
+  }
+  if (inst->rarity < static_cast<uint8_t>(Rarity::Rare)) {
+    LOG_WARN("[ItemStorage] SealHeirloom rejected: rarity below Rare.");
+    return StorageError::TypeMismatch;
+  }
+  const ItemTemplate *tpl = ItemTemplateRegistry::Instance().find(inst->baseId);
+  if (tpl == nullptr || !IsHeirloomSealableKind(tpl->kind)) {
+    LOG_WARN("[ItemStorage] SealHeirloom rejected: item kind is not sealable equipment.");
+    return StorageError::TypeMismatch;
+  }
+  if (meta.tier > 3 || meta.original_level_requirement == 0) {
+    LOG_WARN("[ItemStorage] SealHeirloom rejected: invalid heirloom template metadata.");
+    return StorageError::TypeMismatch;
+  }
+  if (m_heirloomVault.size() != kHeirloomVaultCapacity) {
+    m_heirloomVault.assign(kHeirloomVaultCapacity, ItemHandle{0, 0});
+    m_heirloomVaultMeta.assign(kHeirloomVaultCapacity, HeirloomTemplateMeta{});
+  }
+  if (m_heirloomVaultMeta.size() != kHeirloomVaultCapacity) {
+    m_heirloomVaultMeta.resize(kHeirloomVaultCapacity);
+  }
+  uint16_t freeSlot = static_cast<uint16_t>(kHeirloomVaultCapacity);
+  for (size_t i = 0; i < m_heirloomVault.size(); ++i) {
+    if (!m_heirloomVault[i]) {
+      freeSlot = static_cast<uint16_t>(i);
+      break;
+    }
+  }
+  if (freeSlot >= kHeirloomVaultCapacity) {
+    return StorageError::ContainerFull;
+  }
+  m_heirloomVault[freeSlot] = hFrom;
+  *pFrom = ItemHandle{0, 0};
+  m_heirloomVaultMeta[freeSlot] = meta;
+  ItemSideTableData sealedSide;
+  if (const ItemSideTableData *oldSide = m_store.getSideTable(hFrom)) {
+    sealedSide = *oldSide;
+  }
+  sealedSide.heirloom_active_this_run = 0;
+  sealedSide.has_heirloom_template_snapshot = 0;
+  sealedSide.heirloom_template_snapshot = HeirloomTemplateMeta{};
+  m_store.setSideTable(hFrom, std::move(sealedSide));
+  m_store.mutate(hFrom, [](ItemInstance &) {});
+  if (outSlotIndex) {
+    *outSlotIndex = freeSlot;
+  }
+  return StorageError::Ok;
+}
+
+StorageError ItemStorageService::RemoveHeirloom(uint16_t slotIndex) {
+  if (slotIndex >= m_heirloomVault.size()) {
+    return StorageError::InvalidSlot;
+  }
+  const ItemHandle h = m_heirloomVault[slotIndex];
+  if (!h) {
+    return StorageError::NotFound;
+  }
+  if (m_store.isValid(h)) {
+    std::unordered_set<uint32_t> activePath;
+    DestroyItemSubtree(m_store, h, activePath, 0);
+  }
+  m_heirloomVault[slotIndex] = ItemHandle{0, 0};
+  if (slotIndex < m_heirloomVaultMeta.size()) {
+    m_heirloomVaultMeta[slotIndex] = HeirloomTemplateMeta{};
+  }
+  return StorageError::Ok;
+}
+
+StorageError ItemStorageService::GrantHeirloomCopy(
+    uint16_t slotIndex, uint16_t *outInventorySlot) {
+  if (slotIndex >= m_heirloomVault.size()) {
+    return StorageError::InvalidSlot;
+  }
+  const ItemHandle sourceHandle = m_heirloomVault[slotIndex];
+  const ItemInstance *source = m_store.get(sourceHandle);
+  if (!source) {
+    return StorageError::NotFound;
+  }
+  if (const ItemSideTableData *sourceSide = m_store.getSideTable(sourceHandle);
+      sourceSide != nullptr && sourceSide->heirloom_active_this_run != 0) {
+    LOG_ERROR("[ItemStorage] GrantHeirloomCopy rejected: vault original is marked active.");
+    return StorageError::TypeMismatch;
+  }
+  uint16_t freeSlot = static_cast<uint16_t>(m_inventorySlots.size());
+  for (size_t i = 0; i < m_inventorySlots.size(); ++i) {
+    if (!m_inventorySlots[i]) {
+      freeSlot = static_cast<uint16_t>(i);
+      break;
+    }
+  }
+  if (freeSlot >= m_inventorySlots.size()) {
+    return StorageError::ContainerFull;
+  }
+
+  std::unordered_set<uint32_t> activePath;
+  std::vector<ItemHandle> created;
+  std::function<ItemHandle(ItemHandle, size_t)> cloneSubtree =
+      [&](ItemHandle srcHandle, size_t depth) -> ItemHandle {
+    if (!srcHandle || !m_store.isValid(srcHandle)) {
+      return ItemHandle{};
+    }
+    if (depth > 32 || !activePath.insert(srcHandle.index).second) {
+      LOG_ERROR("[ItemStorage] GrantHeirloomCopy: socket cycle/depth detected at handle {}.",
+                srcHandle.index);
+      return ItemHandle{};
+    }
+    const ItemInstance *srcInst = m_store.get(srcHandle);
+    if (srcInst == nullptr) {
+      activePath.erase(srcHandle.index);
+      return ItemHandle{};
+    }
+    ItemInstance proto = *srcInst;
+    ItemSideTableData sourceSide;
+    const bool hasSourceSide = m_store.getSideTable(srcHandle) != nullptr;
+    if (hasSourceSide) {
+      sourceSide = *m_store.getSideTable(srcHandle);
+    }
+    proto.instanceId = generateInstanceId();
+    proto.sockets.fill(ItemHandle{0, 0});
+    proto.socketCount = 0;
+    const ItemHandle newHandle = m_store.create(proto);
+    if (!newHandle) {
+      activePath.erase(srcHandle.index);
+      return ItemHandle{};
+    }
+    created.push_back(newHandle);
+    if (hasSourceSide) {
+      m_store.setSideTable(newHandle, sourceSide);
+    }
+    for (size_t i = 0; i < proto.sockets.size(); ++i) {
+      if (!proto.sockets[i]) {
+        continue;
+      }
+      const ItemHandle child = cloneSubtree(proto.sockets[i], depth + 1);
+      if (!child) {
+        activePath.erase(srcHandle.index);
+        return ItemHandle{};
+      }
+      proto.sockets[i] = child;
+      proto.socketCount = static_cast<uint8_t>(
+          (std::max)(static_cast<size_t>(proto.socketCount), i + 1));
+    }
+    m_store.mutate(newHandle, [&proto](ItemInstance &dst) { dst = proto; });
+    activePath.erase(srcHandle.index);
+    return newHandle;
+  };
+
+  const ItemHandle copy = cloneSubtree(sourceHandle, 0);
+  if (!copy) {
+    for (auto it = created.rbegin(); it != created.rend(); ++it) {
+      m_store.destroy(*it);
+    }
+    return StorageError::Unknown;
+  }
+
+  ItemSideTableData copySide;
+  if (const ItemSideTableData *side = m_store.getSideTable(copy)) {
+    copySide = *side;
+  }
+  copySide.heirloom_active_this_run = 1;
+  copySide.has_heirloom_template_snapshot = 1;
+  HeirloomTemplateMeta templateMeta;
+  if (slotIndex < m_heirloomVaultMeta.size()) {
+    templateMeta = m_heirloomVaultMeta[slotIndex];
+  }
+  if (templateMeta.original_level_requirement == 0) {
+    templateMeta.original_level_requirement =
+        static_cast<uint8_t>(std::min<uint32_t>(source->itemLevel, 255));
+  }
+  if (templateMeta.original_rarity == 0) {
+    templateMeta.original_rarity = source->rarity;
+  }
+  if (templateMeta.display_name.empty()) {
+    if (const ItemTemplate *tpl =
+            ItemTemplateRegistry::Instance().find(source->baseId)) {
+      templateMeta.display_name = tpl->name;
+    }
+  }
+  if (templateMeta.tier == 0) {
+    if (source->rarity >= static_cast<uint8_t>(Rarity::Mythic)) {
+      templateMeta.tier = 3;
+    } else if (source->rarity >= static_cast<uint8_t>(Rarity::Legendary)) {
+      templateMeta.tier = 2;
+    } else {
+      templateMeta.tier = 1;
+    }
+  }
+  copySide.heirloom_template_snapshot = templateMeta;
+  m_store.setSideTable(copy, std::move(copySide));
+
+  m_inventorySlots[freeSlot] = copy;
+  if (outInventorySlot) {
+    *outInventorySlot = freeSlot;
+  }
+  return StorageError::Ok;
 }
 
 } // namespace NoMoreDay

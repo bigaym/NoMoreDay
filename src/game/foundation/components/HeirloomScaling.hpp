@@ -1,4 +1,4 @@
-// src/game/systems/item/HeirloomScaling.hpp
+// src/game/foundation/components/HeirloomScaling.hpp
 // 传家宝属性缩放系统 - 基于角色等级动态压缩传家宝属性
 #pragma once
 

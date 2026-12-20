@@ -1,5 +1,6 @@
 // src/game/application/states/NightmareFloorState.cpp
 // 无尽梦魇层间过渡界面与状态层闭环辅助实现
+#include "game/application/states/AchievementSystem.hpp"
 #include "game/application/states/NightmareFloorState.hpp"
 #include "core/logging/Logger.hpp"
 #include "core/utils/FmtBuffer.hpp"
@@ -103,6 +104,17 @@ void SyncNightmareContext(entt::registry &registry) {
     snapshot.doubleT7Chance = corruption.calculateDoubleT7Chance();
     snapshot.isBossFloor = corruption.isBossFloor();
     snapshot.peakDps = corruption.getPeakDPS();
+    // 到达梦魇里程碑层时解锁对应成就（幂等）。
+    auto &achievements = AchievementSystem::Get();
+    if (snapshot.currentFloor >= 10u) {
+      achievements.Unlock(AchievementId::ReachFloor10);
+    }
+    if (snapshot.currentFloor >= 50u) {
+      achievements.Unlock(AchievementId::ReachFloor50);
+    }
+    if (snapshot.currentFloor >= 100u) {
+      achievements.Unlock(AchievementId::ReachFloor100);
+    }
   }
   if (auto *existing = registry.ctx().find<NightmareRuntimeSnapshot>()) {
     *existing = snapshot;

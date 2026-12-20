@@ -1,4 +1,5 @@
 #include "app/Game.hpp"
+#include "app/GameAchievementBridge.hpp"
 #include "app/GpuGateDriver.hpp"
 #include <filesystem>
 #include "core/logging/Logger.hpp"
@@ -29,6 +30,8 @@
 #include "game/foundation/registry/GroupRegistry.hpp"
 #include "game/application/states/GameplayState.hpp"
 #include "game/application/states/LeaderboardSystem.hpp"
+#include "game/application/states/AchievementSystem.hpp"
+#include "game/application/states/HeirloomVaultState.hpp"
 #include "game/application/states/MainMenuState.hpp"
 #include "game/contracts/impl/CombatEventDispatcher.hpp"
 #include "game/contracts/CombatHooks.hpp"
@@ -42,6 +45,8 @@
 #include "game/systems/nemesis/FactionAggroSystem.hpp"
 #include "game/systems/modifier/ModifierRuntimeRegistry.hpp"
 #include "game/systems/skill/SkillSystem.hpp"
+#include "game/foundation/components/EnemyComponent.hpp"
+#include "game/foundation/components/NemesisComponent.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/foundation/data/MapAffixRegistry.hpp"
 
@@ -51,12 +56,15 @@
 #include "engine/render/GPUUtils.hpp"
 #include "core/utils/Time.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
 #include <unordered_map>
 
 namespace {
+
+uint32_t g_achievementKillHandlerId = 0;
 
 using NoMoreDay::render::GPUTextStringMeta;
 
@@ -321,27 +329,44 @@ void Game::init() {
   // 初始化地图词缀注册表
   NoMoreDay::MapAffixRegistry::Initialize();
 
-  // 初始化宿敌异步持久化与加载存档
+  // 初始化宿敌异步持久化与排行榜
   NoMoreDay::NemesisDataStore::Get().BindExecutor(&m_executor);
   NoMoreDay::NemesisDataStore::Get().Load();
-  NoMoreDay::LeaderboardSystem::Get().load();
+  if (!NoMoreDay::LeaderboardSystem::Get().load()) {
+    LOG_WARN("LeaderboardSystem: Failed to load leaderboard; continuing with empty/staged data.");
+  }
+  // 默认成就先幂等注册再加载存档，确保旧档进度能合并到最新定义。
+  NoMoreDay::AchievementSystem::Get().RegisterDefaultAchievements();
+  if (!NoMoreDay::AchievementSystem::Get().Load()) {
+    LOG_WARN("AchievementSystem: Failed to load achievements; continuing with default progress.");
+  }
+  NoMoreDay::InstallGameplayAchievementToastCallback(m_uiHost);
+  if (g_achievementKillHandlerId == 0) {
+    g_achievementKillHandlerId = NoMoreDay::CombatEventDispatcher::Register(
+        NoMoreDay::CombatEventType::OnKill,
+        NoMoreDay::HandleGameplayAchievementKillEvent, 50);
+  }
+
+  // 先注入 SharedContext，再加载全局档，保证 loadGlobal 经上下文取到权威 ItemStorageService。
+  if (!m_registry.ctx().contains<NoMoreDay::SharedContext *>()) {
+    m_registry.ctx().emplace<NoMoreDay::SharedContext *>(&m_context);
+  } else {
+    m_registry.ctx().get<NoMoreDay::SharedContext *>() = &m_context;
+  }
 
   // 初始化持久化管理器与共享存储
   m_sharedStash.initialize();
   m_saveManager.Initialize(&m_executor, &m_itemStorage);
-  m_saveManager.loadGlobal(m_registry);
+  if (!m_saveManager.loadGlobal(m_registry)) {
+    LOG_WARN("SaveManager: Failed to load global save; rejecting silent reset.");
+  }
+  // 全局档恢复后从权威存储重建宝库只读缓存。
+  m_heirloomVault = NoMoreDay::BuildHeirloomVaultView(m_itemStorage);
 
   // 在 Context 中初始化 ActiveDimensionalState
   // 确保该状态对所有系统全局可用
   if (!m_registry.ctx().contains<NoMoreDay::ActiveDimensionalState>()) {
     m_registry.ctx().emplace<NoMoreDay::ActiveDimensionalState>();
-  }
-
-  // 通过注册表上下文暴露 SharedContext，供仅基于注册表接口操作的系统使用（如 CombatSystem 静态调用）。
-  if (!m_registry.ctx().contains<NoMoreDay::SharedContext *>()) {
-    m_registry.ctx().emplace<NoMoreDay::SharedContext *>(&m_context);
-  } else {
-    m_registry.ctx().get<NoMoreDay::SharedContext *>() = &m_context;
   }
 
 
@@ -367,6 +392,12 @@ void Game::init() {
   // 而非旧版静态 State.showMessageBox (参见 SharedContext)。
   m_context.showMessageBox = [this](const char* text) {
     m_uiHost.ShowMessageBox(text);
+  };
+  m_context.openHeirloomAltar = [this]() {
+    if (m_stateManager) {
+      m_stateManager->PushState<NoMoreDay::HeirloomVaultState>(
+          NoMoreDay::HeirloomVaultState::Mode::Altar);
+    }
   };
 
   // 初始化 GPU 系统
@@ -456,7 +487,10 @@ void Game::run() {
               // 确保在高刷新率下的输入响应性 (ESC, 点击)。
               NoMoreDay::utils::ScopedTimer timer("1. Update State", 2000); // 2ms 阈值
               m_stateManager->Update(frameTime);
-            }        if (m_stateManager->IsEmpty()) {
+            }
+            // 成就 Toast 计时由宿主每帧推进，模态状态暂停下层更新时仍会过期。
+            m_uiHost.TickToasts(frameTime);
+            if (m_stateManager->IsEmpty()) {
           LOG_INFO("State stack empty, exiting game loop");
           break;
         }
@@ -597,7 +631,18 @@ void Game::cleanup() {
   NoMoreDay::NemesisDataStore::Get().FlushPendingSave();
   NoMoreDay::NemesisDataStore::Get().BindExecutor(nullptr);
   NoMoreDay::LeaderboardSystem::Get().save();
-  m_saveManager.saveGlobalAsync(m_registry);
+  if (g_achievementKillHandlerId != 0) {
+    NoMoreDay::CombatEventDispatcher::Unregister(
+        NoMoreDay::CombatEventType::OnKill, g_achievementKillHandlerId);
+    g_achievementKillHandlerId = 0;
+  }
+  // 先解绑成就回调并保存，避免 UI 销毁后解锁事件访问悬空 host。
+  NoMoreDay::AchievementSystem::Get().ClearUnlockCallback();
+  NoMoreDay::AchievementSystem::Get().Save();
+  m_context.openHeirloomAltar = nullptr;
+  if (!m_saveManager.flushGlobalSaveSync(m_registry)) {
+    LOG_ERROR("Game::cleanup: Failed to flush final global save.");
+  }
 
   m_executor.wait_for_all();
 

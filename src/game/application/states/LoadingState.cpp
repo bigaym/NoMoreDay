@@ -48,7 +48,7 @@ namespace NoMoreDay {
             return false;
         }
 
-        return true; // Block updates below
+        return false; // Block updates below while loading or during completion
     }
 
     void LoadingState::OnRender() {

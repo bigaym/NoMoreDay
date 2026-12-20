@@ -18,12 +18,15 @@
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/components/SkillTrainerComponent.hpp"
+#include "game/foundation/components/HeirloomAltarComponent.hpp"
+#include "game/foundation/SharedContext.hpp"
 #include "game/foundation/data/SkillRegistry.hpp"
 #include "game/systems/item/InventorySystem.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <utility>
 #include <vector>
 
@@ -141,12 +144,13 @@ void CopySnapshotPreservingCapacity(GameUiSnapshot& dst, const GameUiSnapshot& s
 
 // Stage 5.2：城镇交互候选（技能训练师 / 仓库 / 训练木桩），按交互半径
 // 100px 取最近者。每帧计算一次，既驱动 E 键分发也驱动训练师提示。
-enum class NearbyKind : std::uint8_t { None, Stash, Dummy, Trainer };
+enum class NearbyKind : std::uint8_t { None, Stash, Dummy, Trainer, HeirloomAltar };
 
 struct NearbyInteractable {
   NearbyKind kind = NearbyKind::None;
   entt::entity trainer = entt::null;
   entt::entity dummy = entt::null;
+  entt::entity altar = entt::null;
   NoMoreDay::StashType stashType = NoMoreDay::StashType::Personal;
 };
 
@@ -191,6 +195,18 @@ struct NearbyInteractable {
       bestDistSq = distSq;
       result.kind = NearbyKind::Dummy;
       result.dummy = entity;
+    }
+  }
+  auto altarView = registry.view<NoMoreDay::HeirloomAltarComponent, Position>();
+  for (auto entity : altarView) {
+    const auto &pos = altarView.get<Position>(entity);
+    const float dx = pos.x - px;
+    const float dy = pos.y - py;
+    const float distSq = dx * dx + dy * dy;
+    if (distSq < bestDistSq) {
+      bestDistSq = distSq;
+      result.kind = NearbyKind::HeirloomAltar;
+      result.altar = entity;
     }
   }
   return result;
@@ -538,6 +554,9 @@ void GameUiHost::Update(entt::registry &registry,
   m_skillShop.SetInteractHint(m_snapshot.player.hasPlayer &&
                               !m_skillShop.IsVisible() &&
                               nearby.kind == NearbyKind::Trainer);
+  m_showAltarHint = m_snapshot.player.hasPlayer &&
+                    !IsAnyPanelOpen() && !m_skillShop.IsVisible() &&
+                    nearby.kind == NearbyKind::HeirloomAltar;
 
   if (IsKeyPressed(KEY_E)) {
     if (m_skillShop.IsVisible()) {
@@ -560,6 +579,11 @@ void GameUiHost::Update(entt::registry &registry,
       intent.kind = GameUiIntentKind::ToggleTrainingDummy;
       intent.payload.sourceDomainId = entt::to_integral(nearby.dummy);
       EnqueueIntent(intent);
+    } else if (nearby.kind == NearbyKind::HeirloomAltar) {
+      if (auto *shared = NoMoreDay::GetSharedContext(registry);
+          shared && shared->openHeirloomAltar) {
+        shared->openHeirloomAltar();
+      }
     }
   }
 
@@ -707,6 +731,68 @@ void GameUiHost::Update(entt::registry &registry,
   if (uiInput.pointer.released && m_dragSession.IsDragging()) {
     m_dragSession.Clear();
   }
+}
+
+void GameUiHost::TickToasts(float dt) noexcept {
+  if (dt <= 0.0f) {
+    return;
+  }
+  // 成就 Toast 计时推进：固定数组原地更新，不分配内存。
+  for (std::size_t i = 0; i < kMaxToasts; ++i) {
+    auto &toast = m_toasts[i];
+    if (!toast.active) {
+      continue;
+    }
+    toast.age += dt;
+    if (toast.age >= kToastLifetime) {
+      toast.active = false;
+      toast.length = 0;
+      toast.text[0] = '\0';
+    }
+  }
+}
+
+void GameUiHost::PushToast(std::string_view text) {
+  if (text.empty()) {
+    return;
+  }
+  ToastEntry &slot = m_toasts[m_toastCursor % kMaxToasts];
+  // 复用统一 UTF-8 安全截断，避免多字节字符被截成半个码点。
+  utils::Utf8SafeCopy(slot.text.data(), ToastEntry::kMaxBytes, text);
+  const size_t copyBytes = std::strlen(slot.text.data());
+  slot.length = copyBytes;
+  slot.age = 0.0f;
+  slot.active = true;
+  m_toastCursor = (m_toastCursor + 1) % kMaxToasts;
+}
+
+std::size_t GameUiHost::ActiveToastCount() const noexcept {
+  std::size_t count = 0;
+  for (std::size_t i = 0; i < kMaxToasts; ++i) {
+    if (m_toasts[i].active) {
+      ++count;
+    }
+  }
+  return count;
+}
+
+bool GameUiHost::HasToast(std::string_view text) const noexcept {
+  for (std::size_t i = 0; i < kMaxToasts; ++i) {
+    if (m_toasts[i].active && m_toasts[i].view() == text) {
+      return true;
+    }
+  }
+  return false;
+}
+
+void GameUiHost::ClearToasts() noexcept {
+  for (std::size_t i = 0; i < kMaxToasts; ++i) {
+    m_toasts[i].active = false;
+    m_toasts[i].age = 0.0f;
+    m_toasts[i].length = 0;
+    m_toasts[i].text[0] = '\0';
+  }
+  m_toastCursor = 0;
 }
 
 
@@ -946,6 +1032,57 @@ void GameUiHost::Draw(const LevelManager &levelManager,
   // R4: single-pass submit of the finalized draw list (prepared + sorted in
   // PrepareRender) onto the native framebuffer.
   m_backend.Render(m_viewport, m_drawList);
+
+  // 成就 Toast 与祭坛交互提示：固定容量文本直接绘制，中文走全局 UI 字体。
+  Font font = UISystem::GetFont();
+  const bool hasFont =
+      font.texture.id != 0 && font.glyphs != nullptr && font.glyphCount > 0;
+  const int screenW = GetScreenWidth();
+  if (m_showAltarHint) {
+    const char *hint = "按 E 使用传家宝祭坛";
+    const float fontSize = 20.0f;
+    const float textW = hasFont
+                            ? MeasureTextEx(font, hint, fontSize, 1.0f).x
+                            : static_cast<float>(MeasureText(hint, 20));
+    const float x = (static_cast<float>(screenW) - textW) * 0.5f;
+    const float y = static_cast<float>(GetScreenHeight()) - 90.0f;
+    if (hasFont) {
+      DrawTextEx(font, hint, {x, y}, fontSize, 1.0f, YELLOW);
+    } else {
+      DrawText(hint, static_cast<int>(x), static_cast<int>(y), 20, YELLOW);
+    }
+  }
+  float toastY = 24.0f;
+  for (std::size_t i = 0; i < kMaxToasts; ++i) {
+    const auto &toast = m_toasts[i];
+    if (!toast.active) {
+      continue;
+    }
+    const float fadeIn = std::min(1.0f, toast.age / 0.25f);
+    const float fadeOut =
+        std::min(1.0f, (kToastLifetime - toast.age) / 0.35f);
+    const float alpha = std::max(0.0f, std::min(fadeIn, fadeOut));
+    const char *text = toast.text.data();
+    const float fontSize = 20.0f;
+    const float textW = hasFont
+                            ? MeasureTextEx(font, text, fontSize, 1.0f).x
+                            : static_cast<float>(MeasureText(text, 20));
+    const float boxW = textW + 32.0f;
+    const float boxH = 38.0f;
+    const float x = (static_cast<float>(screenW) - boxW) * 0.5f;
+    DrawRectangleRounded({x, toastY, boxW, boxH}, 0.25f, 4,
+                         Fade(Color{20, 20, 28, 235}, alpha));
+    DrawRectangleRoundedLines({x, toastY, boxW, boxH}, 0.25f, 4,
+                              Fade(GOLD, alpha));
+    if (hasFont) {
+      DrawTextEx(font, text, {x + 16.0f, toastY + 8.0f}, fontSize, 1.0f,
+                 Fade(WHITE, alpha));
+    } else {
+      DrawText(text, static_cast<int>(x + 16.0f),
+               static_cast<int>(toastY + 8.0f), 20, Fade(WHITE, alpha));
+    }
+    toastY += boxH + 8.0f;
+  }
 }
 
 void GameUiHost::DrawMinimap(const LevelManager &levelManager,

@@ -36,6 +36,7 @@
 #include "game/foundation/components/Projectile.hpp"
 #include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/skill/BladeMasteryComponents.hpp"
+#include "game/foundation/components/HeirloomAltarComponent.hpp"
 #include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/foundation/components/skill/PersistentFieldComponents.hpp"
 #include "game/foundation/components/StashComponent.hpp"
@@ -257,6 +258,29 @@ void GameplayRenderAdapter::ExecuteScenePass(render::GameplayRenderFrame &frame)
 
     DrawText(label, static_cast<int>(pos.x), static_cast<int>(pos.y) - 20, 20,
              WHITE);
+    if (m_hasPlayer) {
+      const float dx = pos.x - m_playerPos.x;
+      const float dy = pos.y - m_playerPos.y;
+      if (dx * dx + dy * dy < 100.0f * 100.0f) {
+        DrawText("Press E", static_cast<int>(pos.x),
+                 static_cast<int>(pos.y) - 45, 24, YELLOW);
+      }
+    }
+  }
+
+  // 传家宝祭坛占位体：位于城镇中心斜对角，靠近提示 E 打开祭坛管理模式。
+  auto altarView =
+      frame.registry
+          .view<const Position, const NoMoreDay::HeirloomAltarPlaceholderRender>();
+  for (auto entity : altarView) {
+    const auto &pos = altarView.get<Position>(entity);
+    const auto &render =
+        altarView.get<NoMoreDay::HeirloomAltarPlaceholderRender>(entity);
+    DrawRectangle(static_cast<int>(pos.x), static_cast<int>(pos.y),
+                  static_cast<int>(render.WIDTH),
+                  static_cast<int>(render.HEIGHT), render.color);
+    DrawText("Heirloom Altar", static_cast<int>(pos.x),
+             static_cast<int>(pos.y) - 20, 20, WHITE);
     if (m_hasPlayer) {
       const float dx = pos.x - m_playerPos.x;
       const float dy = pos.y - m_playerPos.y;

@@ -2,6 +2,7 @@
 #include "TestCommon.hpp"
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
+#include <algorithm>
 #include <cstring>
 #include <filesystem>
 #include <functional>
@@ -13,8 +14,8 @@
 
 using namespace NoMoreDay;
 
-// 物品二进制 v4：新增 granted_active_skill_id，同时保持读取 v2/v3 旧档。
-static_assert(ITEM_STORE_BINARY_VERSION == 4, "Item store binary version must be 4.");
+// 物品二进制 v6：在 v5 基础上新增传家宝模板快照与运行时词缀，同时保持读取 v2-v5 旧档。
+static_assert(ITEM_STORE_BINARY_VERSION == 6, "Item store binary version must be 6.");
 static_assert(ITEM_STORE_MIN_READABLE_VERSION == 2,
               "Item store must keep reading v2 saves.");
 
@@ -798,8 +799,32 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Legacy v2 Compatibility") {
 
   std::stringstream out(std::ios::in | std::ios::out | std::ios::binary);
   REQUIRE(ItemPersistenceCodec::encodeStore(store, out));
-  const std::string v4Bytes = out.str();
+  const std::string v6Bytes = out.str();
 
+  // 去掉 v6 追加的“无模板快照标记 + 两个空运行时词缀列表计数”。
+  auto stripV6SideTail = [](uint32_t type, std::vector<uint8_t> &payload) {
+    if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+      REQUIRE(payload.size() >= 9);
+      const uint32_t zero = 0;
+      REQUIRE(payload[payload.size() - 9] == 0);
+      REQUIRE(std::memcmp(payload.data() + payload.size() - 8, &zero,
+                          sizeof(zero)) == 0);
+      REQUIRE(std::memcmp(payload.data() + payload.size() - 4, &zero,
+                          sizeof(zero)) == 0);
+      payload.resize(payload.size() - 9);
+    }
+  };
+  const std::string v5Bytes =
+      RewriteItemStoreSections(v6Bytes, 5, stripV6SideTail);
+
+  auto stripHeirloomActiveField = [](uint32_t type, std::vector<uint8_t> &payload) {
+    if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
+      REQUIRE(payload.size() >= 1);
+      // v5 在 granted_active_skill_id 后追加 1 字节 heirloom_active_this_run。
+      REQUIRE(payload.back() == 0);
+      payload.pop_back();
+    }
+  };
   auto stripGrantedField = [](uint32_t type, std::vector<uint8_t> &payload) {
     if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
       REQUIRE(payload.size() >= 4);
@@ -820,6 +845,12 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Legacy v2 Compatibility") {
       payload.resize(payload.size() - 4);
     }
   };
+
+  // v4 旧档：缺少 heirloom_active_this_run，读档补 0。
+  const std::string v4Bytes = RewriteItemStoreSections(
+      v5Bytes, 4, [&](uint32_t type, std::vector<uint8_t> &payload) {
+        stripHeirloomActiveField(type, payload);
+      });
 
   // v3 旧档：缺少 granted_active_skill_id，读档补 INVALID_SKILL_ID。
   const std::string v3Bytes = RewriteItemStoreSections(
@@ -959,10 +990,27 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Corrupted v3 Rejected") {
         validBytes, ITEM_STORE_BINARY_VERSION,
         [](uint32_t type, std::vector<uint8_t> &payload) {
           if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
-            REQUIRE(payload.size() >= 16);
-            // 尾部布局：status0, status1, granted, 计数；计数位于倒数第 4 字节之前。
-            // 删除最后一个 status id，但保留计数 2，模拟段内截断。
-            payload.erase(payload.end() - 8, payload.end() - 4);
+            // 在 v6 段负载中按内容定位状态列表，避免依赖后续新增字段的尾部偏移。
+            const uint32_t count = 2u;
+            const uint32_t status0 = 3701u;
+            const uint32_t status1 = 3702u;
+            std::vector<uint8_t> needle(sizeof(count) + sizeof(status0) +
+                                        sizeof(status1));
+            std::memcpy(needle.data(), &count, sizeof(count));
+            std::memcpy(needle.data() + sizeof(count), &status0,
+                        sizeof(status0));
+            std::memcpy(needle.data() + sizeof(count) + sizeof(status0),
+                        &status1, sizeof(status1));
+            const auto it = std::search(payload.begin(), payload.end(),
+                                        needle.begin(), needle.end());
+            REQUIRE(it != payload.end());
+            const size_t offset =
+                static_cast<size_t>(it - payload.begin());
+            // 删除最后一个 status id，保留计数 2，模拟段内截断。
+            payload.erase(payload.begin() + offset + sizeof(count) +
+                              sizeof(status0),
+                          payload.begin() + offset + sizeof(count) +
+                              sizeof(status0) + sizeof(status1));
           }
         });
     std::stringstream in(truncated, std::ios::in | std::ios::binary);
@@ -975,11 +1023,24 @@ TEST_CASE("[Unit] ItemPersistence - StatusSkillIds Corrupted v3 Rejected") {
         validBytes, ITEM_STORE_BINARY_VERSION,
         [](uint32_t type, std::vector<uint8_t> &payload) {
           if (type == static_cast<uint32_t>(SectionType::ItemSideTables)) {
-            REQUIRE(payload.size() >= 16);
-            // 尾部布局：计数, status0, status1, granted；计数位于倒数第 16 字节。
+            // 在 v6 段负载中按内容定位状态列表，避免依赖后续新增字段的尾部偏移。
+            const uint32_t count = 2u;
+            const uint32_t status0 = 3701u;
+            const uint32_t status1 = 3702u;
+            std::vector<uint8_t> needle(sizeof(count) + sizeof(status0) +
+                                        sizeof(status1));
+            std::memcpy(needle.data(), &count, sizeof(count));
+            std::memcpy(needle.data() + sizeof(count), &status0,
+                        sizeof(status0));
+            std::memcpy(needle.data() + sizeof(count) + sizeof(status0),
+                        &status1, sizeof(status1));
+            const auto it = std::search(payload.begin(), payload.end(),
+                                        needle.begin(), needle.end());
+            REQUIRE(it != payload.end());
+            const size_t offset =
+                static_cast<size_t>(it - payload.begin());
             const uint32_t tooMany = 65;
-            std::memcpy(payload.data() + payload.size() - 16, &tooMany,
-                        sizeof(tooMany));
+            std::memcpy(payload.data() + offset, &tooMany, sizeof(tooMany));
           }
         });
     std::stringstream in(overLimit, std::ios::in | std::ios::binary);

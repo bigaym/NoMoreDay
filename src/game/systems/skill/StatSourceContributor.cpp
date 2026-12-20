@@ -11,6 +11,7 @@
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/EntityModifierRuntimeComponent.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
+#include "game/foundation/components/HeirloomComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
@@ -34,6 +35,7 @@
 #include "game/foundation/contracts/CombatConstants.hpp"
 #include "game/contracts/CombatFormula.hpp"
 #include "game/systems/modifier/EquipmentModifierAdapter.hpp"
+#include "game/foundation/components/HeirloomScaling.hpp"
 #include "game/systems/modifier/MapModifierAdapter.hpp"
 #include "game/systems/modifier/MonsterModifierAdapter.hpp"
 #include "game/systems/modifier/ModifierEvaluator.hpp"
@@ -749,22 +751,33 @@ static void ContributeAttributeStats(entt::registry &registry,
 
   bool hasTitanGrip = false;
   AffixContext ctx{calcs, stats, registry, entity, hasTitanGrip, global_mods};
-  auto procAff = [&](const std::vector<Affix> &affs) {
+  auto procAff = [&](const std::vector<Affix> &affs, float scale = 1.0f) {
     for (const auto &a : affs) {
-      if (a.type == AffixType::PlusSkillLevelGeneric ||
+      // 传家宝缩放仅作用于数值型词缀；+技能等级与 TitanGrip 属于特殊语义，保持原值。
+      const bool isSpecialAffix =
+          a.type == AffixType::PlusSkillLevelGeneric ||
           a.type == AffixType::PlusAllSkills ||
-          a.type == AffixType::TitanGrip) {
-        AffixDispatcher::Get().Dispatch(ctx, a);
-      } else if (a.required_tags != Tag::None) {
+          a.type == AffixType::TitanGrip;
+      Affix scaledAffix;
+      const Affix *effective = &a;
+      if (scale != 1.0f && !isSpecialAffix) {
+        scaledAffix = a;
+        scaledAffix.value = a.value * scale;
+        effective = &scaledAffix;
+      }
+      const Affix &aff = *effective;
+      if (isSpecialAffix) {
+        AffixDispatcher::Get().Dispatch(ctx, aff);
+      } else if (aff.required_tags != Tag::None) {
         global_mods.stat_modifiers.push_back({
-            .value = a.value,
-            .type = static_cast<StatType>(a.type),
+            .value = aff.value,
+            .type = static_cast<StatType>(aff.type),
             .mode = ModifierMode::PercentAdd,
-            .required_tags = a.required_tags,
+            .required_tags = aff.required_tags,
             .source = ModifierSource::Item
         });
       } else {
-        AffixDispatcher::Get().Dispatch(ctx, a);
+        AffixDispatcher::Get().Dispatch(ctx, aff);
       }
     }
   };
@@ -780,24 +793,39 @@ static void ContributeAttributeStats(entt::registry &registry,
   float mainAtk = 0, offAtk = 0;
   
   if (auto *eq = std::get<3>(components)) {
+    const uint8_t playerLevel = [&]() -> uint8_t {
+      if (const auto *ps = registry.try_get<PlayerStats>(entity)) {
+        return static_cast<uint8_t>(
+            std::clamp(ps->level, 1, 255));
+      }
+      return 1;
+    }();
     for (const auto &eItem : eq->slots) {
       if (registry.valid(eItem) && registry.all_of<ItemComponent>(eItem)) {
         const auto &item = registry.get<ItemComponent>(eItem);
-        if (item.type == ItemType::Weapon && item.attack > 0) {
+        float heirloomScale = 1.0f;
+        if (const auto *hc = registry.try_get<HeirloomComponent>(eItem);
+            hc != nullptr && hc->is_active_this_run) {
+          heirloomScale = HeirloomScaling::calculateScalingFactor(
+              playerLevel, hc->original_level_requirement);
+        }
+        const float itemAttack = item.attack * heirloomScale;
+        const float itemDefense = item.defense * heirloomScale;
+        if (item.type == ItemType::Weapon && itemAttack > 0) {
           if (item.slot == EquipmentSlot::MainHand) {
-            mainAtk = item.attack;
+            mainAtk = itemAttack;
             hasMain = true;
             is2H = item.isTwoHanded;
           } else if (item.slot == EquipmentSlot::OffHand) {
-            offAtk = item.attack;
+            offAtk = itemAttack;
             hasOff = true;
           }
         }
-        procAff(item.implicits);
-        procAff(item.affixes);
-        if (item.defense > 0)
+        procAff(item.implicits, heirloomScale);
+        procAff(item.affixes, heirloomScale);
+        if (itemDefense > 0)
           ApplyStatModifier(calcs, StatType::Armor, ModifierMode::Flat,
-                            item.defense);
+                            itemDefense);
         for (auto r : item.sockets) {
           if (registry.valid(r) && registry.all_of<RuneComponent>(r)) {
             const auto &rune = registry.get<RuneComponent>(r);

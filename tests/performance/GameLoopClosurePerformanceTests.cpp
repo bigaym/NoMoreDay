@@ -6,8 +6,11 @@
 #include "game/foundation/components/EndgameModifiers.hpp"
 #include "game/foundation/components/EnemyComponent.hpp"
 #include "game/foundation/components/EntityLifecycleComponents.hpp"
+#include "game/foundation/components/EquipmentComponent.hpp"
 #include "game/foundation/components/FactionComponent.hpp"
 #include "game/foundation/components/GameplayCommonComponents.hpp"
+#include "game/foundation/components/HeirloomComponent.hpp"
+#include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/PlayerState.hpp"
 #include "game/foundation/components/TransformComponents.hpp"
@@ -16,16 +19,24 @@
 #include "game/systems/combat/EndgameModifierContract.hpp"
 #include "game/systems/combat/XPAwardingSystem.hpp"
 #include "game/systems/item/DropSystem.hpp"
+#include "game/systems/item/InventorySystem.hpp"
+#include "game/systems/item/ItemFactory.hpp"
+#include "game/systems/item/storage/ItemTemplateRegistry.hpp"
 #include "game/systems/nemesis/FactionAggroSystem.hpp"
+#include "game/application/ui/GameUiHost.hpp"
+#include "game/application/states/AchievementSystem.hpp"
 #include "game/systems/world/CorruptionSystem.hpp"
+#include "game/foundation/components/HeirloomScaling.hpp"
 
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
+#include <cstdio>
 #include <cstdlib>
 #include <iostream>
 #include <new>
+#include <string_view>
 #include <vector>
 
 #if defined(_MSC_VER)
@@ -287,9 +298,19 @@ TEST_CASE("[Performance] GameLoopClosure - 200 enemies 3600 frames baseline") {
   std::cout << "[GameLoopClosure][Baseline] median mean_ms=" << medMean
             << " p95_ms=" << medP95 << " p99_ms=" << medP99 << std::endl;
 
-  // D-4 绝对 P95/P99 天花板（W1-T0 实测中位 P95=0.0609ms / P99=0.0714ms）。
+  // D-4 第一层：绝对 P95/P99 天花板（无头确定性场景，防灾难性退化）。
   CHECK(medP95 <= 4.0);
   CHECK(medP99 <= 6.0);
+
+  // D-4 第二层：相对 W1-T0 同机基线（docs/dev-log.md 记录的改动前 3 次中位数）：
+  // 平均帧耗不得超过基线 +10%，P99 不得超过基线 +15%。
+  constexpr double kBaselineMeanMs = 0.0399137;
+  constexpr double kBaselineP99Ms = 0.0714;
+  std::cout << "[GameLoopClosure][Baseline] relative mean_ratio="
+            << (medMean / kBaselineMeanMs)
+            << " p99_ratio=" << (medP99 / kBaselineP99Ms) << std::endl;
+  CHECK(medMean <= kBaselineMeanMs * 1.10);
+  CHECK(medP99 <= kBaselineP99Ms * 1.15);
 }
 
 TEST_CASE("[Performance] GameLoopClosure - Hot path zero heap allocations") {
@@ -406,6 +427,173 @@ TEST_CASE("[Performance] GameLoopClosure - Hot path zero heap allocations") {
   DropSystem::Shutdown();
   CorruptionSystem::Get().reset();
   NemesisDataStore::Get().Reset();
+}
+
+TEST_CASE("[Performance] GameLoopClosure - Wave2 hot paths zero allocations") {
+  TestSetupScope scope;
+
+  auto &achievements = AchievementSystem::Get();
+  achievements.ClearAll();
+  achievements.RegisterDefaultAchievements();
+  const AchievementHandle kill100 =
+      achievements.GetDefaultHandle(AchievementId::Kill100Enemies);
+  REQUIRE(kill100 != kInvalidAchievementHandle);
+  {
+    HeapAllocScope alloc;
+    for (int i = 0; i < 90; ++i) {
+      achievements.UpdateProgress(kill100, 1);
+    }
+    CHECK(alloc.count() == 0);
+  }
+
+  volatile float scalingSink = 0.0f;
+  {
+    HeapAllocScope alloc;
+    for (uint8_t level = 1; level < 50; level += 3) {
+      scalingSink += HeirloomScaling::calculateScalingFactor(level, 50);
+      scalingSink += HeirloomScaling::calculateEffectivePowerPercent(level, 50);
+    }
+    CHECK(alloc.count() == 0);
+  }
+
+  // 激活传家宝后的玩家 StatsSystem 重算：初始化/预热在断言外，
+  // 测量仅包含一次真实重算（含动态 HeirloomScaling 与词缀贡献）。
+  ItemTemplateRegistry::Instance().initializeDefaults();
+  {
+    entt::registry registry;
+    const entt::entity player = registry.create();
+    registry.emplace<PlayerTag>(player);
+    auto &playerStats = registry.emplace<PlayerStats>(player);
+    playerStats.level = 10;
+    registry.emplace<PlayerLevel>(player, 10);
+    registry.emplace<CombatStats>(player);
+    registry.emplace<PrimaryStats>(player);
+    registry.emplace<Position>(player, 0.0f, 0.0f);
+    registry.emplace<InventoryComponent>(player);
+    registry.emplace<EquipmentComponent>(player);
+    registry.emplace<EndgameModifierRuntimeComponent>(player);
+    StatsSystem::Initialize(registry);
+
+    const entt::entity weapon =
+        ItemFactory::createWeapon(registry, 50, Rarity::Legendary);
+    auto &weaponComp = registry.get<ItemComponent>(weapon);
+    auto &heirloom = registry.emplace<HeirloomComponent>(weapon);
+    heirloom.tier = 2;
+    heirloom.original_level_requirement = 50;
+    heirloom.is_active_this_run = true;
+    heirloom.display_name = weaponComp.name;
+    heirloom.original_rarity = static_cast<uint8_t>(Rarity::Legendary);
+    REQUIRE(InventorySystem::equipItem(registry, player, weapon,
+                                       EquipmentSlot::MainHand));
+    StatsSystem::Recalculate(registry, player);
+    // 预热 ECS 分组与属性求值缓存：首次调用建立分组索引/缓存属于初始化成本，
+    // 稳态单帧重算不得发生堆分配。
+    registry.emplace_or_replace<StatsDirty>(player);
+    StatsSystem::update(registry);
+    REQUIRE(registry.get<CombatStats>(player).max_weapon_damage > 0.0f);
+
+    registry.emplace_or_replace<StatsDirty>(player);
+    {
+      HeapAllocScope alloc;
+      StatsSystem::update(registry);
+      CHECK(alloc.count() == 0);
+    }
+    StatsSystem::Shutdown(registry);
+  }
+
+  // 真实 OnKill 事件分发 -> 成就进度/解锁 -> 解锁回调栈缓冲拼接 -> Toast 入队。
+  ui::GameUiHost host;
+  host.ClearToasts();
+  achievements.ClearAll();
+  achievements.RegisterDefaultAchievements();
+  achievements.SetUnlockCallback([&host](const Achievement &achievement) {
+    char toastText[160] = {};
+    const int written = std::snprintf(toastText, sizeof(toastText),
+                                      "成就解锁：%s",
+                                      achievement.name.c_str());
+    if (written <= 0) {
+      return;
+    }
+    const size_t length =
+        std::min(static_cast<size_t>(written), sizeof(toastText) - 1);
+    host.PushToast(std::string_view(toastText, length));
+  });
+
+  CombatEventDispatcher::Clear();
+  const uint32_t killHandler = CombatEventDispatcher::Register(
+      CombatEventType::OnKill,
+      [](entt::registry &registry, const CombatEvent &event) {
+        if (!registry.valid(event.source) ||
+            !registry.any_of<PlayerTag>(event.source) ||
+            !registry.valid(event.target)) {
+          return;
+        }
+        auto &system = AchievementSystem::Get();
+        system.UpdateProgress(AchievementId::FirstBlood, 1);
+        system.UpdateProgress(AchievementId::Kill100Enemies, 1);
+        system.UpdateProgress(AchievementId::Kill1000Enemies, 1);
+      },
+      50);
+  REQUIRE(killHandler != 0);
+
+  entt::registry eventRegistry;
+  const entt::entity player = eventRegistry.create();
+  eventRegistry.emplace<PlayerTag>(player);
+  const entt::entity enemy = eventRegistry.create();
+  CombatEvent killEvent;
+  killEvent.type = CombatEventType::OnKill;
+  killEvent.source = player;
+  killEvent.target = enemy;
+  // 预热首杀解锁并消费 Drop/Proc 相关惰性状态，再布置百杀临界进度。
+  CombatEventDispatcher::Dispatch(eventRegistry, killEvent);
+  REQUIRE(achievements.GetAchievement(AchievementId::FirstBlood)->unlocked);
+  host.ClearToasts();
+  achievements.SetProgress(AchievementId::Kill100Enemies, 99);
+  {
+    HeapAllocScope alloc;
+    CombatEventDispatcher::Dispatch(eventRegistry, killEvent);
+    CHECK(alloc.count() == 0);
+  }
+  const Achievement *kill100State =
+      achievements.GetAchievement(AchievementId::Kill100Enemies);
+  REQUIRE(kill100State != nullptr);
+  REQUIRE(kill100State->unlocked);
+  const std::string expectedToast = "成就解锁：" + kill100State->name;
+  CHECK(host.ActiveToastCount() == 1);
+  CHECK(host.HasToast(expectedToast));
+
+  // Toast 渲染滑入/计时/过期完全独立于模态状态更新。
+  bool hasToast = false;
+  bool toastExpired = false;
+  {
+    HeapAllocScope alloc;
+    host.TickToasts(0.016f);
+    hasToast = host.HasToast(expectedToast);
+    host.TickToasts(4.0f);
+    toastExpired = host.ActiveToastCount() == 0;
+    CHECK(alloc.count() == 0);
+  }
+  CHECK(hasToast);
+  CHECK(toastExpired);
+
+  host.ClearToasts();
+  bool pushed = false;
+  std::size_t toastCount = 0;
+  {
+    HeapAllocScope alloc;
+    host.PushToast("Wave2 toast");
+    pushed = host.HasToast("Wave2 toast");
+    toastCount = host.ActiveToastCount();
+    host.ClearToasts();
+    CHECK(alloc.count() == 0);
+  }
+  CHECK(pushed);
+  CHECK(toastCount == 1);
+
+  CombatEventDispatcher::Unregister(CombatEventType::OnKill, killHandler);
+  CombatEventDispatcher::Clear();
+  achievements.ClearUnlockCallback();
+  achievements.ClearAll();
 }
 
 } // namespace NoMoreDay

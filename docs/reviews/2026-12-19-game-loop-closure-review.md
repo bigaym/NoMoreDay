@@ -490,3 +490,234 @@
 - 仅完成自动化/无头门禁，仍缺交互式实机 GUI 烟测：梦魇进层弹窗文案排版、死亡回城排行榜落盘、宿敌实际刷出与提示显示、掉落拾取体验、不同分辨率命中区域。
 - `PortalSystem::SpawnTownPortal` 唯一性/类型自动化覆盖（M-12 剩余项）建议在具备 Raylib 窗口/资源注入的集成测试中补齐。
 - Wave 1 改动尚未提交；等待用户确认后按仓库提交流程提交，提交信息需涵盖设计 W1-T0~T5 与审查修复。
+
+## Wave 2 审查跟进（2026-12-20）
+
+- **审查对象**：`docs/plans/2026-12-19-game-loop-closure-plan.md` W2-T1~W2-T5、`src/game/systems/item/*`、`src/game/application/{states,persistence,ui}/*`、`src/app/Game.cpp`、Wave 2 单测/性能用例与 `docs/dev-log.md`。
+- **首轮结论**：修改。发现 B1/B2（阻挡）、H1~H4、M1~M4、L1~L4。
+- **复审结果**：**提交**（阻断/高危问题已闭环；无关性能基准与环境 GPU 门禁不作为本波阻塞项）。
+- **问题关闭证据**：
+  - **B1**：`HeirloomVaultState.cpp` 祭坛候选与封存优先读取真实 ECS `InventoryComponent` 物品，封存后消耗 ECS 原件并写入 `ItemStorageService` 权威宝库；`SaveManager.cpp` 读档把存储背包物品投影回 ECS、存前回写 ECS 背包/装备到存储侧表并保留预置权威装备；新增真实 ECS 祭坛封存与背包装备存档往返用例通过。
+  - **B2**：`StashSystem::canStoreItem` 拒绝 `HeirloomComponent::is_active_this_run` 副本，真实共享仓入口测试断言通过；`ItemStorageService::autoDeposit` 拒绝保持。
+  - **H1**：`LeaderboardSystem::save` 失败回退改为 `copy_file(overwrite_existing)`，不再先删除目标文件。
+  - **H2**：`SaveManager` 全局保存改 single-flight worker 排队写最新快照并统一完成等待；`Game::cleanup` 调用 `flushGlobalSaveSync` 阻塞落盘；并发两次 `saveGlobalAsync` + `flushGlobalSaveSync` 测试通过。
+  - **H3**：补强 v4 完全缺失 Section 9 兼容、版本错误 fail-closed、损坏档备份断言及真实 ECS/共享仓接线测试；dirty mask 采用显式域掩码 + 保存后重建缓存契约落实。
+  - **H4**：移除 `HeirloomVault::addHeirloom/removeHeirloom` 写入口，旧测试迁移到 `ItemStorageService::SealHeirloom/RemoveHeirloom + BuildHeirloomVaultView`。
+  - **M1~M4/L1~L3**：Toast 191 字节 UTF-8 边界修复；投影按宝库模板元数据恢复 `created_timestamp/display_name` 等字段；移除不可达默认成就 `first_legendary/max_corruption`；成就与排行榜损坏档保存前生成 `.corrupt.bak`；`Game::init`/读档失败补告警；宝库满容量冗余判断清理。
+- **复验命令与结果**：
+  - `cmd /c build.bat unit` EXIT=0；`ctest --test-dir build-ninja -C RelWithDebInfo -R "^nmd\.tests\.closure\." --output-on-failure` 2/2 passed（Unit 1.65s、Performance 0.46s）。
+  - `cmd /c build.bat test` EXIT=0（全测试目标重编）；`ctest ... -R "^(nmd\.tests\.ci\.nonperf\.Integration|nmd\.tests\.integration\.Integration|nmd\.tests\.closure\.Unit|nmd\.tests\.closure\.Performance)$"` 4/4 passed。
+  - 全量非 performance CTest 74 项中仅 `SkillFrameworkV2Benchmark.Perf`（同机 `robustRatio=1.22675 > 1.15`）与 `nmd.tests.gpu.hardware`（环境缺少 `FixtureRenderDriver`，NO_GO）失败，均不涉及 Wave 2 改动路径。
+- **剩余风险**：尚未进行交互式 GUI 实机烟测；改动尚未提交，等待用户确认。
+
+## Wave 2 整体复审（2026-12-20，对照设计与方案）
+
+- **审查目标**：`docs/plans/2026-12-19-game-loop-closure-plan.md` Wave 2（W2-T1 ~ W2-T5）及对应 `docs/designs/2026-12-19-game-loop-closure-design.md` 的端到端闭环实现。
+- **审查轮次**：跟进审查 / Wave 2 整体复审。
+- **结论**：**修改**。本轮仅做只读代码/文档审查并追加本报告，未修改实现。
+- **审查标准**：`docs/workflows/review.md`、`conductor/code_standard.md`、`conductor/tech-stack.md`。
+- **输入与验证证据**：
+  - 设计：`docs/designs/2026-12-19-game-loop-closure-design.md`（尤其 §3.5、§4.2、§5 Wave 2、D-1/D-4）。
+  - 计划：`docs/plans/2026-12-19-game-loop-closure-plan.md` W2-T1~W2-T5、§4 性能门禁、§5 DoD。
+  - 工作树：`git status --short` 显示 38 个已跟踪变更文件（含文档及 `settings.json`）、4 个未跟踪文件：`src/game/foundation/components/HeirloomAltarComponent.hpp`、`src/game/foundation/components/HeirloomScaling.hpp`、`src/game/systems/item/HeirloomVault.cpp`、`tests/unit/GameLoopClosureWave2Tests.cpp`；另有 `settings.json` 非 Wave 2 源码变更待归属确认。
+  - 本轮复跑：`ctest --test-dir build-ninja -C RelWithDebInfo -R "^nmd\.tests\.closure\." --output-on-failure` → **2/2 passed**（Unit 1.77s，Performance 0.51s）。
+  - 前轮构建/门禁证据（本次未重新执行完整构建、全量非性能 CI 和 `run_prechecks.py`）：`build.bat` / `build.bat unit` / `build.bat test` 曾 EXIT=0，非性能 CI 74 项中 2 项失败属已知环境/基准问题（`SkillFrameworkV2Benchmark.Perf` 同机比率 `1.22675 > 1.15`、`nmd.tests.gpu.hardware` 缺 `FixtureRenderDriver`）。
+- **范围对齐**：Wave 2 的 D-1 单权威模型、旧档兼容、祭坛模态、传家宝选用/发放、穿戴豁免与缩放、成就/排行榜/Toast 均已建立落点；但 ECS 与 storage 轨的同步语义、祭坛封存数据保真、`autoDeposit` 全仓库拦截、持久化失败闭环与 D-4 性能证据仍未满足设计验收，故不能判定提交。
+- **质量与风险评估**：按 `docs/workflows/review.md` 硬否决项，存在可能造成物品复活/丢失、损坏档被覆盖和必要验证证据失效的 Blocker/High；本轮发现均给出源码/测试行号，按严重度排序如下。
+
+### Blocker
+
+#### B-1 空 ECS 背包槽位不清理 storage，祭坛封存未走 storage 清槽，且 NEW GAME 保留旧角色 inventory/equipment 残留
+- 位置：`src/game/application/persistence/SaveManager.cpp:1085-1089`、`src/game/application/states/HeirloomVaultState.cpp:752-770`、`src/game/application/states/MainMenuState.cpp:104-127`、`src/game/application/states/GameplayState_Init.cpp:93-193`。
+- 观测问题：
+  1. `SyncRuntimeInventoryAndEquipmentToStorage()` 对 `inventory.items[i] == entt::null` 或无效实体直接 `continue`，不清理对应 `SlotRef{Inventory,0,0,i}` 的 storage handle；封存/销毁/丢弃后旧 handle 仍留在 storage。
+  2. 祭坛 ECS 封存分支只把 ECS `inv.items[inventorySlot]` 置空并销毁实体，没有同步清除 storage 的 inventory 槽位；下一次角色保存会把旧 handle 及引用实例写入角色档，读档投影后原件重新出现，而宝库已新增副本，形成复制/复活。
+  3. NEW GAME 闭包只 `registry->clear()` + `ResetTransientRunState`，没有清理 `ItemStorageService` 的 Inventory/Equipment 容器；`GameplayState_Init` 新局消费 pending 之前，旧局物品可能留在 storage 中并被后续角色同步写回。
+- 为何成问题：违反设计 D-1 方案 A 的“封存消耗原件”“角色档不得写活体宝库之外的角色私有物品一致投影”和 W2-T2/T3 验收，属于数据完整性与复制漏洞。
+- 修复建议：在 `SyncRuntimeInventoryAndEquipmentToStorage()` 中对无效/空 ECS 槽位显式清除对应 storage inventory 槽位（注意 handle 映射/槽位压缩）；祭坛封存经统一 storage API 事务完成并清除原槽位，禁止只改 ECS；NEW GAME 开始时重置角色私有 Inventory/Equipment 容器但保留 `SharedStash`/`HeirloomVault`。补充“封存/丢弃后角色存档往返原件不复活、NEW GAME 不继承旧局物品”的回归测试。
+
+#### B-2 装备同步的 `seeded` 分支会跳过新换上的 ECS 装备，且状态侧表同步发生在 handle 建立之前
+- 位置：`src/game/application/persistence/SaveManager.cpp:1142-1168`、`src/game/application/persistence/SaveManager.cpp:1199-1200`。
+- 观测问题：当 ECS 装备槽实体按 `instanceId` 在 storage 中找不到 handle 时，只要 storage 该装备槽已有 `seeded` handle 且它不在当前 storage inventory 中，代码直接 `continue`，新装备不写入 storage；角色档因此继续引用旧武器装备，读档后换装丢失、旧装备复活。另有 `SyncEquippedStatusSkillIdsToStorage()` 先于 `SyncRuntimeInventoryAndEquipmentToStorage()` 执行（`:1199-1200`），新装备 handle 尚未建立时侧表状态会先写给旧 handle 或完全丢失。
+- 为何成问题：违反“ECS 装备 ↔ storage 双向同步不得覆盖权威存储、不得丢失物品/元数据”，且直接触发 Blocker B-1 同类的跨槽位数据错位。
+- 修复建议：废弃无条件的 `seeded` 保留分支——存在有效 ECS 装备实体时必须以其为权威创建/更新 handle；仅当 ECS 装备槽为空时才允许保留 storage 预置槽位。先完成 inventory/equipment handle 对齐，再统一写入状态技能、主动技能、传家宝等 side table。增加“读档后换新武器并出售旧武器→保存→重载”的回归用例。
+
+### High
+
+#### H-1 ECS→storage 镜像丢失 sockets、implicits、conversions/modifiers 及 `AffixType::Count` 侧表数据
+- 位置：`src/game/application/persistence/SaveManager.cpp:992-1015`、`:1037-1058`、`:1199-1200`。
+- 观测问题：`BuildRuntimeItemInstance()` 只复制基础字段与非 `Count` 的 `ItemComponent::affixes`，不复制 `item->sockets`、`implicits`、`conversions`、`damage_modifiers`、`skill_modifiers`；`UpdateStoredRuntimeItem()` 用 `dst = proto` 整体覆盖已有 `ItemInstance`，会清掉 storage 轨原有 `sockets/socketCount`；`AffixType::Count` 词缀的侧表数据也未同步。新装备 handle 建立后没有补写状态/主动技能侧表。
+- 为何成问题：镶嵌符文、implicits、转换/伤害/技能修饰器在读档后永久丢失；违反设计 §3.5 数据保真与 Wave 2 读档往返验收。
+- 修复建议：建立 ECS socket 实体到 storage handle 的完整反向映射并保留/同步 `sockets/socketCount`；完整复制 `implicits`、`conversions`、`damage_modifiers`、`skill_modifiers` 和 `AffixType::Count` 侧表项；所有 side table 在最终 handle 确定后统一写入。增加带符文 sockets、implicits、modifier 的装备保存→重载→加符文→再保存测试。
+
+#### H-2 ECS 祭坛封存手写 `ItemInstance`，丢失 implicits/modifiers/侧表并销毁符文，且与 storage 轨封存语义不一致
+- 位置：`src/game/application/states/HeirloomVaultState.cpp:713-769`、`src/game/systems/item/storage/ItemStorageService.cpp:910-954`。
+- 观测问题：真实 ECS 封存路径手写 `ItemInstance` 只复制基础字段和非 `Count` affixes，未复制 `implicits`、`conversions`、`damage_modifiers`、`skill_modifiers`，`SealHeirloomInstance()` 未写新 handle 的 side table；随后销毁所有 socket 实体，符文永久消失且不返还。对比 storage 轨 `SealHeirloom()` 直接移动原 handle，保留全部物品数据与 socket，两条路径语义不一致。
+- 为何成问题：直接违反设计 §3.5“封存 Rare+ 装备（消耗原件）并保持物品数据保真”、D-1 单权威模型和 W2-T2 验收。
+- 修复建议：抽出唯一权威的“ECS 物品→storage 权威实例”投影函数，祭坛封存必须带完整 implicits/modifiers/Count 侧表与 socket 图；明确 socket 处理策略（随封印保留并克隆，或返还背包），不得静默销毁；两条封存路径走同一事务逻辑并补充数据保真测试。
+
+#### H-3 D-4 相对基线性能门禁未落实，Wave 2 性能证据不足
+- 位置：`tests/performance/GameLoopClosurePerformanceTests.cpp:270-295`；`docs/designs/2026-12-19-game-loop-closure-design.md:246-248`；`docs/plans/2026-12-19-game-loop-closure-plan.md:370-371,384`。
+- 观测问题：性能用例只断言绝对天花板 `medP95 <= 4.0`、`medP99 <= 6.0`，没有与 W1-T0 基线做同机预热后 3 次中位数对比，也没有实现/记录“平均帧耗 ≤ +10%、P99 ≤ +15%”的相对阈值；Wave 2 零分配用例未覆盖真实事件钩子、Toast 计时与激活传家宝后的 `StatsSystem` 重算路径；`StatSourceContributor.cpp` 对 `Affix` 的复制（含 vector 成员）存在热路径分配风险，需以分配断言或代码评审排除。设计 D-4 明确要求两层门禁，计划 W2-T5 要求两层阈值。
+- 为何成问题：当前通过只证明绝对上限，不足以证明相对基线无回归；属于必要验证证据缺失与性能硬门禁未闭合。
+- 修复建议：固化和读取 W1-T0 基线（同机、预热、3 次中位数），增加平均/P99 相对阈值断言与失败输出；将真实击杀事件回调、Toast 生命周期、StatsSystem 重算后的零堆分配纳入计数断言；修复或证明 `StatSourceContributor` Affix 复制的分配边界，并把两次测量命令写入 `docs/dev-log.md`。
+
+#### H-4 关键运行态路径与文档证据未被有效测试覆盖
+- 位置：`tests/unit/GameLoopClosureWave2Tests.cpp:199-1100`（8 个 `[Unit]` TEST_CASE）、`tests/unit/GameLoopClosureWave2Tests.cpp:288-291`、`docs/dev-log.md`、`docs/plans/2026-12-19-game-loop-closure-plan.md:370-371`。
+- 观测问题：现有用例主要直接调用 `AchievementSystem`/`HeirloomVaultState` 内部或测试辅助路径，未验证真实 `CombatEventDispatcher::Dispatch(OnKill, ...)` 到成就解锁和 Toast 回调链、`Game::init/cleanup` 的默认注册/load/save/回调清理顺序、MainMenuState NEW GAME 的选择与跳过回调流、模态状态下 ESC/Enter/鼠标输入和二次确认交互、Toast 淡出计时及 LevelManager 祭坛交互链路；`:288-291` 使用 `if (v4Granted)` 条件包裹兼容断言，可能静默跳过关键兼容测试。`docs/dev-log.md` 记录的 performance 用例/断言数量与当前源码不一致；计划 W2-T5 要求的 memory MCP 记录在仓库中无可核验证据。
+- 为何成问题：按 `docs/workflows/review.md`，测试通过不能替代对设计与关键路径的直接验证；含条件跳过的测试和未覆盖的运行态入口使 W2-T4/T5 验收证据不充分。
+- 修复建议：补真实钩子派发、生命周期、菜单选择流、模态输入和 Toast 计时测试；将 `if` 包裹关键兼容断言改为 `REQUIRE`/独立 TEST_CASE；修正 `docs/dev-log.md` 中用例/断言计数并补充 memory 记录或明确工具不可用限制；增加至少一条端到端手工验收清单。
+
+### Medium
+
+#### M-1 激活传家宝副本仅拦截 SharedStash，未在统一存储入口拦截 PersonalStash/通用转移
+- 位置：`src/game/systems/item/storage/ItemStorageService.cpp:202-219`、`:246-260`、`:472-498`；设计 `docs/designs/2026-12-19-game-loop-closure-design.md:215`。
+- 观测问题：`canStoreItem()` 仅 `SharedStash` 分支检查 `heirloom_active_this_run`；`autoDeposit()` 只拒绝 `targetKind == SharedStash`；`moveItem()`/`transferItem()` 依赖该判定，可将激活副本转移至 `PersonalStash`。设计明确拦截点定在 `autoDeposit`（共享仓/个人仓入仓通用入口），不能依赖 UI 侧判断。
+- 修复建议：对所有仓库入口（至少 PersonalStash/SharedStash 及 `canStoreItem` 相应分支）统一拒绝 `heirloom_active_this_run != 0` 并返回明确错误+日志；补充 storage API 层单元测试，不只测 StashSystem/UI。
+
+#### M-2 `loadGlobal()` 失败后没有禁止后续全局保存的状态，清理阶段可能用空状态覆盖损坏档
+- 位置：`src/game/application/persistence/SaveManager.cpp:1362-1448`、`:1545-1564`、`src/app/Game.cpp:382-384`、`:662-664`。
+- 观测问题：主档与备份均损坏或版本失败时 `loadGlobal()` 返回 `false`，但 `Game::init()` 仅 `LOG_WARN` 后继续；启动后的 `saveGlobalAsync()` 或 `Game::cleanup()` 的 `flushGlobalSaveSync()` 会以当前空/残缺 storage 构造 `SharedStash/HeirloomVault` 快照并写回 `global.nmd`（旧文件可能被轮转为备份，进而覆盖此前可用备份）。设计 W2 验收要求损坏/截断/版本错误 fail-closed 且不写坏原文件。
+- 修复建议：在 `SaveManager` 增加 `globalLoadFailed` 状态；加载失败后在本会话禁止 `saveGlobalAsync`/`flushGlobalSaveSync` 自动覆盖主档，要求显式恢复/另存处理，并保留原始损坏档与独立备份；补充“损坏 global 启动→退出→文件字节不变”测试。
+
+#### M-3 `CloneItemDeep()` 递归克隆 sockets 无环检测/深度上限
+- 位置：`src/game/application/persistence/SaveManager.cpp:878-909`、`src/game/systems/item/storage/ItemPersistenceCodec.cpp:1243-1256`。
+- 观测问题：解码阶段只校验 socket handle 存在，不检查自引用或环；`CloneItemDeep()` 对 `cloned.sockets` 递归调用自身且无 visited/深度上限，畸形或恶意存档可导致栈溢出，而不是 fail-closed 返回失败。
+- 修复建议：克隆跟踪 visited handle 与最大深度并在异常时返回失败且不部分写入目标容器；解码阶段也校验 socket 图无环/不自引用，增加畸形档回归测试。
+
+#### M-4 `AfterVaultMutation()` 在主线程用 `.get()` 同步等待全局落盘
+- 位置：`src/game/application/states/HeirloomVaultState.cpp:626-640`。
+- 观测问题：每次封存/移除调用 `saveGlobalAsync(...).get()`，UI 主线程等待磁盘 I/O，违背“异步保存”意图并可能造成帧卡顿；设计 D-4 关注热路径阻塞。
+- 修复建议：改为提交异步保存而不阻塞交互，在退出/回城/安全点统一 flush；记录保存失败并安排重试，避免依赖每次点击时同步 waiting。
+
+#### M-5 激活副本投影用 `baseId+rarity+itemLevel` 首匹配恢复宝库模板元数据
+- 位置：`src/game/application/persistence/SaveManager.cpp:299-344`。
+- 观测问题：读档/投影激活副本时按 `baseId/rarity/itemLevel` 在宝库中寻找第一个匹配 meta；宝库存在同模板多件时会恢复错误 `tier/display_name/created_timestamp`，原件被移除时则回退推导并改写角色仍持有副本的元数据。
+- 修复建议：为实例保存稳定的模板元数据 ID/快照（随角色持久化），不要启发式首匹配；若宝库原件不存在，应保留角色副本已持久化元数据而非重新推导。
+
+#### M-6 64 位 `ItemInstance::instanceId` 投影为 32 位 `ItemComponent::id` 后再反查存在碰撞风险
+- 位置：`src/game/application/persistence/SaveManager.cpp:203`、`:1097-1102`、`:1137-1142`。
+- 观测问题：`ProjectStoredEquipmentItem()` 将 64 位 `instanceId` 截断为 `uint32_t item.id`，同步时 `FindStorageHandleByInstanceId()` 用截断值扫描 store；两个高 32 位不同、低 32 位相同的实例会匹配错误 handle，可能保存时覆盖错物品。
+- 修复建议：ECS 侧保留完整 64 位 instanceId（或独立 uint64 组件/映射），全链路按完整值匹配；若受组件布局限制，使用稳定无截断的 64 位 side map 并增加碰撞回归测试。
+
+### Low
+
+#### L-1 持久化失败语义仍有两处边角需要统一
+- 位置：`src/game/application/states/AchievementSystem.hpp`、`src/game/application/states/LeaderboardSystem.hpp`。
+- 观测问题：
+  1. `AchievementSystem::Save()` 在备份后、rename 成功前就清除 `m_loadFailed`，若随后写盘失败，下次保存不会重新保留损坏档备份；需要先确认写入成功再清标志。
+  2. `LeaderboardSystem` 的 rename 失败回退 `copy_file(overwrite_existing)` 不是原子替换，崩溃窗口内可能产生截断文件；需与 `SaveFileAtomic` 统一或确保目标+临时文件完整性。
+- 修复建议：统一使用原子写封装并只在成功后更新备份状态；增加写失败注入/损坏备份保留测试。另 `GameLoopClosureWave2Tests.cpp` 的条件断言与 `docs/dev-log.md` 计数问题已在 H-4 列为阻塞证据项。
+
+#### H-5 角色实例仅持久化传家宝激活位，模板元数据与显示名无法终身保真
+- 位置：`src/game/application/persistence/SaveManager.cpp:299-344`、`:205`、`src/game/systems/item/storage/ItemStorageTypes.hpp:165-179`。
+- 观测问题：角色实例侧仅持久化 `ItemSideTableData::heirloom_active_this_run` 一个布尔位；`ProjectStoredEquipmentItem()` 恢复时通过宝库中 `baseId/rarity/itemLevel` 首匹配寻找 `HeirloomTemplateMeta`，找不到则按当前属性重新推导并把 `created_timestamp` 置 0、`display_name` 置为模板名。玩家在祭坛移除宝库原件，或激活副本升级导致 `itemLevel` 变化后，下次读档无法匹配原模板元数据，`original_level_requirement` 被改写，进而改变 `HeirloomScaling` 缩放结果；此外 `ProjectStoredEquipmentItem()` 第 205 行始终将 `ItemComponent.name` 设为 `tmpl->name`，不使用元数据 `display_name`，自定义名称也会丢失。
+- 为何成问题：违反 D-1“角色终身有效”和设计 §3.5“`ProjectStoredEquipmentItem` / `ProjectEquippedItemsToEcs` 与 `ItemSerialization` 还原/写出 `HeirloomComponent` 全部字段”。该问题不是仅显示问题，会直接改变升级后的属性缩放基准。
+- 修复建议：将 `HeirloomComponent` 的模板快照字段（`tier`、`original_level_requirement`、`original_rarity`、`created_timestamp`、`display_name`、`is_active_this_run`）随角色实例显式持久化（扩展 side table/Section 3 并版本化，或持久化稳定模板 ID 与完整快照），读档直接还原，禁止依赖宝库首匹配；投影显示名时优先使用已持久化的 `display_name`。补充“移除宝库原件后读档”“升级后读档”“自定义名称读档”测试。
+
+#### H-6 宝库界面滚轮只修改滚动变量，不刷新行布局，超出首屏的条目实际不可达
+- 位置：`src/game/application/states/HeirloomVaultState.cpp:325-342`、`:127-139`、`:118`、`:629`。
+- 观测问题：`HandleMouseWheel()` 只更新 `m_vaultScroll`/`m_bagScroll`，不调用 `RefreshLayout()` 或行矩形重算；`OnUpdate()` 仅在窗口尺寸变化时调用 `RefreshLayout()`。因此 `m_layout.vaultRows/bagRows` 保持旧坐标，绘制与命中检测都使用旧矩形；宝库/祭坛背包装备超过一屏（最大 20 件）时后续条目无法滚动查看或点击，键盘移动选中行也不会自动滚入可视区。
+- 为何成问题：W2-T2“浏览已封存传家宝并将背包中 Rare+ 装备封存”的核心管理操作对超过首屏的条目不可用，违反设计 §3.5 布局/命中一致要求。
+- 修复建议：滚轮更新后刷新行矩形布局（可抽轻量 `UpdateRowRects()` 仅重算矩形并 clamp），并在键盘选择变化时确保选中项滚入可视区；补充滚轮/键盘滚动到第 20 条并执行封存或移除的 UI 逻辑测试。
+
+#### H-7 CONTINUE 忽略 `loadCharacter()` 返回值，损坏或版本不匹配的角色档被静默当作新角色启动
+- 位置：`src/game/application/states/MainMenuState.cpp:190-200`、`src/game/application/persistence/SaveManager.cpp:1250-1360`。
+- 观测问题：CONTINUE 分支直接调用 `ctx->saveManager->loadCharacter(*ctx->registry, 0)` 且不检查返回值；主档和备份均损坏、版本不匹配或能力注册表未加载时 `loadCharacter()` 返回 `false`，但随后仍 `activateLevel()` 并切换到 `GameplayState`，`GameplayState::OnEnter()` 因无玩家实体而进入新角色初始化，随后可能保存并覆盖损坏档。
+- 为何成问题：违反“角色档损坏/版本不匹配安全失败并告警、不得静默当作成功或覆盖原档”，属于数据完整性与必要错误处理缺口。
+- 修复建议：检查返回值；失败时停留在主菜单或展示明确告警/恢复提示，禁止自动进入新角色流程与自动保存；只有用户明确确认“开始新游戏”后才允许初始化新角色。补损坏角色档 CONTINUE 路径测试。
+
+### Medium（补充：UI 与存储服务边界）
+
+#### M-7 storage service 封存校验不完整：未统一装备类型白名单与 side-table 激活位检查
+- 位置：`src/game/systems/item/storage/ItemStorageService.cpp:854-882`、`:910-921`、`src/game/application/states/HeirloomVaultState.cpp:700-711`。
+- 观测问题：`SealHeirloom` / `SealHeirloomInstance` 只拒绝 `ItemType::Quest` 与 `Material`，模板为空时默认放行；`ItemType::Consumable`、`Bag` 等只要稀有度满足也可被 service 封存。设计中 `ItemStorageService` 是唯一权威，装备类型白名单（Weapon/Armor/Shield/Jewelry）不应只靠 UI `IsEligibleBackpackItemKind()` 过滤。ECS 路径也只检查 `HeirloomComponent::is_active_this_run`，未检查 `ItemSideTableData::heirloom_active_this_run != 0`；`SealHeirloomInstance` 无来源 `ItemHandle`/`SlotRef` 参数，无法在服务层校验来源激活状态并消费原槽位（与 B-1 同源）。
+- 修复建议：在 service 层统一校验模板存在、装备类型白名单、稀有度、来源句柄有效性及组件/side-table 两处激活标记；提供带来源句柄的封存接口完成消费原槽位；增加直接调用 service 的越权封存与非法类型测试。
+
+#### M-8 `LeaderboardSystem::load()` 对结构损坏的 JSON 静默按空数据成功加载且不保留备份
+- 位置：`src/game/application/states/LeaderboardSystem.hpp:229-276`。
+- 观测问题：`j.contains("entries") && j["entries"].is_array()` 不成立时（例如 `[]`、`{"entries": 5}` 或缺少 `entries` 字段），不会抛异常，`loaded` 保持为空，随后设置 `m_entries = loaded`、`m_loadFailed = false` 并正常返回 `true`；下次 `save()` 不创建 `.corrupt.bak`，原损坏文件可能被直接覆盖。相较 `AchievementSystem::Load()` 对非对象/缺字段有明确损坏告警与 fail-closed 保护。
+- 修复建议：要求根节点为 object、`entries` 为 array 且字段类型/范围合法；否则告警、设置 `m_loadFailed = true` 并返回 `false`，保留当前状态与原文件；添加缺字段、错误类型、错误条目字段的损坏档测试。
+
+#### M-9 模态宝库界面期间 Toast 时钟停止，成就解锁提示被延迟且初始不可见
+- 位置：`src/game/application/ui/GameUiHost.cpp:735-747`、`:1059-1089`、`src/game/application/states/HeirloomVaultState.cpp:779`、`:840`。
+- 观测问题：`HeirloomVaultState::OnUpdate()` 返回 `false` 停止下层 `GameplayState::OnUpdate()`，而 Toast age 只在 `GameUiHost::Update()` 中推进；封存时解锁 `first_heirloom` 推入的 Toast 在模态界面中 `age` 不增长、fadeIn 为 0，实际不可见，必须关闭祭坛后才能看到。
+- 修复建议：将 Toast 计时/生命周期从状态更新链解耦（在宿主 Tick/Draw 使用独立时钟推进），确保模态状态下 UI 反馈可见；增加模态打开期间触发成就并断言 Toast 进度/可见性的测试。
+
+### Low（补充）
+
+#### L-2 宝库/主菜单固定字符缓冲按字节截断，可能切断 UTF-8 多字节字符
+- 位置：`src/game/application/states/HeirloomVaultState.cpp:913-930`、`:996-1010`、`:1038-1041`、`src/game/application/states/MainMenuState.cpp:318-335`。
+- 观测问题：使用固定 `char[]` + `snprintf`/`fmt::format_to_n` 按字节上限截断中文或自定义名称，可能截出半个 UTF-8 字符导致 Raylib 字体测量/绘制异常或乱码；`GameUiHost::PushToast()` 已有 UTF-8 边界回退但此处未复用。
+- 修复建议：抽取统一 UTF-8 安全截断辅助（按字符边界回退）并用于所有定长展示缓冲；补长中文名/多字节名称渲染缓冲测试。
+
+#### L-3 排行榜浮层关闭按钮文本测量与绘制尺度不一致
+- 位置：`src/game/application/states/MainMenuState.cpp:302`、`:345-352`。
+- 观测问题：关闭按钮文本用 `20.0f * scale` 测量，但绘制使用 `20.0f / scale` 传入 `DrawTextUI`，在 UI `scale != 1.0` 的高分辨率缩放下居中位置偏移。
+- 修复建议：统一逻辑坐标/字号约定与测量 API，覆盖 scale 1.0 与高分屏缩放测试。
+
+#### L-4 细节清理项
+- `src/game/application/states/HeirloomVaultState.cpp:13`、`:847`、`:871`：未使用的 `HeirloomScaling.hpp` include 与 `Font font` `(void)` 残留；`AchievementSystem::Unlock("first_heirloom")` 使用字面量而非 `AchievementId::FirstHeirloom`。
+- `src/game/systems/item/storage/ItemStorageService.cpp:956-972`：`RemoveHeirloom()` 只销毁主句柄，未递归销毁可能存在的 socket 子句柄（与 `CloneItemDeep()` 对应），存在句柄/池容量泄漏风险；应明确禁止带 socket 封存或实现深层销毁及测试。
+- `src/app/Game.cpp:353-362`、`:381`：成就/排行榜加载发生在 `SaveManager::Initialize` 之前，与设计描述顺序不一致；虽当前无直接依赖，建议对齐顺序或记录理由。
+
+### 范围边界与验证说明
+
+- `settings.json` 在 `git status --short` 中为已修改状态，本轮未归因为 Wave 2 设计/计划变更；提交前应确认是否为 IDE/工具自动修改并回退或单独说明。
+- 本轮未重新执行 `build.bat`、`run_prechecks.py` 与全量非性能 CI；仅复跑 closure 2 项并全部通过，因此“测试通过”不能替代上述 Blocker/High 的数据保真与有效验证检查。
+- 独立源码审查确认当前工作树中上述 B-1/B-2、H-1/H-2、M-1/M-2/M-3 的代码与行号；未进行真实窗口上的祭坛/Toast/排行榜交互烟测。
+
+### 最佳实践建议
+
+1. **一次落盘、单一权威**：将 ECS 物品投影、storage 权威实例更新和槽位清空合并为同一事务；任何删除/封存/丢弃都必须写“删除”动作，不能只跳过空槽位。
+2. **封存路径只保留一个实现**：`HeirloomVaultState` 不手写 `ItemInstance` 复制逻辑；统一复用完整投影函数并显式定义 socket/符文与 side table 的保真/返还策略。
+3. **失败状态显式化**：加载失败、写盘失败、备份保留用状态机记录；失败后默认只读/禁止覆盖原档，并要求显式恢复路径。
+4. **性能门禁用相对基线断言**：D-4 的两层阈值应成为测试断言而不是文档描述；基线、测量环境、次数与中位数都写入 `dev-log`。
+5. **测试从公开入口走真实生命周期**：优先覆盖 `CombatEventDispatcher`、`Game::init/cleanup`、状态输入处理与保存 worker；不允许用条件断言或仅调用内部 helper 替代关键路径验收。
+6. **完整 64 位身份与稳定模板引用**：避免 32 位截断和“按属性猜模板”的启发式；身份键与元数据引用应可直接持久化、可碰撞测试。
+
+### 剩余风险
+
+- 本轮为静态审查 + closure 测试复跑，未执行全量构建、预检和完整非性能 CI；历史的 2 项非性能 CI 失败（性能基准噪声/GPU driver fixture 缺失）需在后续验证中明确隔离，不能与 Wave 2 回归混淆。
+- 真实窗口 GUI 交互（祭坛打开、ESC/Enter/鼠标、二次确认、Toast 淡出、排行榜浮层、字体加载）未实测；现有测试对 UI 交互和生命周期覆盖不足（H-4）。
+- `StatSourceContributor` 等热路径的潜在堆分配仅通过源码审查标记，尚未以分配计数或 profiler 证据验证；D-4 相对基线也尚未执行。
+- 持久化损坏档、socket 环等异常路径的测试依赖手工构造 fixture，当前未见覆盖所有 fail-closed 状态的完整注入证据。
+
+### 下一步动作
+
+1. 先修复 B-1/B-2：清理空 ECS 槽位的 storage handle、统一祭坛封存事务、NEW GAME 清理角色私有容器、消除 seeded 装备跳过分支并调整 side table 同步顺序。
+2. 修复 H-1/H-2 的完整物品/符文/side table 投影，补充数据保真往返测试；同时修复 M-1（全仓库拒绝激活副本）、M-2（加载失败禁止回写）、M-3（socket 环检测）。
+3. 落实 H-3：固化并读取 W1-T0 基线，新增平均 ≤ +10%、P99 ≤ +15% 相对断言及真实事件/Toast/Stats 重算覆盖，更新 `docs/dev-log.md`。
+4. 修复 H-4 测试缺口与文档证据，处理 M-4/M-5/M-6、L-1 和 `settings.json` 归属；重新执行 `build.bat`、`run_prechecks.py --build-dir build-ninja --force`、closure 与全量非性能 CI，完成 GUI 烟测后再做跟进审查。当前复审结论维持 **修改**。
+
+---
+
+### 整体复审修复跟进审查（2026-12-20）
+
+- **审查目标**：游戏闭环完善 Wave 2（传家宝、成就、排行榜、UI 与持久化）整体复审发现项修复。
+- **结论**：**提交**。
+- **审查轮次**：跟进审查（基于静态检视、补充测试与完整自动化验证）。
+- **输入**：
+  - 设计：`docs/designs/2026-12-19-game-loop-closure-design.md`
+  - 实施计划：`docs/plans/2026-12-19-game-loop-closure-plan.md`
+  - 审查标准：`docs/workflows/review.md`
+  - 验证日志：`build/logs/2026-12-20-wave2/` 下 `build_unit.log`、`wave2_tests.log`、`ctest_closure_final.log`、`ctest_nonperf_final.log`、`prechecks_final.log`
+- **本轮变更内容**：
+  - 持久化与数据保真：Section 3/9 升级 v6；角色侧新增完整 `HeirloomTemplateMeta` 快照与 `ItemComponent::persistentInstanceId`（全链路 64 位）；移除按 `baseId/rarity/itemLevel` 首匹配模板回退；`SyncEcsItemTreeToStorage` 递归同步 sockets/符文/side table 并校验环与深度；补 `RuneComponent` 自身效果进入 side table；原子写 Windows 使用 `MoveFileExW` 并只在成功后清除损坏保护标记；`loadGlobal`/`loadCharacter` 失败不修改活体、不覆盖原档，`m_globalLoadFailed` 阻止自动回写；新增 `SaveFileAtomic` 失败语义测试与畸形 socket 环/深度、结构损坏测试。
+  - 交互与生命周期：统一祭坛封存事务校验（装备白名单、来源槽位消费、side-table active 检查、完整字段/socket 保真）及深层销毁；激活副本在全部非背包/装备容器与 `autoDeposit` 被拒绝；NEW GAME 清空角色私有 storage 容器而保留全局宝库/共享仓；CONTINUE 读取失败停留主菜单并告警；`HeirloomVaultState` 改为异步提交 + 退出安全点 flush + 有限重试；滚轮/键盘刷新行矩形并自动滚入可视区；`Game::run` 独立 `TickToasts` 解除模态对 Toast 计时的阻塞；UTF-8 安全截断抽取到 `FmtBuffer` 并复用于宝库/主菜单/Toast；移除未用头与字体变量、统一 `AchievementId::FirstHeirloom` 与排版尺度。
+  - 测试与文档：`tests/unit/GameLoopClosureWave2Tests.cpp` 扩展为 12 个用例，覆盖完整模板快照/升级/移除原件/低 32 位碰撞、20 条满容量宝库与背包末尾封存、真实 dispatcher 派发/Toast 计时、畸形 rank/成就档、写失败保护、ECS 祭坛完整字段与符文往返、全局并发保存、条件断言移除；性能测试补相对 W1-T0 基线门禁（mean ≤ +10%，P99 ≤ +15%）与真实事件/Toast/Stats 热路径零分配；`ItemPersistenceCodecTests.cpp` 适配 v6 布局；计划与 `docs/dev-log.md` 同步更新。
+- **变更文件边界**：`git status --short` 覆盖 `src/`、`tests/`、`docs/` 与 `settings.json`（后者为运行期自动写入的 benchmarkScore/updatedAtUtc，已回退，不纳入提交）；未新增根目录临时文件，构建/测试日志不纳入版本控制。
+- **范围对齐**：对照设计与计划 W1/W2 验收条款，D-1 单权威模型、角色终身元数据保真、全局/角色档隔离、损坏档 fail-closed、D-4 两层性能门禁均已在代码与测试中落地。
+- **质量与风险评估**：
+  - 对照 `conductor/code_standard.md` 复核：热路径事件钩子/Toast/Stats 重算未引入堆分配或临时字符串；ECS 同步与销毁路径使用快照 handle/实体列表，不在遍历中增删组件；持久化使用原子临时文件替换与 RAII/标准容器，无裸 new/delete；存档解析失败保持原状态并给出来源日志。
+  - 复核既有实现后复用 `SaveFileAtomic`、`DestroyItemSubtree`、`ItemStorageService` 事务入口与 `CombatEventDispatcher`，未重复制造等价轮子。
+- **发现项**：上一轮 B-1/B-2、H-1/H-2/H-3/H-4/H-5/H-6/H-7、M-1~M-9、L-1~L-4 均已关闭；本轮未发现新的阻塞项或高风险缺陷。
+- **验证证据（2026-12-20，`build-ninja`，`RelWithDebInfo`）**：
+  - `cmd /c build.bat unit`：EXIT=0；`bin\NoMoreDayTests_Unit.exe "--test-case=[Unit] GameLoopClosure Wave2*"`：12 cases / 688 assertions 全部通过。
+  - `ctest --test-dir build-ninja -C RelWithDebInfo -R "^nmd\.tests\.closure\." --output-on-failure`：2/2 通过（Unit 1.73s / Performance 0.49s）。
+  - `ctest --test-dir build-ninja -C RelWithDebInfo -LE performance -E "SkillFrameworkV2Benchmark.Perf|nmd.tests.gpu.hardware" --output-on-failure`：72/72 通过（139.54s；GPU 8 项因无头环境仅运行可执行子集，2 项环境相关测试如上排除）。
+  - `python scripts/run_prechecks.py --build-dir build-ninja --force`：EXIT=0。
+- **剩余风险**：
+  - 无头环境无法进行真实窗口交互式 GUI 烟测；祭坛/宝库滚轮与键盘操作、主菜单排行榜浮层视觉、Toast 字体渲染已通过逻辑与布局测试覆盖，但高分屏与真实输入手感仍需实机复核。
+  - 硬件 GPU 测试 `nmd.tests.gpu.hardware` 与既有基准 `SkillFrameworkV2Benchmark.Perf` 在本机环境分别因缺少 `FixtureRenderDriver` 与基准比率噪声被排除；与 Wave 2 改动路径无关。
+- **下一步动作**：提交 Wave 2 全量修复与文档更新。

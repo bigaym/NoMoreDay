@@ -13,6 +13,7 @@
 #include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/foundation/components/EquipmentComponent.hpp"
+#include "game/foundation/components/HeirloomComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/ItemStats.hpp"
@@ -37,6 +38,7 @@
 #include "game/foundation/data/StatusSkillIdsJson.hpp"
 #include "game/foundation/data/StatusSkillRegistry.hpp"
 #include "game/systems/item/ItemFactory.hpp"
+#include "game/systems/item/HeirloomVault.hpp"
 #include "game/systems/item/SharedStash.hpp"
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "game/systems/item/storage/ItemStorageService.hpp"
@@ -50,12 +52,17 @@
 #include "raylib.h"
 #include <tracy/Tracy.hpp>
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <condition_variable>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <sstream>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 #include "game/foundation/components/skill/SkillIds.hpp"
 #include "game/foundation/components/skill/SkillProfileDefs.hpp"
 #include "game/foundation/components/skill/BladeMasteryComponents.hpp"
@@ -63,6 +70,49 @@
 namespace fs = std::filesystem;
 
 namespace NoMoreDay {
+
+struct GlobalSaveState {
+  std::mutex mutex;
+  std::condition_variable cv;
+  bool workerActive = false;
+  uint64_t generation = 0;
+  uint64_t completedGeneration = 0;
+  ItemStorageService latestSnapshot;
+  std::vector<std::shared_ptr<std::promise<bool>>> waiters;
+};
+
+namespace {
+bool WriteGlobalSnapshot(const ItemStorageService &snapshot,
+                         const std::string &targetPath,
+                         const std::string &tempPath) {
+  try {
+    std::stringstream ss;
+    const uint32_t mask = ContainerDirtyFlags::TemplateFingerprint |
+                          ContainerDirtyFlags::ItemInstances |
+                          ContainerDirtyFlags::ItemSideTables |
+                          ContainerDirtyFlags::ItemSkillModifiers |
+                          ContainerDirtyFlags::SharedStash |
+                          ContainerDirtyFlags::HeirloomVault;
+    if (!ItemPersistenceCodec::encode(snapshot, ss, nullptr, mask, "")) {
+      LOG_ERROR("SaveManager: Failed to encode global binary save");
+      return false;
+    }
+
+    std::string str = ss.str();
+    std::vector<uint8_t> binaryData(str.begin(), str.end());
+    if (!ItemPersistenceCodec::SaveFileAtomic(targetPath, tempPath,
+                                               binaryData, true)) {
+      LOG_ERROR("SaveManager: Atomic save failed for global save");
+      return false;
+    }
+    LOG_INFO("SaveManager: Global save success (binary).");
+    return true;
+  } catch (const std::exception &e) {
+    LOG_ERROR("SaveManager: Global save failed: {}", e.what());
+    return false;
+  }
+}
+} // namespace
 
 ItemStorageService *SaveManager::GetItemStorageService(entt::registry *registry) noexcept {
   if (m_itemStorage) {
@@ -153,6 +203,7 @@ entt::entity ProjectStoredEquipmentItem(entt::registry &registry,
   auto itemEntity = registry.create();
   ItemComponent item;
   item.id = static_cast<uint32_t>(inst->instanceId);
+  item.persistentInstanceId = inst->instanceId;
   item.baseId = inst->baseId;
   item.name = tmpl != nullptr ? tmpl->name : std::string();
   item.description = tmpl != nullptr ? tmpl->description : std::string();
@@ -184,26 +235,50 @@ entt::entity ProjectStoredEquipmentItem(entt::registry &registry,
     item.setBonuses = tmpl->setBonuses;
   }
 
-  const size_t affixCount =
-      (std::min)(static_cast<size_t>(inst->affixCount), inst->affixes.size());
-  for (size_t i = 0; i < affixCount; ++i) {
-    const CompactAffix &compact = inst->affixes[i];
-    Affix affix;
-    affix.type = compact.type;
-    affix.value = compact.value;
-    affix.tier = compact.tier;
-    affix.isPrefix = compact.isPrefix;
-    item.affixes.push_back(affix);
-  }
-  if (side != nullptr && (!side->modifier_record_ids.empty() ||
-                          !side->status_skill_ids.empty() ||
-                          side->hasGrantedActiveSkill())) {
-    item.affixes.push_back(MakeSideDataAffix(side));
-  }
   if (side != nullptr) {
+    item.implicits = side->runtime_implicits;
     item.conversions = side->conversions;
     item.damage_modifiers = side->damage_modifiers;
     item.skill_modifiers = side->skill_modifiers;
+    // 技能卷轴以 ItemComponent::granted_active_skill_id 标识自身，需从侧表恢复身份。
+    if (item.type == ItemType::Consumable &&
+        IsAuxActiveSkillId(side->granted_active_skill_id)) {
+      item.granted_active_skill_id = side->granted_active_skill_id;
+    }
+  }
+
+  if (side != nullptr && !side->runtime_affixes.empty()) {
+    item.affixes = side->runtime_affixes;
+    bool hasSideDataAffix = false;
+    for (const Affix &a : item.affixes) {
+      if (a.type == AffixType::Count) {
+        hasSideDataAffix = true;
+        break;
+      }
+    }
+    if (!hasSideDataAffix &&
+        (!side->modifier_record_ids.empty() ||
+         !side->status_skill_ids.empty() ||
+         side->hasGrantedActiveSkill())) {
+      item.affixes.push_back(MakeSideDataAffix(side));
+    }
+  } else {
+    const size_t affixCount =
+        (std::min)(static_cast<size_t>(inst->affixCount), inst->affixes.size());
+    for (size_t i = 0; i < affixCount; ++i) {
+      const CompactAffix &compact = inst->affixes[i];
+      Affix affix;
+      affix.type = compact.type;
+      affix.value = compact.value;
+      affix.tier = compact.tier;
+      affix.isPrefix = compact.isPrefix;
+      item.affixes.push_back(affix);
+    }
+    if (side != nullptr && (!side->modifier_record_ids.empty() ||
+                            !side->status_skill_ids.empty() ||
+                            side->hasGrantedActiveSkill())) {
+      item.affixes.push_back(MakeSideDataAffix(side));
+    }
   }
 
   // 符文插槽：按父装备类别把侧表能力写入对应符文效果列表。
@@ -222,15 +297,28 @@ entt::entity ProjectStoredEquipmentItem(entt::registry &registry,
     auto runeEntity = registry.create();
     ItemComponent runeItem;
     runeItem.id = static_cast<uint32_t>(runeInst->instanceId);
+    runeItem.persistentInstanceId = runeInst->instanceId;
     runeItem.baseId = runeInst->baseId;
     runeItem.type = ItemType::Material;
     runeItem.slot = EquipmentSlot::None;
     runeItem.quantity = runeInst->quantity;
     runeItem.maxStack = 99;
+    runeItem.itemLevel = runeInst->itemLevel;
+    runeItem.rarity = static_cast<Rarity>(runeInst->rarity);
+    if (runeSide != nullptr) {
+      runeItem.implicits = runeSide->runtime_implicits;
+      if (!runeSide->runtime_affixes.empty()) {
+        runeItem.affixes = runeSide->runtime_affixes;
+      }
+      runeItem.conversions = runeSide->conversions;
+      runeItem.damage_modifiers = runeSide->damage_modifiers;
+      runeItem.skill_modifiers = runeSide->skill_modifiers;
+    }
     registry.emplace<ItemComponent>(runeEntity, std::move(runeItem));
     auto &rune = registry.emplace<RuneComponent>(runeEntity);
     if (runeSide != nullptr && (!runeSide->modifier_record_ids.empty() ||
-                                !runeSide->status_skill_ids.empty())) {
+                                !runeSide->status_skill_ids.empty() ||
+                                runeSide->hasGrantedActiveSkill())) {
       Affix runeAffix = MakeSideDataAffix(runeSide);
       if (item.type == ItemType::Weapon) {
         rune.weaponEffects.push_back(std::move(runeAffix));
@@ -247,7 +335,53 @@ entt::entity ProjectStoredEquipmentItem(entt::registry &registry,
   }
   item.socketCount = static_cast<int>(item.sockets.size());
 
+  bool hasActiveHeirloom = false;
+  HeirloomComponent restoredHeirloom{};
+  if (side != nullptr && side->heirloom_active_this_run != 0) {
+    hasActiveHeirloom = true;
+    restoredHeirloom.is_active_this_run = true;
+    if (side->has_heirloom_template_snapshot != 0 &&
+        side->heirloom_template_snapshot.original_level_requirement > 0) {
+      // v6：角色实例持久化了完整模板快照，不依赖宝库原件是否存在。
+      restoredHeirloom.tier = side->heirloom_template_snapshot.tier;
+      restoredHeirloom.original_level_requirement =
+          std::max<uint8_t>(1, side->heirloom_template_snapshot.original_level_requirement);
+      restoredHeirloom.original_rarity =
+          side->heirloom_template_snapshot.original_rarity;
+      restoredHeirloom.created_timestamp =
+          side->heirloom_template_snapshot.created_timestamp;
+      restoredHeirloom.display_name =
+          side->heirloom_template_snapshot.display_name;
+    } else {
+      // 旧档无快照兼容：只按当前实例字段推导，禁止按 baseId/rarity/level
+      // 去宝库表做有歧义的首匹配；下次保存即写入完整 v6 模板快照。
+      switch (static_cast<Rarity>(inst->rarity)) {
+      case Rarity::Mythic:
+        restoredHeirloom.tier = 3;
+        break;
+      case Rarity::Legendary:
+        restoredHeirloom.tier = 2;
+        break;
+      default:
+        restoredHeirloom.tier = 1;
+        break;
+      }
+      restoredHeirloom.original_level_requirement =
+          static_cast<uint8_t>(std::min<uint32_t>(inst->itemLevel, 255));
+      restoredHeirloom.created_timestamp = 0;
+      restoredHeirloom.display_name =
+          tmpl != nullptr ? tmpl->name : std::string();
+      restoredHeirloom.original_rarity = inst->rarity;
+    }
+  }
+  if (hasActiveHeirloom && !restoredHeirloom.display_name.empty()) {
+    item.name = restoredHeirloom.display_name;
+  }
+
   registry.emplace<ItemComponent>(itemEntity, std::move(item));
+  if (hasActiveHeirloom) {
+    registry.emplace<HeirloomComponent>(itemEntity, std::move(restoredHeirloom));
+  }
   return itemEntity;
 }
 
@@ -270,6 +404,59 @@ void ProjectEquippedItemsToEcs(entt::registry &registry,
 }
 
 } // namespace
+
+entt::entity ConsumePendingHeirloomGrant(entt::registry &registry,
+                                         SharedContext &context,
+                                         InventoryComponent &inventory) {
+  if (!context.pendingHeirloomGrant) {
+    return entt::null;
+  }
+  const uint16_t selectedSlot = context.pendingHeirloomSlot;
+  context.pendingHeirloomGrant = false;
+  context.pendingHeirloomSlot = 0;
+
+  ItemStorageService *storage = context.itemStorage;
+  if (storage == nullptr) {
+    LOG_WARN("[Heirloom] Pending grant skipped: item storage missing.");
+    return entt::null;
+  }
+
+  uint16_t grantedInventorySlot = 0;
+  const StorageError result =
+      storage->GrantHeirloomCopy(selectedSlot, &grantedInventorySlot);
+  entt::entity grantedEntity = entt::null;
+  if (result == StorageError::Ok) {
+    const auto &inventorySlots = storage->getInventorySlots();
+    if (grantedInventorySlot < inventorySlots.size()) {
+      grantedEntity = ProjectStoredItemToEcs(
+          registry, *storage, inventorySlots[grantedInventorySlot]);
+      if (grantedEntity != entt::null) {
+        registry.emplace_or_replace<IDComponent>(
+            grantedEntity, Utils::UUID::generate());
+        registry.emplace<PersistentTag>(grantedEntity);
+        inventory.items.push_back(grantedEntity);
+      } else {
+        LOG_WARN("[Heirloom] Failed to project granted slot {} to ECS.",
+                 selectedSlot);
+      }
+    }
+  } else {
+    LOG_WARN("[Heirloom] Failed to grant selected slot {} (error={}).",
+             selectedSlot, static_cast<int>(result));
+  }
+
+  if (context.heirloomVault != nullptr) {
+    *context.heirloomVault = BuildHeirloomVaultView(*storage);
+  }
+  return grantedEntity;
+}
+
+entt::entity ProjectStoredItemToEcs(entt::registry &registry,
+                                    const ItemStorageService &storage,
+                                    ItemHandle handle) {
+  return ProjectStoredEquipmentItem(registry, storage, handle,
+                                    EquipmentSlot::None);
+}
 
 CharacterSaveData SaveManager::createSnapshot(entt::registry &registry) {
   ZoneScopedN("SaveManager::createSnapshot");
@@ -458,6 +645,29 @@ void SaveManager::restoreFromSnapshot(entt::registry &registry,
   }
   inv.items.assign(inv.capacity, entt::null);
   inv.bag_slots.fill(entt::null);
+  if (storage) {
+    // 单轨存储中的背包物品投影回 ECS，确保读档后背包物品可交互/装备。
+    const auto &inventorySlots = storage->getInventorySlots();
+    const size_t count =
+        std::min(inv.items.size(), inventorySlots.size());
+    for (size_t i = 0; i < count; ++i) {
+      ItemHandle handle = inventorySlots[i];
+      if (!handle || !storage->getStore().isValid(handle)) {
+        continue;
+      }
+      entt::entity itemEntity =
+          ProjectStoredItemToEcs(registry, *storage, handle);
+      if (itemEntity != entt::null) {
+        if (!registry.all_of<IDComponent>(itemEntity)) {
+          registry.emplace<IDComponent>(itemEntity, Utils::UUID::generate());
+        }
+        if (!registry.all_of<PersistentTag>(itemEntity)) {
+          registry.emplace<PersistentTag>(itemEntity);
+        }
+        inv.items[i] = itemEntity;
+      }
+    }
+  }
 
   registry.emplace<MaterialBankComponent>(player);
   auto &equipment = registry.emplace<EquipmentComponent>(player);
@@ -659,14 +869,23 @@ void SyncEquippedStatusSkillIdsToStorage(entt::registry &registry,
         CollectGrantedActiveSkillIdsFromAffixes(rune->jewelryEffects, grantedIds);
         CollectGrantedActiveSkillIdsFromAffixes(rune->armorEffects, grantedIds);
       }
-      if (statusIds.empty() && grantedIds.empty()) {
+      const HeirloomComponent *heirloom =
+          registry.try_get<HeirloomComponent>(itemEntity);
+      const uint8_t activeFlag =
+          (heirloom != nullptr && heirloom->is_active_this_run) ? 1 : 0;
+      const bool hasStatusOrGranted = !statusIds.empty() || !grantedIds.empty();
+      const ItemSideTableData *existingSide = store.getSideTable(handle);
+      const uint8_t existingActive =
+          existingSide != nullptr ? existingSide->heirloom_active_this_run : 0;
+      if (!hasStatusOrGranted && activeFlag == existingActive) {
         continue;
       }
       ItemSideTableData side;
-      if (const ItemSideTableData *existing = store.getSideTable(handle)) {
-        side = *existing;
+      if (existingSide != nullptr) {
+        side = *existingSide;
       }
-      bool changed = false;
+      side.heirloom_active_this_run = activeFlag;
+      bool changed = activeFlag != existingActive;
       if (!statusIds.empty()) {
         std::vector<uint32_t> merged = side.status_skill_ids;
         merged.insert(merged.end(), statusIds.begin(), statusIds.end());
@@ -695,10 +914,24 @@ void SyncEquippedStatusSkillIdsToStorage(entt::registry &registry,
   }
 }
 
-ItemHandle CloneItemDeep(const ItemStore &srcStore, ItemHandle srcHandle, ItemStore &dstStore, bool &outSuccess) {
+ItemHandle CloneItemDeepImpl(const ItemStore &srcStore, ItemHandle srcHandle,
+                              ItemStore &dstStore, bool &outSuccess,
+                              std::unordered_set<uint32_t> &activePath,
+                              size_t depth) {
   if (!srcHandle || !srcStore.isValid(srcHandle)) {
     return ItemHandle{0, 0};
   }
+  if (depth > 32 || !activePath.insert(srcHandle.index).second) {
+    outSuccess = false;
+    LOG_ERROR("CloneItemDeep: Socket cycle or depth limit detected at handle {}", srcHandle.index);
+    return ItemHandle{0, 0};
+  }
+  struct PathGuard {
+    std::unordered_set<uint32_t> &path;
+    uint32_t key;
+    ~PathGuard() { path.erase(key); }
+  } guard{activePath, srcHandle.index};
+
   const ItemInstance *srcInst = srcStore.get(srcHandle);
   if (!srcInst) {
     outSuccess = false;
@@ -708,9 +941,12 @@ ItemHandle CloneItemDeep(const ItemStore &srcStore, ItemHandle srcHandle, ItemSt
   ItemInstance cloned = *srcInst;
   for (size_t i = 0; i < cloned.sockets.size(); ++i) {
     if (cloned.sockets[i]) {
-      cloned.sockets[i] = CloneItemDeep(srcStore, cloned.sockets[i], dstStore, outSuccess);
-      if (!cloned.sockets[i]) {
-        LOG_WARN("CloneItemDeep: Failed to clone nested socket item at index {}", i);
+      cloned.sockets[i] = CloneItemDeepImpl(srcStore, cloned.sockets[i], dstStore,
+                                            outSuccess, activePath, depth + 1);
+      if (!cloned.sockets[i] || !outSuccess) {
+        LOG_ERROR("CloneItemDeep: Failed to clone nested socket item at index {}", i);
+        outSuccess = false;
+        return ItemHandle{0, 0};
       }
     }
   }
@@ -726,6 +962,13 @@ ItemHandle CloneItemDeep(const ItemStore &srcStore, ItemHandle srcHandle, ItemSt
     }
   }
   return dstHandle;
+}
+
+ItemHandle CloneItemDeep(const ItemStore &srcStore, ItemHandle srcHandle,
+                         ItemStore &dstStore, bool &outSuccess) {
+  std::unordered_set<uint32_t> activePath;
+  return CloneItemDeepImpl(srcStore, srcHandle, dstStore, outSuccess,
+                           activePath, 0);
 }
 } // namespace
 
@@ -758,6 +1001,385 @@ bool SaveManager::restoreSharedStashFrom(ItemStorageService &target,
   return allCloned;
 }
 
+bool SaveManager::restoreHeirloomVaultFrom(ItemStorageService &target,
+                                            const ItemStorageService &source) {
+  target.clearContainer(ContainerKind::HeirloomVault);
+  const auto &slots = source.getHeirloomVaultSlots();
+  bool allCloned = true;
+  for (size_t s = 0; s < slots.size(); ++s) {
+    ItemHandle h = slots[s];
+    if (!h) {
+      continue;
+    }
+    bool cloneOk = true;
+    ItemHandle newH = CloneItemDeep(source.getStore(), h, target.getStoreMutable(), cloneOk);
+    if (newH && cloneOk) {
+      target.setSlotHandle(
+          SlotRef{ContainerKind::HeirloomVault, 0, 0, static_cast<uint16_t>(s)}, newH);
+    } else {
+      allCloned = false;
+      LOG_ERROR("restoreHeirloomVaultFrom: Failed to clone item at slot {}", s);
+    }
+  }
+  target.setHeirloomTemplateMeta(source.getHeirloomTemplateMeta());
+  return allCloned;
+}
+
+namespace {
+void RebuildVaultCache(entt::registry &registry, ItemStorageService &storage) {
+  if (auto *ctx = GetSharedContext(registry); ctx && ctx->heirloomVault) {
+    *ctx->heirloomVault = BuildHeirloomVaultView(storage);
+  }
+}
+
+// 角色读档时先在副本上合并活体共享容器，全部成功后再提交，保证失败不改动当前状态。
+bool ApplyLoadedCharacter(entt::registry &registry,
+                          ItemStorageService &storage,
+                          const ItemStorageService &loadedStorage,
+                          const CharacterSaveData &charData) {
+  ItemStorageService candidate = loadedStorage;
+  if (!SaveManager::restoreSharedStashFrom(candidate, storage) ||
+      !SaveManager::restoreHeirloomVaultFrom(candidate, storage)) {
+    return false;
+  }
+  storage = std::move(candidate);
+  // restoreFromSnapshot 通过 GetItemStorageService 读取当前 ItemStorageService。
+  if (auto *ctx = GetSharedContext(registry); ctx && ctx->itemStorage == nullptr) {
+    ctx->itemStorage = &storage;
+  }
+  // 这里只恢复角色侧 ECS 投影，共享容器与宝库已保留在 storage 中。
+  // NOLINTNEXTLINE(readability-qualified-auto)
+  return true;
+}
+
+ItemInstance BuildRuntimeItemInstance(const ItemComponent &item) {
+  ItemInstance inst;
+  inst.instanceId = item.persistentInstanceId != 0
+                        ? item.persistentInstanceId
+                        : static_cast<uint64_t>(item.id);
+  inst.baseId = item.baseId;
+  inst.quantity = static_cast<uint32_t>((std::max)(1, item.quantity));
+  inst.itemLevel = item.itemLevel;
+  inst.rarity = static_cast<uint8_t>(item.rarity);
+  inst.forgingPotential = static_cast<int16_t>(item.forgingPotential);
+  inst.legendaryPotential = item.legendaryPotential;
+  inst.attack = item.attack;
+  inst.defense = item.defense;
+  inst.value = item.value;
+  inst.activeRunewordId = item.activeRunewordId;
+  inst.setLocked(item.isLocked);
+  inst.setTwoHanded(item.isTwoHanded);
+  for (const Affix &affix : item.affixes) {
+    if (inst.affixCount >= inst.affixes.size()) {
+      break;
+    }
+    if (affix.type == AffixType::Count) {
+      continue;
+    }
+    CompactAffix &compact = inst.affixes[inst.affixCount++];
+    compact.type = affix.type;
+    compact.value = affix.value;
+    compact.tier = affix.tier;
+    compact.isPrefix = affix.isPrefix;
+  }
+  return inst;
+}
+
+uint64_t ResolveEcsPersistentInstanceId(ItemComponent &item,
+                                        entt::entity entity) {
+  if (item.persistentInstanceId == 0) {
+    if (item.id != 0) {
+      item.persistentInstanceId = static_cast<uint64_t>(item.id);
+    } else {
+      item.persistentInstanceId =
+          0x8000000000000000ULL |
+          (static_cast<uint64_t>(entity) & 0x7FFFFFFFULL);
+    }
+  }
+  return item.persistentInstanceId;
+}
+
+ItemHandle FindStorageHandleByInstanceId(const ItemStorageService &storage,
+                                         uint64_t instanceId) {
+  ItemHandle found{};
+  if (instanceId == 0) {
+    return found;
+  }
+  storage.getStore().visit([&](ItemHandle handle, const ItemInstance &inst) {
+    if (!found && inst.instanceId == instanceId) {
+      found = handle;
+    }
+  });
+  return found;
+}
+
+ItemSideTableData BuildEcsSideTableSnapshot(
+    entt::registry &registry, entt::entity itemEntity,
+    const ItemComponent &item, const HeirloomComponent *heirloom) {
+  ItemSideTableData side;
+  side.conversions = item.conversions;
+  side.damage_modifiers = item.damage_modifiers;
+  side.skill_modifiers = item.skill_modifiers;
+  side.runtime_implicits = item.implicits;
+  side.runtime_affixes = item.affixes;
+
+  for (const Affix &affix : item.affixes) {
+    if (affix.type == AffixType::Count) {
+      side.modifier_record_ids.insert(side.modifier_record_ids.end(),
+                                      affix.modifier_record_ids.begin(),
+                                      affix.modifier_record_ids.end());
+    }
+  }
+
+  std::vector<uint32_t> statusIds;
+  CollectStatusSkillIdsFromAffixes(item.implicits, statusIds);
+  CollectStatusSkillIdsFromAffixes(item.affixes, statusIds);
+  std::vector<uint32_t> grantedIds;
+  CollectGrantedActiveSkillIdsFromAffixes(item.implicits, grantedIds);
+  CollectGrantedActiveSkillIdsFromAffixes(item.affixes, grantedIds);
+  // 符文自身效果存放在 RuneComponent 而非 ItemComponent.affixes，需随子实例侧表一并保存。
+  if (const RuneComponent *ownRune = registry.try_get<RuneComponent>(itemEntity);
+      ownRune != nullptr) {
+    const std::array<const std::vector<Affix> *, 3> effectLists = {
+        &ownRune->weaponEffects, &ownRune->armorEffects,
+        &ownRune->jewelryEffects};
+    for (const auto *effects : effectLists) {
+      for (const Affix &affix : *effects) {
+        side.modifier_record_ids.insert(side.modifier_record_ids.end(),
+                                        affix.modifier_record_ids.begin(),
+                                        affix.modifier_record_ids.end());
+      }
+      CollectStatusSkillIdsFromAffixes(*effects, statusIds);
+      CollectGrantedActiveSkillIdsFromAffixes(*effects, grantedIds);
+    }
+    std::sort(side.modifier_record_ids.begin(), side.modifier_record_ids.end());
+    side.modifier_record_ids.erase(
+        std::unique(side.modifier_record_ids.begin(),
+                    side.modifier_record_ids.end()),
+        side.modifier_record_ids.end());
+  }
+  for (const entt::entity runeEntity : item.sockets) {
+    if (runeEntity == entt::null || !registry.valid(runeEntity)) {
+      continue;
+    }
+    const auto *rune = registry.try_get<RuneComponent>(runeEntity);
+    if (rune == nullptr) {
+      continue;
+    }
+    CollectStatusSkillIdsFromAffixes(rune->weaponEffects, statusIds);
+    CollectStatusSkillIdsFromAffixes(rune->jewelryEffects, statusIds);
+    CollectStatusSkillIdsFromAffixes(rune->armorEffects, statusIds);
+    CollectGrantedActiveSkillIdsFromAffixes(rune->weaponEffects, grantedIds);
+    CollectGrantedActiveSkillIdsFromAffixes(rune->jewelryEffects, grantedIds);
+    CollectGrantedActiveSkillIdsFromAffixes(rune->armorEffects, grantedIds);
+  }
+  side.status_skill_ids =
+      NormalizeStatusSkillIds(std::move(statusIds), "SaveManager.EcsSync");
+  if (IsAuxActiveSkillId(item.granted_active_skill_id)) {
+    side.granted_active_skill_id = item.granted_active_skill_id;
+  } else if (!grantedIds.empty()) {
+    side.granted_active_skill_id = grantedIds.front();
+  } else {
+    side.granted_active_skill_id = INVALID_SKILL_ID;
+  }
+
+  if (heirloom != nullptr && heirloom->is_active_this_run) {
+    side.heirloom_active_this_run = 1;
+    side.has_heirloom_template_snapshot = 1;
+    side.heirloom_template_snapshot.tier = heirloom->tier;
+    side.heirloom_template_snapshot.original_level_requirement =
+        std::max<uint8_t>(1, heirloom->original_level_requirement);
+    side.heirloom_template_snapshot.original_rarity =
+        heirloom->original_rarity;
+    side.heirloom_template_snapshot.created_timestamp =
+        heirloom->created_timestamp;
+    side.heirloom_template_snapshot.display_name = heirloom->display_name;
+  }
+  return side;
+}
+
+void ClearSlotReferencesForHandle(ItemStorageService &storage,
+                                  ItemHandle handle, const SlotRef &except) {
+  if (!handle) {
+    return;
+  }
+  const auto &inventorySlots = storage.getInventorySlots();
+  for (size_t i = 0; i < inventorySlots.size(); ++i) {
+    const SlotRef ref{ContainerKind::Inventory, 0, 0,
+                      static_cast<uint16_t>(i)};
+    if (ref == except) {
+      continue;
+    }
+    if (inventorySlots[i] == handle) {
+      storage.setSlotHandle(ref, ItemHandle{});
+    }
+  }
+  const auto &equipmentSlots = storage.getEquipmentSlots();
+  for (size_t i = 1; i < equipmentSlots.size(); ++i) {
+    const SlotRef ref{ContainerKind::Equipment, static_cast<uint8_t>(i), 0, 0};
+    if (ref == except) {
+      continue;
+    }
+    if (equipmentSlots[i] == handle) {
+      storage.setSlotHandle(ref, ItemHandle{});
+    }
+  }
+}
+
+bool SyncEcsItemTreeToStorageInternal(entt::registry &registry,
+                                      ItemStorageService &storage,
+                                      entt::entity itemEntity,
+                                      ItemHandle &outHandle,
+                                      std::unordered_set<uint32_t> &activePath,
+                                      uint32_t depth) {
+  outHandle = ItemHandle{};
+  if (depth > 32 || !activePath.insert(static_cast<uint32_t>(itemEntity)).second) {
+    LOG_ERROR("SaveManager: ECS socket cycle or depth limit detected at entity {}.",
+              static_cast<uint32_t>(itemEntity));
+    return false;
+  }
+  struct PathGuard {
+    std::unordered_set<uint32_t> &path;
+    uint32_t key;
+    ~PathGuard() { path.erase(key); }
+  } guard{activePath, static_cast<uint32_t>(itemEntity)};
+
+  ItemComponent *item = registry.try_get<ItemComponent>(itemEntity);
+  if (item == nullptr) {
+    return false;
+  }
+  const uint64_t instanceId = ResolveEcsPersistentInstanceId(*item, itemEntity);
+
+  std::array<ItemHandle, 6> childHandles{};
+  size_t childCount = 0;
+  for (const entt::entity socketEntity : item->sockets) {
+    if (socketEntity == entt::null) {
+      continue;
+    }
+    if (!registry.valid(socketEntity) || childCount >= childHandles.size()) {
+      LOG_ERROR("SaveManager: Invalid or overflowing ECS socket reference on entity {}.",
+                static_cast<uint32_t>(itemEntity));
+      return false;
+    }
+    ItemHandle childHandle{};
+    if (!SyncEcsItemTreeToStorageInternal(registry, storage, socketEntity,
+                                          childHandle, activePath, depth + 1) ||
+        !childHandle) {
+      return false;
+    }
+    childHandles[childCount++] = childHandle;
+  }
+
+  ItemInstance proto = BuildRuntimeItemInstance(*item);
+  proto.instanceId = instanceId;
+  proto.sockets.fill(ItemHandle{0, 0});
+  for (size_t i = 0; i < childCount; ++i) {
+    proto.sockets[i] = childHandles[i];
+  }
+  proto.socketCount = static_cast<uint8_t>(childCount);
+
+  ItemHandle handle = FindStorageHandleByInstanceId(storage, instanceId);
+  if (!handle) {
+    handle = storage.getStoreMutable().create(proto);
+    if (!handle) {
+      LOG_ERROR("SaveManager: Item store full while syncing ECS item entity {}.",
+                static_cast<uint32_t>(itemEntity));
+      return false;
+    }
+  } else {
+    storage.getStoreMutable().mutate(handle,
+                                     [&proto](ItemInstance &dst) { dst = proto; });
+  }
+  const HeirloomComponent *heirloom =
+      registry.try_get<HeirloomComponent>(itemEntity);
+  storage.getStoreMutable().setSideTable(
+      handle, BuildEcsSideTableSnapshot(registry, itemEntity, *item, heirloom));
+  outHandle = handle;
+  return true;
+}
+
+bool SyncRuntimeInventoryAndEquipmentToStorageImpl(
+    entt::registry &registry, ItemStorageService &storage) {
+  auto playerView = registry.view<InventoryComponent, PlayerTag>();
+  if (playerView.begin() == playerView.end()) {
+    return true;
+  }
+  const entt::entity player = *playerView.begin();
+  InventoryComponent &inventory =
+      playerView.get<InventoryComponent>(player);
+  EquipmentComponent *equipment =
+      registry.try_get<EquipmentComponent>(player);
+
+  std::unordered_set<uint32_t> activePath;
+  // 背包槽位完全以 ECS 投影为准；空槽位必须显式清掉旧 storage handle。
+  for (size_t i = 0; i < inventory.items.size(); ++i) {
+    const SlotRef invRef{ContainerKind::Inventory, 0, 0,
+                         static_cast<uint16_t>(i)};
+    const entt::entity itemEntity = inventory.items[i];
+    if (itemEntity == entt::null || !registry.valid(itemEntity) ||
+        registry.try_get<ItemComponent>(itemEntity) == nullptr) {
+      storage.setSlotHandle(invRef, ItemHandle{});
+      continue;
+    }
+    ItemHandle handle{};
+    if (!SyncEcsItemTreeToStorageInternal(registry, storage, itemEntity, handle,
+                                          activePath, 0)) {
+      return false;
+    }
+    ClearSlotReferencesForHandle(storage, handle, invRef);
+    storage.setSlotHandle(invRef, handle);
+  }
+
+  if (equipment == nullptr) {
+    return true;
+  }
+  for (size_t slot = 1;
+       slot < equipment->slots.size() &&
+       slot < static_cast<size_t>(EquipmentSlot::Ring);
+       ++slot) {
+    const entt::entity itemEntity = equipment->slots[slot];
+    // 装备空槽位保留 storage 预置槽位，兼容仅存储轨预置的夹具与读档测试。
+    if (itemEntity == entt::null || !registry.valid(itemEntity) ||
+        registry.try_get<ItemComponent>(itemEntity) == nullptr) {
+      continue;
+    }
+    ItemHandle handle{};
+    if (!SyncEcsItemTreeToStorageInternal(registry, storage, itemEntity, handle,
+                                          activePath, 0)) {
+      return false;
+    }
+    const SlotRef eqRef{ContainerKind::Equipment,
+                        static_cast<uint8_t>(slot), 0, 0};
+    ClearSlotReferencesForHandle(storage, handle, eqRef);
+    storage.setSlotHandle(eqRef, handle);
+  }
+  return true;
+}
+} // namespace
+
+bool SyncEcsItemToStorage(entt::registry &registry,
+                          ItemStorageService &storage,
+                          entt::entity itemEntity,
+                          ItemHandle &outHandle) {
+  outHandle = ItemHandle{};
+  if (itemEntity == entt::null || !registry.valid(itemEntity) ||
+      registry.try_get<ItemComponent>(itemEntity) == nullptr) {
+    return false;
+  }
+  std::unordered_set<uint32_t> activePath;
+  return SyncEcsItemTreeToStorageInternal(registry, storage, itemEntity,
+                                          outHandle, activePath, 0);
+}
+
+bool SyncRuntimeInventoryAndEquipmentToStorage(entt::registry &registry,
+                                               ItemStorageService &storage) {
+  if (!SyncRuntimeInventoryAndEquipmentToStorageImpl(registry, storage)) {
+    return false;
+  }
+  SyncEquippedStatusSkillIdsToStorage(registry, storage);
+  return true;
+}
+
 std::future<bool> SaveManager::saveCharacterAsync(entt::registry &registry,
                                                   int slotIndex) {
   if (!m_executor) {
@@ -784,7 +1406,13 @@ std::future<bool> SaveManager::saveCharacterAsync(entt::registry &registry,
     return p.get_future();
   }
   // 装备 ECS 上由词缀/符文授予的状态技能回写单轨侧表，再制作异步存档快照。
-  SyncEquippedStatusSkillIdsToStorage(registry, *storage);
+  if (!SyncRuntimeInventoryAndEquipmentToStorage(registry, *storage)) {
+    LOG_ERROR("SaveManager: ECS 运行时物品与存储轨同步失败，中止存档以保护旧档。");
+    m_isSaving.store(false, std::memory_order_release);
+    std::promise<bool> p;
+    p.set_value(false);
+    return p.get_future();
+  }
   ItemStorageService storageSnapshot = *storage;
 
   // 1. 主线程快速构建非物品 Progression 数据与快照
@@ -807,8 +1435,10 @@ std::future<bool> SaveManager::saveCharacterAsync(entt::registry &registry,
 
     try {
       std::stringstream ss;
-      // 角色档编码显式排除 SharedStash 容器段，角色与共享仓库持久化彻底解耦 (Blocker B1)
-      uint32_t charDirtyMask = ContainerDirtyFlags::All & ~ContainerDirtyFlags::SharedStash;
+      // 角色档显式排除 SharedStash 与 HeirloomVault 容器段，宝库权威只属于全局档 (D-1)
+      uint32_t charDirtyMask = ContainerDirtyFlags::All &
+                               ~(ContainerDirtyFlags::SharedStash |
+                                 ContainerDirtyFlags::HeirloomVault);
       if (!ItemPersistenceCodec::encode(storageSnapshot, ss, nullptr,
                                         charDirtyMask, progressionPayload)) {
         LOG_ERROR("SaveManager: Failed to encode binary save for {}", savePath);
@@ -857,16 +1487,12 @@ bool SaveManager::loadCharacter(entt::registry &registry, int slotIndex) {
         } else if (!AreCapabilityRegistriesLoadedForSave(charData)) {
           LOG_ERROR("SaveManager: Capability registries not loaded, rejecting save.");
         } else {
-          // 保护并保留当前活体中的共享仓库状态，防止角色档快照覆盖 global.nmd (Blocker B1)
-          ItemStorageService preservedSharedStash;
-          restoreSharedStashFrom(preservedSharedStash, *storage);
-
-          *storage = std::move(loadedStorage);
-
-          // 重新灌入共享仓库数据
-          restoreSharedStashFrom(*storage, preservedSharedStash);
-
+          if (!ApplyLoadedCharacter(registry, *storage, loadedStorage, charData)) {
+            LOG_ERROR("SaveManager: Failed to preserve global containers while loading {}; rejecting.", binaryPath);
+            return false;
+          }
           restoreFromSnapshot(registry, charData);
+          RebuildVaultCache(registry, *storage);
           LOG_INFO("SaveManager: Successfully loaded character from binary {}", binaryPath);
           return true;
         }
@@ -893,14 +1519,12 @@ bool SaveManager::loadCharacter(entt::registry &registry, int slotIndex) {
         } else if (!AreCapabilityRegistriesLoadedForSave(charData)) {
           LOG_ERROR("SaveManager: Capability registries not loaded, rejecting backup save.");
         } else {
-          ItemStorageService preservedSharedStash;
-          restoreSharedStashFrom(preservedSharedStash, *storage);
-
-          *storage = std::move(loadedStorage);
-
-          restoreSharedStashFrom(*storage, preservedSharedStash);
-
+          if (!ApplyLoadedCharacter(registry, *storage, loadedStorage, charData)) {
+            LOG_ERROR("SaveManager: Failed to preserve global containers while loading backup {}; rejecting.", backupPath);
+            return false;
+          }
           restoreFromSnapshot(registry, charData);
+          RebuildVaultCache(registry, *storage);
           LOG_INFO("SaveManager: Successfully recovered character from backup {}", backupPath);
           return true;
         }
@@ -951,6 +1575,7 @@ std::string SaveManager::getGlobalTempPath() const {
 }
 
 bool SaveManager::loadGlobal(entt::registry &registry) {
+  m_globalLoadFailed = false;
   std::string binaryPath = getGlobalSavePath();
   std::string backupPath = getGlobalBackupPath();
 
@@ -966,9 +1591,18 @@ bool SaveManager::loadGlobal(entt::registry &registry) {
       ItemStorageService loadedStorage;
       if (file.is_open() && ItemPersistenceCodec::decode(file, loadedStorage)) {
         if (storage) {
-          restoreSharedStashFrom(*storage, loadedStorage);
+          ItemStorageService candidate = *storage;
+          if (!restoreSharedStashFrom(candidate, loadedStorage) ||
+              !restoreHeirloomVaultFrom(candidate, loadedStorage)) {
+            LOG_ERROR("SaveManager: Failed to restore global containers from {}; rejecting.", binaryPath);
+            m_globalLoadFailed = true;
+            return false;
+          }
+          *storage = std::move(candidate);
+          RebuildVaultCache(registry, *storage);
         }
         LOG_INFO("SaveManager: Global save loaded from binary {}", binaryPath);
+        m_globalLoadFailed = false;
         return true;
       }
       LOG_WARN("SaveManager: Failed to decode binary global save {}, attempting backup...", binaryPath);
@@ -984,9 +1618,18 @@ bool SaveManager::loadGlobal(entt::registry &registry) {
       ItemStorageService loadedStorage;
       if (file.is_open() && ItemPersistenceCodec::decode(file, loadedStorage)) {
         if (storage) {
-          restoreSharedStashFrom(*storage, loadedStorage);
+          ItemStorageService candidate = *storage;
+          if (!restoreSharedStashFrom(candidate, loadedStorage) ||
+              !restoreHeirloomVaultFrom(candidate, loadedStorage)) {
+            LOG_ERROR("SaveManager: Failed to restore global containers from backup {}; rejecting.", backupPath);
+            m_globalLoadFailed = true;
+            return false;
+          }
+          *storage = std::move(candidate);
+          RebuildVaultCache(registry, *storage);
         }
         LOG_INFO("SaveManager: Global save recovered from backup {}", backupPath);
+        m_globalLoadFailed = false;
         return true;
       }
       LOG_ERROR("SaveManager: Failed to decode backup global save {}", backupPath);
@@ -1007,6 +1650,7 @@ bool SaveManager::loadGlobal(entt::registry &registry) {
   // 若存档文件存在但全部损坏，记录错误并返回 false（H3：不得静默假装成功）
   if (primaryExists || backupExists) {
     LOG_ERROR("SaveManager: Both global save and backup are corrupted or failed to load. Rejecting silent reset.");
+    m_globalLoadFailed = true;
     return false;
   }
 
@@ -1014,6 +1658,8 @@ bool SaveManager::loadGlobal(entt::registry &registry) {
   if (storage) {
     storage->clearContainer(ContainerKind::SharedStash);
     storage->setUnlockedPages(ContainerKind::SharedStash, 1);
+    storage->clearContainer(ContainerKind::HeirloomVault);
+    RebuildVaultCache(registry, *storage);
   }
   if (sharedStash) {
     sharedStash->initialize();
@@ -1023,72 +1669,130 @@ bool SaveManager::loadGlobal(entt::registry &registry) {
 }
 
 std::future<bool> SaveManager::saveGlobalAsync(entt::registry &registry) {
-  if (!m_executor) {
+  auto makeFailedFuture = []() {
+    std::promise<bool> p;
+    p.set_value(false);
+    return p.get_future();
+  };
+  if (m_globalLoadFailed) {
+    LOG_ERROR("SaveManager: Global save is in load-failure protection mode; refusing to overwrite original files.");
     std::promise<bool> p;
     p.set_value(false);
     return p.get_future();
   }
-
-  // 0. 防并发重入守卫 (L10)
-  if (m_isSavingGlobal.exchange(true, std::memory_order_acq_rel)) {
-    LOG_WARN("SaveManager: Global save operation is already in-flight, rejecting concurrent save request.");
-    std::promise<bool> p;
-    p.set_value(false);
-    return p.get_future();
+  if (!m_executor) {
+    return makeFailedFuture();
   }
 
   ItemStorageService *storage = GetItemStorageService(&registry);
   if (!storage) {
     LOG_ERROR("SaveManager: ItemStorageService missing, saveGlobalAsync rejected to prevent silent data loss.");
-    m_isSavingGlobal.store(false, std::memory_order_release);
-    std::promise<bool> p;
-    p.set_value(false);
-    return p.get_future();
+    return makeFailedFuture();
   }
 
-  // H4: 仅抽取 SharedStash 槽位物品到隔离干净快照，防止全池角色私有物品写入 global.nmd
+  // H4/D-1: 抽取 SharedStash 与 HeirloomVault 的槽位/元数据/引用物品到隔离干净快照，
+  // 防止全池角色私有物品写入 global.nmd，同时保证宝库随全局档一起持久化。
   ItemStorageService snapshot;
-  restoreSharedStashFrom(snapshot, *storage);
+  if (!restoreSharedStashFrom(snapshot, *storage) ||
+      !restoreHeirloomVaultFrom(snapshot, *storage)) {
+    LOG_ERROR("SaveManager: Failed to build global save snapshot; rejecting save.");
+    return makeFailedFuture();
+  }
+
+  if (!m_globalSaveState) {
+    m_globalSaveState = std::make_shared<GlobalSaveState>();
+  }
+  auto state = m_globalSaveState;
+  auto promise = std::make_shared<std::promise<bool>>();
+  std::future<bool> future = promise->get_future();
+
+  bool startWorker = false;
+  {
+    std::lock_guard<std::mutex> lock(state->mutex);
+    state->latestSnapshot = std::move(snapshot);
+    ++state->generation;
+    state->waiters.push_back(promise);
+    startWorker = !state->workerActive;
+    if (startWorker) {
+      state->workerActive = true;
+    }
+  }
+  if (!startWorker) {
+    // 已有保存任务在途：最新快照已排队，等待当前 worker 连续写完后统一返回成功，
+    // 不再丢弃并发请求。
+    return future;
+  }
 
   std::string targetPath = getGlobalSavePath();
   std::string tempPath = getGlobalTempPath();
-
-  return m_executor->async([snapshot = std::move(snapshot),
-                            targetPath = std::move(targetPath),
-                            tempPath = std::move(tempPath),
-                            &isSavingGlobal = m_isSavingGlobal]() {
-    struct InFlightGuard {
-      std::atomic<bool> &flag;
-      ~InFlightGuard() { flag.store(false, std::memory_order_release); }
-    } guard{isSavingGlobal};
-
-    try {
-      std::stringstream ss;
-      uint32_t mask = ContainerDirtyFlags::TemplateFingerprint |
-                      ContainerDirtyFlags::ItemInstances |
-                      ContainerDirtyFlags::ItemSideTables |
-                      ContainerDirtyFlags::ItemSkillModifiers |
-                      ContainerDirtyFlags::SharedStash;
-      if (!ItemPersistenceCodec::encode(snapshot, ss, nullptr, mask, "")) {
-        LOG_ERROR("SaveManager: Failed to encode global binary save");
-        return false;
+  m_executor->async([state = std::move(state), targetPath = std::move(targetPath),
+                     tempPath = std::move(tempPath)]() {
+    for (;;) {
+      ItemStorageService pending;
+      uint64_t savedGen = 0;
+      {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        if (state->generation == state->completedGeneration) {
+          state->workerActive = false;
+          auto waiters = std::move(state->waiters);
+          state->waiters.clear();
+          lock.unlock();
+          for (auto &p : waiters) {
+            p->set_value(true);
+          }
+          state->cv.notify_all();
+          return;
+        }
+        pending = state->latestSnapshot;
+        savedGen = state->generation;
       }
 
-      std::string str = ss.str();
-      std::vector<uint8_t> binaryData(str.begin(), str.end());
+      bool ok = WriteGlobalSnapshot(pending, targetPath, tempPath);
 
-      if (!ItemPersistenceCodec::SaveFileAtomic(targetPath, tempPath, binaryData, true)) {
-        LOG_ERROR("SaveManager: Atomic save failed for global save");
-        return false;
+      {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        state->completedGeneration = savedGen;
+        if (state->generation == state->completedGeneration) {
+          state->workerActive = false;
+          auto waiters = std::move(state->waiters);
+          state->waiters.clear();
+          lock.unlock();
+          for (auto &p : waiters) {
+            p->set_value(ok);
+          }
+          state->cv.notify_all();
+          return;
+        }
       }
-
-      LOG_INFO("SaveManager: Global save success (binary).");
-      return true;
-    } catch (const std::exception &e) {
-      LOG_ERROR("SaveManager: Global save failed: {}", e.what());
-      return false;
     }
   });
+  return future;
+}
+
+bool SaveManager::flushGlobalSaveSync(entt::registry &registry) {
+  if (m_globalLoadFailed) {
+    LOG_ERROR("SaveManager: Global save is in load-failure protection mode; refusing final flush.");
+    return false;
+  }
+  ItemStorageService *storage = GetItemStorageService(&registry);
+  if (!storage) {
+    LOG_ERROR("SaveManager: ItemStorageService missing, flushGlobalSaveSync rejected.");
+    return false;
+  }
+  if (m_globalSaveState) {
+    std::unique_lock<std::mutex> lock(m_globalSaveState->mutex);
+    m_globalSaveState->cv.wait(lock, [&] {
+      return !m_globalSaveState->workerActive;
+    });
+  }
+  ItemStorageService snapshot;
+  if (!restoreSharedStashFrom(snapshot, *storage) ||
+      !restoreHeirloomVaultFrom(snapshot, *storage)) {
+    LOG_ERROR("SaveManager: Failed to build final global save snapshot.");
+    return false;
+  }
+  return WriteGlobalSnapshot(snapshot, getGlobalSavePath(),
+                             getGlobalTempPath());
 }
 
 } // namespace NoMoreDay

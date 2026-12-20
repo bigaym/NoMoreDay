@@ -6,6 +6,7 @@
 #include "engine/resource/ResourceManager.hpp"
 #include "engine/resource/UIAssetRegistry.hpp"
 #include "game/foundation/components/MapComponent.hpp"
+#include "game/foundation/components/HeirloomAltarComponent.hpp"
 #include "game/foundation/components/SkillTrainerComponent.hpp"
 #include "game/foundation/components/StashComponent.hpp"
 #include "game/foundation/data/BiomeRegistry.hpp"
@@ -189,6 +190,14 @@ void LevelManager::spawnLevelEntities() {
        m_registry->emplace<NoMoreDay::SkillTrainerComponent>(trainer);
        m_registry->emplace<NoMoreDay::SkillTrainerPlaceholderRender>(trainer);
        m_registry->emplace<LocalLevelTag>(trainer);
+
+       // 传家宝祭坛：放在训练师斜对角，避开仓库、木桩与训练师交互范围
+       auto altar = m_registry->create();
+       m_registry->emplace<Position>(altar, spawnCenterX + 90.0f,
+                                     spawnCenterY + 80.0f);
+       m_registry->emplace<NoMoreDay::HeirloomAltarComponent>(altar);
+       m_registry->emplace<NoMoreDay::HeirloomAltarPlaceholderRender>(altar);
+       m_registry->emplace<LocalLevelTag>(altar);
   }
 
   LOG_INFO("Scanning map for exit portals...");

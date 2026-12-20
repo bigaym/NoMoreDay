@@ -3,6 +3,7 @@
 #include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/application/states/GameplayStateInternal.hpp"
+#include "game/application/states/AchievementSystem.hpp"
 #include "game/application/states/SceneRequestProcessor.hpp"
 
 #include <taskflow/algorithm/for_each.hpp>
@@ -490,6 +491,9 @@ bool GameplayState::OnUpdate(float dt) {
 
     m_showRiftCompletedDialog = registry.ctx().contains<RiftCompletionPromptState>() &&
                                 registry.ctx().get<RiftCompletionPromptState>().isPending;
+    if (m_showRiftCompletedDialog) {
+      AchievementSystem::Get().Unlock(AchievementId::ClearRift);
+    }
 
     if (HandleRiftDialogs(registry)) {
       return false;

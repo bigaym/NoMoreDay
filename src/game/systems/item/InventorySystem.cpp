@@ -27,6 +27,7 @@
 #include <vector>
 #include "game/foundation/SharedContext.hpp"
 #include "game/foundation/components/PlayerState.hpp"
+#include "game/foundation/components/HeirloomComponent.hpp"
 #include "game/systems/item/ItemEquipValidationService.hpp"
 #include "game/foundation/components/skill/SkillIds.hpp"
 #include "game/foundation/components/skill/SkillProfileDefs.hpp"
@@ -434,8 +435,45 @@ bool InventorySystem::equipItem(entt::registry &registry, entt::entity character
         return false;
     }
 
+    const bool hasTitanGrip = HasTitanGripEquipHook(registry, character);
+    auto slotValidation = NoMoreDay::ItemEquipValidationService::ValidateAndResolveSlot(
+        *equipment, *itemComp, targetSlot, hasTitanGrip);
+    if (!slotValidation.canEquip) {
+        LOG_WARN("背包: 物品 '{}' 无法装备到槽位 {}", itemComp->name,
+                 (int)slotValidation.resolvedSlot);
+        return false;
+    }
+    EquipmentSlot slot = slotValidation.resolvedSlot;
+
+    // 激活的本轮传家宝豁免等级检查，但每个角色最多穿戴一件激活传家宝。
+    const auto *itemHeirloom = registry.try_get<HeirloomComponent>(item);
+    const bool isActiveHeirloom =
+        itemHeirloom != nullptr && itemHeirloom->is_active_this_run;
+    if (isActiveHeirloom) {
+        for (uint8_t i = 0; i < static_cast<uint8_t>(EquipmentSlot::Count); ++i) {
+            if (static_cast<EquipmentSlot>(i) == slot) {
+                continue;
+            }
+            const entt::entity equipped = equipment->get(static_cast<EquipmentSlot>(i));
+            if (!registry.valid(equipped) || equipped == item) {
+                continue;
+            }
+            const auto *otherHeirloom = registry.try_get<HeirloomComponent>(equipped);
+            if (otherHeirloom != nullptr && otherHeirloom->is_active_this_run) {
+                LOG_WARN("背包: 无法装备传家宝 '{}' - 已穿戴另一件激活传家宝", itemComp->name);
+                if (registry.ctx().contains<NoMoreDay::SharedContext *>()) {
+                    auto *shared = registry.ctx().get<NoMoreDay::SharedContext *>();
+                    if (shared->showMessageBox) {
+                        shared->showMessageBox("每名角色只能穿戴一件激活传家宝");
+                    }
+                }
+                return false;
+            }
+        }
+    }
+
     // [NEW] Level Requirement Check
-    if (registry.all_of<PlayerStats>(character)) {
+    if (!isActiveHeirloom && registry.all_of<PlayerStats>(character)) {
         const auto& stats = registry.get<PlayerStats>(character);
         if (stats.level < itemComp->itemLevel) {
             LOG_WARN("背包: 无法装备 - 等级不足 (需 Lv.{}, 当前 Lv.{})", itemComp->itemLevel, stats.level);
@@ -455,16 +493,6 @@ bool InventorySystem::equipItem(entt::registry &registry, entt::entity character
             return false;
         }
     }
-
-    const bool hasTitanGrip = HasTitanGripEquipHook(registry, character);
-    auto slotValidation = NoMoreDay::ItemEquipValidationService::ValidateAndResolveSlot(
-        *equipment, *itemComp, targetSlot, hasTitanGrip);
-    if (!slotValidation.canEquip) {
-        LOG_WARN("背包: 物品 '{}' 无法装备到槽位 {}", itemComp->name,
-                 (int)slotValidation.resolvedSlot);
-        return false;
-    }
-    EquipmentSlot slot = slotValidation.resolvedSlot;
 
     // 主副手互斥：装备后的主副手不得同时出现双手武器，也不得让主手双手武器与
     // 副手物品共存。冲突时直接拒绝，不隐式卸下副手，避免物品位置被动改变。

@@ -5,11 +5,38 @@
 #include <entt/entt.hpp>
 #include <nlohmann/json.hpp>
 #include <future>
+#include <memory>
 #include <string>
 
 namespace tf { class Executor; }
 
 namespace NoMoreDay {
+
+struct GlobalSaveState;
+
+struct SharedContext;
+struct InventoryComponent;
+
+// 将新局待发放的传家宝副本从宝库投影到角色背包，并清除待发放状态。
+entt::entity ConsumePendingHeirloomGrant(entt::registry &registry,
+                                         SharedContext &context,
+                                         InventoryComponent &inventory);
+
+// 将存储层物品实例投影为 ECS 物品实体（含激活传家宝组件）。
+entt::entity ProjectStoredItemToEcs(entt::registry &registry,
+                                    const ItemStorageService &storage,
+                                    ItemHandle handle);
+
+// 将单个 ECS 物品及其 socket 子树完整同步到权威存储，返回稳定句柄。
+bool SyncEcsItemToStorage(entt::registry &registry,
+                          ItemStorageService &storage,
+                          entt::entity itemEntity,
+                          ItemHandle &outHandle);
+
+// 将 ECS 背包/装备完整同步回单轨存储（含 sockets、side table 与传家宝快照）。
+// 返回 false 表示检测到循环/越界/存储写入失败，调用方应中止保存。
+bool SyncRuntimeInventoryAndEquipmentToStorage(entt::registry &registry,
+                                               ItemStorageService &storage);
 
 /**
  * @brief Manages the persistence of game saves (Serialization, Asynchronous I/O).
@@ -66,19 +93,24 @@ public:
   // Global Save
   bool loadGlobal(entt::registry &registry);
   std::future<bool> saveGlobalAsync(entt::registry &registry);
+  bool flushGlobalSaveSync(entt::registry &registry);
 
   void SetSaveDirectory(std::string dir) { m_saveDirectory = std::move(dir); }
   const std::string &GetSaveDirectory() const noexcept { return m_saveDirectory; }
 
   static bool restoreSharedStashFrom(ItemStorageService &target,
                                      const ItemStorageService &source);
+  static bool restoreHeirloomVaultFrom(ItemStorageService &target,
+                                       const ItemStorageService &source);
 
 private:
   tf::Executor *m_executor = nullptr;
   ItemStorageService *m_itemStorage = nullptr;
   std::string m_saveDirectory = "saves";
   std::atomic<bool> m_isSaving{false};
-  std::atomic<bool> m_isSavingGlobal{false};
+  std::shared_ptr<GlobalSaveState> m_globalSaveState;
+  // 全局档加载失败后进入保护态：在显式重新加载成功前拒绝覆盖原档。
+  bool m_globalLoadFailed = false;
 
   std::string getSavePath(int slotIndex) const;
   std::string getTempPath(int slotIndex) const;

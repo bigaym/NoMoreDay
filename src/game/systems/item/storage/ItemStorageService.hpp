@@ -87,6 +87,26 @@ public:
   getHeirloomVaultSlots() const noexcept {
     return m_heirloomVault;
   }
+  /// 与宝库槽位一一对应的账号级模板元数据（Section 9 唯一权威）。
+  [[nodiscard]] const std::vector<HeirloomTemplateMeta> &
+  getHeirloomTemplateMeta() const noexcept {
+    return m_heirloomVaultMeta;
+  }
+  void setHeirloomTemplateMeta(std::vector<HeirloomTemplateMeta> meta) {
+    meta.resize(kHeirloomVaultCapacity);
+    m_heirloomVaultMeta = std::move(meta);
+  }
+
+  // --- 传家宝权威写入口（唯一封存/移除路径） ---
+  /// 将背包中 Rare+ 非激活装备封存进宝库并写入模板元数据；成功时消耗原槽位。
+  StorageError SealHeirloom(const SlotRef &from,
+                            const HeirloomTemplateMeta &meta,
+                            uint16_t *outSlotIndex = nullptr);
+  /// 二次确认后的移除：销毁指定宝库槽位物品及其模板元数据，不退回背包。
+  StorageError RemoveHeirloom(uint16_t slotIndex);
+  /// 新局开局从宝库槽位复制一件激活副本到背包，原宝库物品保持不变。
+  StorageError GrantHeirloomCopy(uint16_t slotIndex,
+                                 uint16_t *outInventorySlot = nullptr);
 
   // --- 材料银行账户操作 ---
   int32_t addMaterial(uint32_t id, int32_t amount);
@@ -164,6 +184,7 @@ private:
   std::vector<StashTabMeta> m_personalStashMeta;
   std::vector<StashTabMeta> m_sharedStashMeta;
   std::vector<ItemHandle> m_heirloomVault;
+  std::vector<HeirloomTemplateMeta> m_heirloomVaultMeta;
   std::vector<std::pair<uint32_t, int32_t>> m_materialBank;
 
   uint16_t m_personalStashUnlockedPages = 1;

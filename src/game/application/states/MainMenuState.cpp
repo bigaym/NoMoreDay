@@ -5,6 +5,7 @@
 #include "game/application/states/GameplayState.hpp"
 #include "game/application/states/LoadingState.hpp"
 #include "game/application/states/NightmareFloorState.hpp"
+#include "game/application/states/HeirloomVaultState.hpp"
 #include "game/application/ui/UISystem.hpp"
 #include "game/foundation/components/MapComponent.hpp"
 #include "game/foundation/components/SceneContext.hpp"
@@ -18,6 +19,8 @@
 #include "game/application/ui/UIRenderer.hpp"
 #include "engine/resource/UIAssetRegistry.hpp"
 #include "engine/resource/ResourceManager.hpp"
+#include "core/utils/FmtBuffer.hpp"
+#include <algorithm>
 #include <filesystem>
 #include <memory>
 #include <raylib.h>
@@ -73,7 +76,11 @@ MainMenuState::MainMenuState(StateManager &manager, SharedContext &context)
   m_continueButton = {{centerX, screenHeight * 0.45f + 95, btnWidth, btnHeight},
                       "CONTINUE",
                       false};
-  m_exitButton = {{centerX, screenHeight * 0.45f + 190, btnWidth, btnHeight},
+  m_leaderboardButton = {
+      {centerX, screenHeight * 0.45f + 190, btnWidth, btnHeight},
+      "排行榜",
+      false};
+  m_exitButton = {{centerX, screenHeight * 0.45f + 285, btnWidth, btnHeight},
                   "EXIT",
                   false};
 
@@ -86,11 +93,47 @@ void MainMenuState::OnEnter() {
   m_context->resources->loadTexture(assets::ui::textures::Home_Page.id,
                                     std::string(assets::ui::textures::Home_Page.path));
   m_titleOpacity = 0.0f;
+  m_showLeaderboard = false;
+  m_loadFailed = false;
+  m_loadErrorMessage.clear();
 }
 
 void MainMenuState::OnExit() {
   // Cleanup
   systems::GPUParticleSystem::Get().Clear();
+}
+
+void MainMenuState::BeginNewGame(std::optional<uint16_t> selectedSlot) {
+  SharedContext *ctx = m_context;
+  if (ctx != nullptr) {
+    ctx->pendingHeirloomGrant = selectedSlot.has_value();
+    ctx->pendingHeirloomSlot = selectedSlot.value_or(0);
+  }
+  auto levelData = std::make_shared<LevelManager::LevelData>();
+  auto *levelMgr = m_context->levelManager;
+
+  m_isGameStarting = true;
+  m_loadFailed = false;
+  m_loadErrorMessage.clear();
+  systems::GPUParticleSystem::Get().Clear();
+
+  m_stateManager->ChangeState<LoadingState>(
+      [levelMgr, levelData]() {
+        *levelData = levelMgr->prepareLevel(NoMoreDay::BiomeID::Town,
+                                           LevelManager::DEFAULT_MAP_WIDTH,
+                                           LevelManager::DEFAULT_MAP_HEIGHT, 1);
+      },
+      [levelMgr, levelData, ctx](StateManager &mgr) {
+        ctx->registry->clear();
+        // 新局必须清空旧角色私有容器，避免上一局背包/装备残留被同步写回。
+        if (ctx->itemStorage != nullptr) {
+          ctx->itemStorage->clearContainer(ContainerKind::Inventory);
+          ctx->itemStorage->clearContainer(ContainerKind::Equipment);
+        }
+        ResetTransientRunState(*ctx, true);
+        levelMgr->activateLevel(std::move(*levelData));
+        mgr.ChangeState<GameplayState>(*ctx->renderContext);
+      });
 }
 
 bool MainMenuState::OnUpdate(float dt) {
@@ -102,63 +145,84 @@ bool MainMenuState::OnUpdate(float dt) {
 
   Vector2 mousePos = GetMousePosition();
 
+  if (m_showLeaderboard) {
+    const Rectangle closeBounds = LeaderboardCloseBounds();
+    if (IsKeyPressed(KEY_ESCAPE) ||
+        (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) &&
+         CheckCollisionPointRec(mousePos, closeBounds))) {
+      m_showLeaderboard = false;
+    }
+    return true;
+  }
+
   m_startButton.hovered =
       CheckCollisionPointRec(mousePos, m_startButton.bounds);
   m_continueButton.hovered =
-      m_hasSave && CheckCollisionPointRec(mousePos, m_continueButton.bounds);
+      m_hasSave && !m_loadFailed &&
+      CheckCollisionPointRec(mousePos, m_continueButton.bounds);
+  m_leaderboardButton.hovered =
+      CheckCollisionPointRec(mousePos, m_leaderboardButton.bounds);
   m_exitButton.hovered = CheckCollisionPointRec(mousePos, m_exitButton.bounds);
 
   if (IsButtonClicked(m_startButton)) {
+    // 宝库非空时先进入模态选择界面；选择/跳过完成后再启动新局。
+    if (m_context != nullptr && m_context->heirloomVault != nullptr &&
+        m_context->heirloomVault->size() > 0) {
+      m_stateManager->PushState<HeirloomVaultState>(
+          HeirloomVaultState::Mode::Selection,
+          [this](std::optional<uint16_t> selectedSlot) {
+            BeginNewGame(selectedSlot);
+          });
+    } else {
+      BeginNewGame(std::nullopt);
+    }
+  } else if (m_hasSave && !m_loadFailed && IsButtonClicked(m_continueButton)) {
     auto levelData = std::make_shared<LevelManager::LevelData>();
     auto *levelMgr = m_context->levelManager;
 
     SharedContext* ctx = m_context;
+    if (ctx != nullptr) {
+      // 读档流程不使用新局传家宝发放，清除可能残留的待发放选择。
+      ctx->pendingHeirloomGrant = false;
+      ctx->pendingHeirloomSlot = 0;
+    }
     // Clear menu particles before loading gameplay
     m_isGameStarting = true;
+    m_loadFailed = false;
+    m_loadErrorMessage.clear();
     systems::GPUParticleSystem::Get().Clear();
     
-    // Transition to Loading State
-    m_stateManager->ChangeState<LoadingState>(
+    // 保留主菜单在下层，读取失败时可直接 Pop 回菜单并显示告警。
+    m_stateManager->PushState<LoadingState>(
         [levelMgr, levelData]() {
           *levelData = levelMgr->prepareLevel(
               NoMoreDay::BiomeID::Town,
               LevelManager::DEFAULT_MAP_WIDTH,
               LevelManager::DEFAULT_MAP_HEIGHT, 1);
         },
-        [levelMgr, levelData, ctx](StateManager &mgr) {
-          ctx->registry->clear();
-          ResetTransientRunState(*ctx, true);
-          levelMgr->activateLevel(std::move(*levelData));
-          mgr.ChangeState<GameplayState>(*ctx->renderContext);
-        });
-  } else if (m_hasSave && IsButtonClicked(m_continueButton)) {
-    auto levelData = std::make_shared<LevelManager::LevelData>();
-    auto *levelMgr = m_context->levelManager;
-
-    SharedContext* ctx = m_context;
-    // Clear menu particles before loading gameplay
-    m_isGameStarting = true;
-    systems::GPUParticleSystem::Get().Clear();
-    
-    m_stateManager->ChangeState<LoadingState>(
-        [levelMgr, levelData]() {
-          *levelData = levelMgr->prepareLevel(
-              NoMoreDay::BiomeID::Town,
-              LevelManager::DEFAULT_MAP_WIDTH,
-              LevelManager::DEFAULT_MAP_HEIGHT, 1);
-        },
-        [ctx, levelMgr, levelData](StateManager &mgr) {
-          ResetTransientRunState(*ctx, false);
-          // 1. Restore save data into the world first
-          if (ctx && ctx->saveManager) {
-            ctx->saveManager->loadCharacter(*ctx->registry, 0);
-          } else {
-            LOG_ERROR("MainMenuState: SaveManager not available in SharedContext!");
+        [this, ctx, levelMgr, levelData](StateManager &mgr) {
+          // 读档失败不得修改任何游戏状态，先校验并加载，成功后再复位瞬态状态。
+          if (ctx == nullptr || ctx->saveManager == nullptr ||
+              !ctx->saveManager->loadCharacter(*ctx->registry, 0)) {
+            LOG_ERROR("MainMenuState: Continue failed; staying on main menu and disabling continue.");
+            m_loadFailed = true;
+            m_loadErrorMessage =
+                "读取存档失败：存档可能已损坏，已禁用继续游戏以防覆盖。";
+            m_isGameStarting = false;
+            mgr.PopState();
+            return;
           }
+          m_loadFailed = false;
+          m_loadErrorMessage.clear();
+          ResetTransientRunState(*ctx, false);
           // 2. Activate level (spawns level entities like portals and stashes into the registry)
           levelMgr->activateLevel(std::move(*levelData));
-          mgr.ChangeState<GameplayState>(*ctx->renderContext);
+          mgr.ClearStates();
+          mgr.PushState<GameplayState>(*ctx->renderContext);
         });
+  } else if (IsButtonClicked(m_leaderboardButton)) {
+    m_leaderboardEntries = LeaderboardSystem::Get().getTopByFloor(10);
+    m_showLeaderboard = true;
   } else if (IsButtonClicked(m_exitButton)) {
     m_stateManager
         ->PopState(); // Popping the last state will exit the game loop
@@ -185,8 +249,22 @@ void MainMenuState::OnRender() {
 
   // Draw Buttons
   DrawButton(m_startButton);
-  DrawButton(m_continueButton, m_hasSave);
+  DrawButton(m_continueButton, m_hasSave && !m_loadFailed);
+  DrawButton(m_leaderboardButton);
   DrawButton(m_exitButton);
+
+  if (m_loadFailed && !m_loadErrorMessage.empty()) {
+    const float scale = std::max(0.01f, UIRenderer::GetScale());
+    const float errorFontSize = 20.0f;
+    const Vector2 errorSize =
+        MeasureTextEx(font, m_loadErrorMessage.c_str(), errorFontSize, 1.0f);
+    const float errorX =
+        (GetScreenWidth() - errorSize.x) * 0.5f;
+    const float errorY = m_startButton.bounds.y - 48.0f;
+    UIRenderer::DrawTextUI(font, m_loadErrorMessage.c_str(), errorX / scale,
+                           errorY / scale, errorFontSize / scale,
+                           Color{255, 110, 110, 255}, 1.0f);
+  }
 
   // 1. Dynamic GPU Particles (Ink/Ash)
   // Correct camera for 1:1 Screen Space rendering
@@ -237,6 +315,77 @@ void MainMenuState::OnRender() {
   } else {
     DrawText(ver, 10, GetScreenHeight() - 25, (int)verSize, DARKGRAY);
   }
+
+  if (m_showLeaderboard) {
+    RenderLeaderboard();
+  }
+}
+
+Rectangle MainMenuState::LeaderboardCloseBounds() const {
+  return {GetScreenWidth() * 0.5f - 70.0f,
+          GetScreenHeight() * 0.5f + 210.0f, 140.0f, 42.0f};
+}
+
+void MainMenuState::RenderLeaderboard() const {
+  const float screenW = static_cast<float>(GetScreenWidth());
+  const float screenH = static_cast<float>(GetScreenHeight());
+  const float panelW = 720.0f;
+  const float panelH = 520.0f;
+  const float panelX = (screenW - panelW) * 0.5f;
+  const float panelY = (screenH - panelH) * 0.5f;
+  const float scale = std::max(0.01f, UIRenderer::GetScale());
+  const Font font = UISystem::GetFont();
+
+  auto drawText = [&](const char *text, float x, float y, float fontSize,
+                      Color color) {
+    UIRenderer::DrawTextUI(font, text, x / scale, y / scale, fontSize / scale,
+                           color, 1.0f);
+  };
+
+  DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(),
+                Color{0, 0, 0, 180});
+  DrawRectangleRounded({panelX, panelY, panelW, panelH}, 0.04f, 8,
+                       Color{24, 28, 38, 255});
+  DrawRectangleRoundedLinesEx({panelX, panelY, panelW, panelH}, 0.04f, 8,
+                              2.0f, Color{150, 140, 110, 255});
+
+  char line[256];
+  drawText("排行榜 · 最高层数 Top 10", panelX + 28.0f, panelY + 20.0f, 28.0f,
+           GOLD);
+  drawText("排名    玩家                 最高层数    峰值 DPS    腐化",
+           panelX + 32.0f, panelY + 70.0f, 16.0f, LIGHTGRAY);
+
+  if (m_leaderboardEntries.empty()) {
+    drawText("暂无记录", panelX + 32.0f, panelY + 120.0f, 20.0f, GRAY);
+  } else {
+    float rowY = panelY + 110.0f;
+    for (size_t i = 0; i < m_leaderboardEntries.size() && i < 10; ++i) {
+      const auto &entry = m_leaderboardEntries[i];
+      utils::FormatToBuffer(line, "#{:<2}    {:<20} {:>8}    {:>8.1f}    {}",
+                            i + 1, entry.player_name, entry.highest_floor,
+                            entry.peak_dps, entry.corruption_reached);
+      drawText(line, panelX + 32.0f, rowY, 18.0f,
+               i == 0 ? Color{255, 215, 0, 255} : RAYWHITE);
+      rowY += 30.0f;
+    }
+  }
+
+  const Rectangle closeBounds = LeaderboardCloseBounds();
+  const bool hovered =
+      CheckCollisionPointRec(GetMousePosition(), closeBounds);
+  DrawRectangleRounded(closeBounds, 0.2f, 4,
+                       hovered ? Color{95, 100, 115, 255}
+                               : Color{65, 70, 85, 255});
+  DrawRectangleRoundedLinesEx(closeBounds, 0.2f, 4, 2.0f, RAYWHITE);
+  const char *closeLabel = "关闭";
+  const float closeFontSize = 20.0f;
+  const Vector2 closeSize =
+      MeasureTextEx(font, closeLabel, closeFontSize, 1.0f);
+  UIRenderer::DrawTextUI(
+      font, closeLabel,
+      (closeBounds.x + (closeBounds.width - closeSize.x) * 0.5f) / scale,
+      (closeBounds.y + (closeBounds.height - closeSize.y) * 0.5f) / scale,
+      closeFontSize / scale, WHITE, 1.0f);
 }
 
 void MainMenuState::DrawButton(const Button &btn, bool enabled) {

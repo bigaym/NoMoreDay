@@ -5,6 +5,7 @@
 #include "game/foundation/components/EntityLifecycleComponents.hpp"
 #include "game/foundation/components/ItemComponent.hpp"
 #include "game/foundation/components/InventoryComponent.hpp"
+#include "game/foundation/components/HeirloomComponent.hpp"
 #include <algorithm>
 #include <iostream>
 
@@ -97,6 +98,13 @@ bool StashSystem::canStoreItem(entt::registry& registry, entt::entity item) {
     if (!registry.valid(item)) return false;
     auto* itemComp = registry.try_get<ItemComponent>(item);
     if (!itemComp) return false;
+
+    // 激活传家宝副本禁止进入任何仓库，防止绕开角色终身绑定与跨角色多穿约束。
+    if (const auto *heirloom = registry.try_get<HeirloomComponent>(item);
+        heirloom != nullptr && heirloom->is_active_this_run) {
+        LOG_WARN("StashSystem: Active heirloom copy rejected from stash.");
+        return false;
+    }
     
     // Reject Materials
     // Constraint Removed: Allow Materials in Stash per user request (Legendary Core)

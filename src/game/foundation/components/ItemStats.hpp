@@ -218,6 +218,8 @@ struct Affix {
   [[nodiscard]] bool HasGrantedActiveSkill() const noexcept {
     return granted_active_skill_id != INVALID_SKILL_ID;
   }
+
+  bool operator==(const Affix &other) const noexcept = default;
 };
 
 // Custom JSON serialization for Affix (backward compatible)

@@ -2,6 +2,7 @@
 
 #include "game/foundation/Settings.hpp"
 #include <entt/entt.hpp>
+#include <cstdint>
 #include <functional>
 #include <taskflow/taskflow.hpp>
 
@@ -68,6 +69,11 @@ struct SharedContext {
   // UISystem::State.showMessageBox. Game fills it with a lambda capturing the
   // host-owned OverlayController message box API; an empty callback is silent.
   std::function<void(const char* text)> showMessageBox;
+  // 新局开局待发放的传家宝选择（由主菜单宝库选择界面写入，GameplayState 消费）
+  bool pendingHeirloomGrant = false;
+  uint16_t pendingHeirloomSlot = 0;
+  // 城镇祭坛打开宝库管理面板的入口（由 Game 注入，避免 UI 层依赖 States 层）
+  std::function<void()> openHeirloomAltar;
   // Window* window; // Raylib uses global state mostly, add if wrapper exists
 };
 

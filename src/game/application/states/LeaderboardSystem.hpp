@@ -3,10 +3,14 @@
 #pragma once
 
 #include "core/logging/Logger.hpp"
+#include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <span>
 #include <string>
@@ -143,60 +147,41 @@ public:
   /// 保存到文件
   bool save(std::string_view path = kDefaultPath) const {
     const std::filesystem::path filepath{path};
-
     const std::filesystem::path tmpPath = filepath.string() + ".tmp";
     try {
-      // 将目录创建纳入异常保护：当父目录由同名文件占位时返回 false 而非抛出。
-      if (filepath.has_parent_path()) {
-        std::filesystem::create_directories(filepath.parent_path());
+      // 损坏原档在首次成功保存前备份，避免直接覆盖丢失人工恢复可能。
+      if (m_loadFailed && std::filesystem::exists(filepath)) {
+        std::error_code backupEc;
+        const std::filesystem::path backupPath =
+            filepath.string() + ".corrupt.bak";
+        std::filesystem::copy_file(
+            filepath, backupPath,
+            std::filesystem::copy_options::overwrite_existing, backupEc);
+        if (backupEc) {
+          LOG_ERROR("[Leaderboard] Failed to backup corrupt file {}: {}",
+                    filepath.string(), backupEc.message());
+          return false;
+        }
       }
+
       nlohmann::json j;
       j["version"] = 1;
       j["entries"] = m_entries;
       const std::string payload = j.dump(2);
-
-      // 与 NemesisDataStore 一致：写临时文件 -> flush 校验 -> rename，避免半写损坏排行榜。
-      {
-        std::ofstream file(tmpPath,
-                           std::ios::out | std::ios::trunc | std::ios::binary);
-        if (!file.is_open()) {
-          LOG_ERROR("[Leaderboard] Failed to create temp file: {}",
-                    tmpPath.string());
-          return false;
-        }
-        file.write(payload.data(),
-                   static_cast<std::streamsize>(payload.size()));
-        file.flush();
-        if (!file.good()) {
-          LOG_ERROR("[Leaderboard] Failed to write temp file: {}",
-                    tmpPath.string());
-          return false;
-        }
-      }
-
-      std::error_code ec;
-      std::filesystem::rename(tmpPath, filepath, ec);
-      if (ec) {
-        std::error_code removeEc;
-        std::filesystem::remove(filepath, removeEc);
-        ec.clear();
-        std::filesystem::rename(tmpPath, filepath, ec);
-      }
-      if (ec) {
-        std::error_code cleanupEc;
-        std::filesystem::remove(tmpPath, cleanupEc);
-        LOG_ERROR("[Leaderboard] Atomic rename failed {} -> {}: {}",
-                  tmpPath.string(), filepath.string(), ec.message());
+      const std::vector<uint8_t> bytes(payload.begin(), payload.end());
+      if (!ItemPersistenceCodec::SaveFileAtomic(
+              filepath.string(), tmpPath.string(), bytes, false)) {
+        LOG_ERROR("[Leaderboard] Atomic save failed for '{}'",
+                  filepath.string());
         return false;
       }
 
+      m_loadFailed = false;
       LOG_INFO("[Leaderboard] Saved {} entries atomically to '{}'",
                m_entries.size(), path);
       return true;
 
     } catch (const std::exception &e) {
-      std::error_code cleanupEc;
-      std::filesystem::remove(tmpPath, cleanupEc);
       LOG_ERROR("[Leaderboard] Save failed: {}", e.what());
       return false;
     }
@@ -209,6 +194,7 @@ public:
     if (!std::filesystem::exists(filepath)) {
       LOG_INFO("[Leaderboard] No file found at '{}', starting fresh.", path);
       m_entries.clear();
+      m_loadFailed = false;
       return true;
     }
 
@@ -216,30 +202,88 @@ public:
       std::ifstream file(filepath);
       if (!file.is_open()) {
         LOG_ERROR("[Leaderboard] Failed to open file: {}", path);
+        m_entries.clear();
+        m_loadFailed = true;
         return false;
       }
 
       nlohmann::json j;
       file >> j;
+      const auto invalid = [this, path]() {
+        m_entries.clear();
+        m_loadFailed = true;
+        LOG_ERROR("[Leaderboard] Invalid or corrupt save file '{}'", path);
+        return false;
+      };
+      if (!j.is_object()) {
+        return invalid();
+      }
+      const auto versionIt = j.find("version");
+      if (versionIt == j.end() || !versionIt->is_number_integer() ||
+          versionIt->get<int64_t>() != 1) {
+        return invalid();
+      }
+      const auto entriesIt = j.find("entries");
+      if (entriesIt == j.end() || !entriesIt->is_array()) {
+        return invalid();
+      }
 
-      m_entries.clear();
-      if (j.contains("entries") && j["entries"].is_array()) {
-        for (const auto &ej : j["entries"]) {
-          m_entries.push_back(ej.get<LeaderboardEntry>());
+      std::vector<LeaderboardEntry> loaded;
+      loaded.reserve(entriesIt->size());
+      for (const auto &ej : *entriesIt) {
+        if (!ej.is_object()) {
+          return invalid();
         }
+        const auto nameIt = ej.find("name");
+        const auto floorIt = ej.find("floor");
+        const auto dpsIt = ej.find("dps");
+        const auto corruptionIt = ej.find("corruption");
+        const auto timeIt = ej.find("time");
+        if (nameIt == ej.end() || !nameIt->is_string() ||
+            floorIt == ej.end() || !floorIt->is_number_unsigned() ||
+            dpsIt == ej.end() || !dpsIt->is_number() ||
+            corruptionIt == ej.end() ||
+            !corruptionIt->is_number_unsigned() ||
+            timeIt == ej.end() || !timeIt->is_number_integer()) {
+          return invalid();
+        }
+        const double dps = dpsIt->get<double>();
+        const int64_t timestamp = timeIt->get<int64_t>();
+        const uint64_t floor = floorIt->get<uint64_t>();
+        const uint64_t corruption = corruptionIt->get<uint64_t>();
+        if (!std::isfinite(dps) || dps < 0.0 ||
+            floor > std::numeric_limits<uint32_t>::max() ||
+            corruption > std::numeric_limits<uint32_t>::max() ||
+            timestamp < 0) {
+          return invalid();
+        }
+        LeaderboardEntry entry;
+        entry.player_name = nameIt->get<std::string>();
+        entry.highest_floor = static_cast<uint32_t>(floor);
+        entry.peak_dps = static_cast<float>(dps);
+        entry.corruption_reached = static_cast<uint32_t>(corruption);
+        entry.timestamp = timestamp;
+        if (!std::isfinite(entry.peak_dps)) {
+          return invalid();
+        }
+        loaded.push_back(std::move(entry));
       }
 
-      // 确保有序
-      std::sort(m_entries.begin(), m_entries.end());
-      if (m_entries.size() > kMaxEntries) {
-        m_entries.resize(kMaxEntries);
+      std::sort(loaded.begin(), loaded.end());
+      if (loaded.size() > kMaxEntries) {
+        loaded.resize(kMaxEntries);
       }
+      m_entries = std::move(loaded);
+      m_loadFailed = false;
 
       LOG_INFO("[Leaderboard] Loaded {} entries from '{}'", m_entries.size(),
                path);
       return true;
 
     } catch (const std::exception &e) {
+      // 损坏文件不阻塞启动，内存回退为空且保留原文件等待后续成功保存。
+      m_entries.clear();
+      m_loadFailed = true;
       LOG_ERROR("[Leaderboard] Load failed: {}", e.what());
       return false;
     }
@@ -255,6 +299,7 @@ private:
   LeaderboardSystem() = default;
 
   std::vector<LeaderboardEntry> m_entries;
+  mutable bool m_loadFailed = false;
 };
 
 } // namespace NoMoreDay

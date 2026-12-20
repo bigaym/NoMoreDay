@@ -4,6 +4,7 @@
 #include "game/foundation/components/GameplayCommonComponents.hpp"
 #include "game/application/states/GameplayStateInternal.hpp"
 #include "game/foundation/components/skill/SkillProfileDefs.hpp"
+#include "game/systems/item/HeirloomVault.hpp"
 
 namespace NoMoreDay {
 
@@ -186,6 +187,11 @@ void GameplayState::InitializeEntities() {
   registry.emplace_or_replace<IDComponent>(fodderFunc, Utils::UUID::generate());
   registry.emplace<PersistentTag>(fodderFunc);
   inv.items.push_back(fodderFunc);
+
+  // 新局传家宝发放：从宝库槽位复制激活副本到背包，保留宝库原件。
+  if (m_context != nullptr && m_context->pendingHeirloomGrant) {
+    ConsumePendingHeirloomGrant(registry, *m_context, inv);
+  }
 
   // Texture
   Texture2D playerTexture =

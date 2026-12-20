@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdint>
 #include <functional>
+#include <string>
 #include <type_traits>
 #include <vector>
 
@@ -159,12 +160,33 @@ static_assert(std::is_trivially_copyable_v<ItemInstance>, "ItemInstance must be 
 static_assert(alignof(ItemInstance) == 8, "ItemInstance alignment must be 8 bytes");
 
 /**
+ * @brief 账号级传家宝模板元数据，与宝库槽位一一对应（Section 9 v5）。
+ * @note 不包含角色实例侧的 is_active_this_run。
+ */
+struct HeirloomTemplateMeta {
+  uint8_t tier = 0;
+  uint8_t original_level_requirement = 1;
+  uint8_t original_rarity = 0;
+  int64_t created_timestamp = 0;
+  std::string display_name;
+
+  bool operator==(const HeirloomTemplateMeta &other) const = default;
+  bool operator!=(const HeirloomTemplateMeta &other) const = default;
+};
+
+/**
  * @brief 针对罕见的变长/复杂修改器的稀疏旁表存储 (Q9)。
  */
 struct ItemSideTableData {
   std::vector<StatConversion> conversions;
   std::vector<DamageModifier> damage_modifiers;
   std::vector<ItemSkillModifier> skill_modifiers;
+  // v6：ECS 运行时完整词缀/固有词缀快照，避免 CompactAffix 丢失附属数据。
+  std::vector<Affix> runtime_implicits;
+  std::vector<Affix> runtime_affixes;
+  // v6：激活传家宝实例的模板快照，读档直接恢复，禁止启发式匹配宝库。
+  HeirloomTemplateMeta heirloom_template_snapshot;
+  uint8_t has_heirloom_template_snapshot = 0;
   // UMR 修饰器记录 ID 列表，随存档编解码往返（前向兼容预留）。
   // 注意：当前 ECS 轨（Affix.modifier_record_ids）到存储轨尚无生产端桥接，
   // 该转换属双轨统一工作（T-P3-3）。现有写入方仅 ItemPersistenceCodec 解码
@@ -174,6 +196,8 @@ struct ItemSideTableData {
   std::vector<uint32_t> status_skill_ids;
   // 装备授予的主动技能 ID（v4 格式新增）。未授予或非法值使用 INVALID_SKILL_ID 哨兵。
   uint32_t granted_active_skill_id = INVALID_SKILL_ID;
+  // 角色实例侧传家宝激活标记（v5 格式新增）；只随角色存档往返，不进入 Section 9。
+  uint8_t heirloom_active_this_run = 0;
 
   [[nodiscard]] uint32_t grantedActiveSkillId() const noexcept {
     return granted_active_skill_id;
@@ -191,7 +215,9 @@ struct ItemSideTableData {
     return conversions.empty() && damage_modifiers.empty() &&
            skill_modifiers.empty() && modifier_record_ids.empty() &&
            status_skill_ids.empty() &&
-           granted_active_skill_id == INVALID_SKILL_ID;
+           granted_active_skill_id == INVALID_SKILL_ID &&
+           heirloom_active_this_run == 0 && runtime_implicits.empty() &&
+           runtime_affixes.empty() && has_heirloom_template_snapshot == 0;
   }
 
   void clear() noexcept {
@@ -201,6 +227,11 @@ struct ItemSideTableData {
     modifier_record_ids.clear();
     status_skill_ids.clear();
     granted_active_skill_id = INVALID_SKILL_ID;
+    heirloom_active_this_run = 0;
+    runtime_implicits.clear();
+    runtime_affixes.clear();
+    heirloom_template_snapshot = HeirloomTemplateMeta{};
+    has_heirloom_template_snapshot = 0;
   }
 
   // 相等性用于堆叠合并判定：只有全部成员相同才允许合并，

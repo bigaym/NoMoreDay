@@ -1,4 +1,10 @@
 #include "game/foundation/data/TagRegistry.hpp"
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 #include "game/systems/item/storage/ItemPersistenceCodec.hpp"
 #include "core/logging/Logger.hpp"
 #include "game/systems/item/storage/ItemTemplateRegistry.hpp"
@@ -49,6 +55,104 @@ constexpr uint32_t kMaxDamageModifiersPerItem = 100;
 // 单个物品旁表允许持久化的技能修饰器条数上限，
 // 与解码侧 modCount 的固定上限保持一致，避免编码写入解码必然拒绝的数据。
 constexpr uint32_t kMaxSkillModifiersPerItem = 100;
+
+// v6 运行时词缀快照上限，避免损坏载荷触发无界分配。
+constexpr uint32_t kMaxRuntimeAffixListSize = 64;
+constexpr uint32_t kMaxRuntimeAffixIdListSize = 64;
+constexpr uint32_t kMaxDisplayNameBytes = 512;
+
+template <typename T>
+[[nodiscard]] bool readBytes(const uint8_t *&ptr, const uint8_t *end, T &outVal);
+template <typename T>
+void appendBytes(std::vector<uint8_t> &dest, const T &val);
+
+void encodeAffixList(std::vector<uint8_t> &payload,
+                     const std::vector<Affix> &affixes) {
+  const uint32_t count = static_cast<uint32_t>(
+      (std::min)(affixes.size(),
+                 static_cast<size_t>(kMaxRuntimeAffixListSize)));
+  appendBytes(payload, count);
+  for (uint32_t i = 0; i < count; ++i) {
+    const Affix &a = affixes[i];
+    appendBytes(payload, static_cast<uint32_t>(a.type));
+    appendBytes(payload, a.value);
+    appendBytes(payload, static_cast<int32_t>(a.tier));
+    appendBytes(payload, static_cast<uint8_t>(a.isPrefix ? 1 : 0));
+    appendBytes(payload, static_cast<uint64_t>(a.required_tags));
+    const uint32_t modCount = static_cast<uint32_t>(
+        (std::min)(a.modifier_record_ids.size(),
+                   static_cast<size_t>(kMaxRuntimeAffixIdListSize)));
+    appendBytes(payload, modCount);
+    for (uint32_t m = 0; m < modCount; ++m) {
+      appendBytes(payload, a.modifier_record_ids[m]);
+    }
+    appendBytes(payload, static_cast<uint8_t>(a.isLegendary ? 1 : 0));
+    const std::vector<uint32_t> normalizedStatus =
+        NormalizeStatusSkillIds(a.status_skill_ids, "ItemPersistenceCodec");
+    const uint32_t statusCount = static_cast<uint32_t>((std::min)(
+        normalizedStatus.size(), static_cast<size_t>(kMaxRuntimeAffixIdListSize)));
+    appendBytes(payload, statusCount);
+    for (uint32_t s = 0; s < statusCount; ++s) {
+      appendBytes(payload, normalizedStatus[s]);
+    }
+    appendBytes(payload, normalizeGrantedActiveSkillId(a.granted_active_skill_id));
+  }
+}
+
+bool decodeAffixList(const uint8_t *&ptr, const uint8_t *end,
+                     std::vector<Affix> &out) {
+  uint32_t count = 0;
+  if (!readBytes(ptr, end, count) || count > kMaxRuntimeAffixListSize) {
+    return false;
+  }
+  out.clear();
+  out.reserve(count);
+  for (uint32_t i = 0; i < count; ++i) {
+    Affix a;
+    uint32_t type = 0;
+    int32_t tier = 0;
+    uint8_t isPrefix = 0;
+    uint64_t requiredTags = 0;
+    uint32_t modCount = 0;
+    uint8_t isLegendary = 0;
+    uint32_t statusCount = 0;
+    uint32_t granted = INVALID_SKILL_ID;
+    if (!readBytes(ptr, end, type) || !readBytes(ptr, end, a.value) ||
+        !readBytes(ptr, end, tier) || !readBytes(ptr, end, isPrefix) ||
+        !readBytes(ptr, end, requiredTags) || !readBytes(ptr, end, modCount) ||
+        modCount > kMaxRuntimeAffixIdListSize) {
+      return false;
+    }
+    a.type = static_cast<AffixType>(type);
+    a.tier = static_cast<int>(tier);
+    a.isPrefix = isPrefix != 0;
+    a.required_tags = static_cast<Tag>(requiredTags);
+    a.modifier_record_ids.resize(modCount);
+    for (uint32_t m = 0; m < modCount; ++m) {
+      if (!readBytes(ptr, end, a.modifier_record_ids[m])) {
+        return false;
+      }
+    }
+    if (!readBytes(ptr, end, isLegendary) ||
+        !readBytes(ptr, end, statusCount) ||
+        statusCount > kMaxRuntimeAffixIdListSize) {
+      return false;
+    }
+    a.isLegendary = isLegendary != 0;
+    a.status_skill_ids.resize(statusCount);
+    for (uint32_t s = 0; s < statusCount; ++s) {
+      if (!readBytes(ptr, end, a.status_skill_ids[s])) {
+        return false;
+      }
+    }
+    if (!readBytes(ptr, end, granted)) {
+      return false;
+    }
+    a.granted_active_skill_id = normalizeGrantedActiveSkillId(granted);
+    out.push_back(std::move(a));
+  }
+  return true;
+}
 
 // 辅助向 vector<uint8_t> 中追加任意 POD 字节
 template <typename T>
@@ -248,6 +352,23 @@ std::vector<uint8_t> buildItemSideTablesSection(const ItemStorageService &servic
     // granted_active_skill_id (v4)：未授予或非法 ID 写 INVALID_SKILL_ID 哨兵
     appendBytes(payload,
                 normalizeGrantedActiveSkillId(data.granted_active_skill_id));
+    // heirloom_active_this_run (v5)：角色实例侧激活标记
+    appendBytes(payload, data.heirloom_active_this_run);
+    // v6：激活传家宝模板快照与完整运行时词缀数据。
+    appendBytes(payload, data.has_heirloom_template_snapshot);
+    if (data.has_heirloom_template_snapshot != 0) {
+      const auto &snap = data.heirloom_template_snapshot;
+      appendBytes(payload, snap.tier);
+      appendBytes(payload, snap.original_level_requirement);
+      appendBytes(payload, snap.original_rarity);
+      appendBytes(payload, snap.created_timestamp);
+      const uint32_t nameLen = static_cast<uint32_t>((std::min)(
+          snap.display_name.size(), static_cast<size_t>(kMaxDisplayNameBytes)));
+      appendBytes(payload, nameLen);
+      appendRaw(payload, snap.display_name.data(), nameLen);
+    }
+    encodeAffixList(payload, data.runtime_implicits);
+    encodeAffixList(payload, data.runtime_affixes);
   }
 
   return payload;
@@ -446,10 +567,11 @@ std::vector<uint8_t> buildSharedStashSection(const ItemStorageService &service) 
   return payload;
 }
 
-// 序列化 Section 9: HeirloomVault
+// 序列化 Section 9: HeirloomVault (v5: 槽位 + 账号级模板元数据)
 std::vector<uint8_t> buildHeirloomVaultSection(const ItemStorageService &service) {
   std::vector<uint8_t> payload;
   const auto &slots = service.getHeirloomVaultSlots();
+  const auto &meta = service.getHeirloomTemplateMeta();
 
   uint32_t occupied = 0;
   for (size_t i = 0; i < slots.size(); ++i) {
@@ -463,6 +585,33 @@ std::vector<uint8_t> buildHeirloomVaultSection(const ItemStorageService &service
     if (slots[i]) {
       appendBytes(payload, static_cast<uint16_t>(i));
       appendBytes(payload, slots[i]);
+    }
+  }
+
+  // 模板元数据仅覆盖占用槽位；不包含角色实例侧 is_active_this_run。
+  uint32_t metaCount = 0;
+  for (size_t i = 0; i < slots.size(); ++i) {
+    if (slots[i]) {
+      metaCount++;
+    }
+  }
+  appendBytes(payload, metaCount);
+  for (size_t i = 0; i < slots.size(); ++i) {
+    if (!slots[i]) {
+      continue;
+    }
+    const HeirloomTemplateMeta effective =
+        (i < meta.size()) ? meta[i] : HeirloomTemplateMeta{};
+    appendBytes(payload, static_cast<uint16_t>(i));
+    appendBytes(payload, effective.tier);
+    appendBytes(payload, effective.original_level_requirement);
+    appendBytes(payload, effective.original_rarity);
+    appendBytes(payload, effective.created_timestamp);
+    const uint16_t nameLen =
+        static_cast<uint16_t>(std::min<size_t>(effective.display_name.size(), 65535));
+    appendBytes(payload, nameLen);
+    if (nameLen > 0) {
+      appendRaw(payload, effective.display_name.data(), nameLen);
     }
   }
 
@@ -757,6 +906,8 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
   std::vector<StashTabMeta> personalMeta;
   std::vector<StashTabMeta> sharedMeta;
   std::vector<std::pair<uint16_t, ItemHandle>> heirloomSlots;
+  std::vector<std::pair<uint16_t, HeirloomTemplateMeta>> heirloomMetas;
+  std::vector<uint8_t> heirloomMetaPresent(ItemStorageService::kHeirloomVaultCapacity, 0);
   std::vector<std::pair<uint32_t, int32_t>> materials;
   uint16_t personalUnlocked = 1;
   uint16_t sharedUnlocked = 1;
@@ -884,6 +1035,48 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
         if (fileHeader.version >= 4) {
           if (!readBytes(ptr, end, grantedActiveSkillId)) return false;
         }
+        // v5 起追加 heirloom_active_this_run；旧档缺省未激活。
+        uint8_t heirloomActiveThisRun = 0;
+        if (fileHeader.version >= 5) {
+          if (!readBytes(ptr, end, heirloomActiveThisRun)) return false;
+          if (heirloomActiveThisRun > 1) {
+            LOG_ERROR("ItemPersistenceCodec: Invalid heirloom_active_this_run value {}", heirloomActiveThisRun);
+            return false;
+          }
+        }
+        // v6 起追加传家宝模板快照与完整运行时词缀；旧档保持空快照。
+        HeirloomTemplateMeta heirloomSnapshot;
+        uint8_t hasHeirloomSnapshot = 0;
+        std::vector<Affix> runtimeImplicits;
+        std::vector<Affix> runtimeAffixes;
+        if (fileHeader.version >= 6) {
+          if (!readBytes(ptr, end, hasHeirloomSnapshot) ||
+              hasHeirloomSnapshot > 1) {
+            return false;
+          }
+          if (hasHeirloomSnapshot != 0) {
+            uint32_t nameLen = 0;
+            if (!readBytes(ptr, end, heirloomSnapshot.tier) ||
+                !readBytes(ptr, end, heirloomSnapshot.original_level_requirement) ||
+                !readBytes(ptr, end, heirloomSnapshot.original_rarity) ||
+                !readBytes(ptr, end, heirloomSnapshot.created_timestamp) ||
+                !readBytes(ptr, end, nameLen) ||
+                nameLen > kMaxDisplayNameBytes) {
+              return false;
+            }
+            heirloomSnapshot.display_name.resize(nameLen);
+            if (nameLen > 0 && !readRaw(ptr, end, heirloomSnapshot.display_name.data(), nameLen)) {
+              return false;
+            }
+            if (heirloomSnapshot.original_level_requirement == 0) {
+              heirloomSnapshot.original_level_requirement = 1;
+            }
+          }
+          if (!decodeAffixList(ptr, end, runtimeImplicits) ||
+              !decodeAffixList(ptr, end, runtimeAffixes)) {
+            return false;
+          }
+        }
 
         auto &targetData = sideTables[idx];
         targetData.conversions = std::move(data.conversions);
@@ -893,6 +1086,11 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
             NormalizeStatusSkillIds(statusIds, "ItemPersistenceCodec");
         targetData.granted_active_skill_id =
             normalizeGrantedActiveSkillId(grantedActiveSkillId);
+        targetData.heirloom_active_this_run = heirloomActiveThisRun;
+        targetData.heirloom_template_snapshot = std::move(heirloomSnapshot);
+        targetData.has_heirloom_template_snapshot = hasHeirloomSnapshot;
+        targetData.runtime_implicits = std::move(runtimeImplicits);
+        targetData.runtime_affixes = std::move(runtimeAffixes);
       }
       break;
     }
@@ -1046,7 +1244,61 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
         if (!readBytes(ptr, end, slot) || !readBytes(ptr, end, h)) {
           return false;
         }
+        if (slot >= ItemStorageService::kHeirloomVaultCapacity) {
+          LOG_ERROR("ItemPersistenceCodec: HeirloomVault slot {} out of range", slot);
+          return false;
+        }
         heirloomSlots.push_back({slot, h});
+      }
+      // v5 追加账号级模板元数据表；v4 旧档缺省按物品字段补齐。
+      if (fileHeader.version >= 5) {
+        uint32_t metaCount = 0;
+        if (!readBytes(ptr, end, metaCount)) {
+          return false;
+        }
+        if (metaCount > ItemStorageService::kHeirloomVaultCapacity) {
+          LOG_ERROR("ItemPersistenceCodec: HeirloomVault metaCount {} exceeds limit", metaCount);
+          return false;
+        }
+        for (uint32_t k = 0; k < metaCount; ++k) {
+          uint16_t slot = 0;
+          uint8_t tier = 0;
+          uint8_t originalLevel = 0;
+          uint8_t originalRarity = 0;
+          int64_t createdTimestamp = 0;
+          uint16_t nameLen = 0;
+          if (!readBytes(ptr, end, slot) || !readBytes(ptr, end, tier) ||
+              !readBytes(ptr, end, originalLevel) ||
+              !readBytes(ptr, end, originalRarity) ||
+              !readBytes(ptr, end, createdTimestamp) ||
+              !readBytes(ptr, end, nameLen)) {
+            return false;
+          }
+          if (slot >= ItemStorageService::kHeirloomVaultCapacity) {
+            LOG_ERROR("ItemPersistenceCodec: HeirloomVault meta slot {} out of range", slot);
+            return false;
+          }
+          if (ptr + nameLen > end) {
+            LOG_ERROR("ItemPersistenceCodec: Truncated HeirloomVault meta display_name");
+            return false;
+          }
+          HeirloomTemplateMeta meta;
+          meta.tier = tier;
+          meta.original_level_requirement = originalLevel;
+          meta.original_rarity = originalRarity;
+          meta.created_timestamp = createdTimestamp;
+          if (nameLen > 0) {
+            meta.display_name.assign(reinterpret_cast<const char *>(ptr), nameLen);
+            ptr += nameLen;
+          }
+          heirloomMetas.emplace_back(slot, std::move(meta));
+          heirloomMetaPresent[slot] = 1;
+        }
+      }
+      // 强制消费整个 Section payload，拒绝尾随垃圾。
+      if (ptr != end) {
+        LOG_ERROR("ItemPersistenceCodec: HeirloomVault section has trailing bytes");
+        return false;
       }
       break;
     }
@@ -1140,24 +1392,71 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
     }
   }
 
-  // 阶段 3: 将所有解析结果灌入目标 service (H2: 句柄与插槽全面有效性校验 Pass)
-  service.clearAll();
-  service.getStoreMutable().restoreRawEntries(rawEntries, sideTables);
+  // 阶段 3: 先在临时 service 中校验句柄与 socket 图，确认整份有效后才提交目标存储。
+  ItemStorageService validationService;
+  validationService.getStoreMutable().restoreRawEntries(rawEntries, sideTables);
 
-  // 校验嵌套 sockets 存在性与有效性
-  service.getStoreMutable().visit([&](ItemHandle h, const ItemInstance &inst) {
-    (void)h;
-    for (size_t s = 0; s < inst.sockets.size(); ++s) {
-      ItemHandle sockH = inst.sockets[s];
-      if (sockH && !service.getStore().isValid(sockH)) {
-        LOG_WARN("ItemPersistenceCodec: Item instance index {} contains invalid socket handle {{{}, {}}}, clearing",
-                 h.index, sockH.index, sockH.gen);
-        service.getStoreMutable().mutate(h, [s](ItemInstance &i) {
-          i.sockets[s] = ItemHandle{0, 0};
-        });
+  // v6 修复 M-3：校验 socket 引用有效性、无自环/环与深度上限，失败整份拒绝。
+  bool socketGraphValid = true;
+  std::unordered_map<ItemHandle, uint8_t> socketColor;
+  std::function<bool(ItemHandle, uint32_t)> visitSockets =
+      [&](ItemHandle h, uint32_t depth) -> bool {
+    if (depth > 32) {
+      return false;
+    }
+    auto [it, inserted] = socketColor.emplace(h, 1);
+    if (!inserted) {
+      return it->second == 2;
+    }
+    const ItemInstance *inst = validationService.getStore().get(h);
+    if (inst == nullptr) {
+      return false;
+    }
+    const size_t count =
+        (std::min)(static_cast<size_t>(inst->socketCount),
+                   static_cast<size_t>(6));
+    for (size_t s = 0; s < count; ++s) {
+      const ItemHandle sockH = inst->sockets[s];
+      if (!sockH) {
+        continue;
+      }
+      if (sockH == h || !validationService.getStore().isValid(sockH) ||
+          !visitSockets(sockH, depth + 1)) {
+        return false;
       }
     }
+    socketColor[h] = 2;
+    return true;
+  };
+  validationService.getStore().visit([&](ItemHandle h, const ItemInstance &inst) {
+    if (!socketGraphValid) {
+      return;
+    }
+    const size_t declared =
+        (std::min)(static_cast<size_t>(inst.socketCount),
+                   static_cast<size_t>(6));
+    for (size_t s = 0; s < declared; ++s) {
+      const ItemHandle sockH = inst.sockets[s];
+      if (sockH && (!validationService.getStore().isValid(sockH) ||
+                    sockH == h)) {
+        LOG_ERROR("ItemPersistenceCodec: Invalid or self-referencing socket handle on item {}",
+                  h.index);
+        socketGraphValid = false;
+        return;
+      }
+    }
+    if (!visitSockets(h, 0)) {
+      socketGraphValid = false;
+    }
   });
+  if (!socketGraphValid) {
+    LOG_ERROR("ItemPersistenceCodec: Socket graph validation failed (cycle/invalid/depth); rejecting save.");
+    return false;
+  }
+
+  // 全量校验通过后再原子替换目标 service，失败路径保留调用方原有数据。
+  service.clearAll();
+  service.getStoreMutable().restoreRawEntries(rawEntries, sideTables);
 
   auto sanitizeHandle = [&](ItemHandle h) -> ItemHandle {
     if (!h) return ItemHandle{0, 0};
@@ -1210,6 +1509,33 @@ bool ItemPersistenceCodec::decode(std::istream &inStream,
       service.setSlotHandle(SlotRef{ContainerKind::HeirloomVault, 0, 0, slot}, sanitizeHandle(h));
     }
   }
+
+  // 重建宝库模板元数据：v5 使用存档元数据；旧档/缺失条目按物品字段推导缺省值。
+  std::vector<HeirloomTemplateMeta> vaultMeta(ItemStorageService::kHeirloomVaultCapacity);
+  for (const auto &[slot, meta] : heirloomMetas) {
+    if (slot < ItemStorageService::kHeirloomVaultCapacity) {
+      vaultMeta[slot] = meta;
+    }
+  }
+  const auto &vaultSlots = service.getHeirloomVaultSlots();
+  for (size_t i = 0; i < vaultSlots.size(); ++i) {
+    if (!vaultSlots[i] || heirloomMetaPresent[i]) {
+      continue;
+    }
+    HeirloomTemplateMeta derived;
+    derived.tier = 0;
+    derived.created_timestamp = 0;
+    if (const ItemInstance *inst = service.getStore().get(vaultSlots[i])) {
+      derived.original_level_requirement =
+          static_cast<uint8_t>(std::min<uint32_t>(inst->itemLevel, 255));
+      derived.original_rarity = inst->rarity;
+      if (const ItemTemplate *tpl = ItemTemplateRegistry::Instance().find(inst->baseId)) {
+        derived.display_name = tpl->name;
+      }
+    }
+    vaultMeta[i] = std::move(derived);
+  }
+  service.setHeirloomTemplateMeta(std::move(vaultMeta));
 
   service.setMaterials(materials);
   service.setGold(loadedGold);
@@ -1302,16 +1628,27 @@ bool ItemPersistenceCodec::SaveFileAtomic(const std::string &targetPath,
       }
     }
 
-    // 4. 原子重命名覆盖目标文件
+    // 4. 原子重命名覆盖目标文件；Windows 上用 MoveFileExW 原子替换，
+    // 不再使用非原子覆盖复制降级，避免写失败时留下半份排行榜文件。
     fs::rename(temp, target, ec);
     if (ec) {
-      // 跨卷或 Windows 占用降级为 overwrite copy
-      fs::copy_file(temp, target, fs::copy_options::overwrite_existing, ec);
-      if (ec) {
-        LOG_ERROR("SaveFileAtomic: Failed to replace target file {}: {}", targetPath, ec.message());
+#ifdef _WIN32
+      if (!MoveFileExW(temp.c_str(), target.c_str(),
+                       MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
+        const DWORD winError = GetLastError();
+        LOG_ERROR("SaveFileAtomic: Failed to atomically replace target file {} "
+                  "(win32 error {}): {}",
+                  targetPath, winError, ec.message());
+        fs::remove(temp, ec);
         return false;
       }
+#else
+      // 同目录临时文件的重命名失败不能降级为非原子覆盖，保留原档并返回失败。
+      LOG_ERROR("SaveFileAtomic: Failed to atomically replace target file {}: {}",
+                targetPath, ec.message());
       fs::remove(temp, ec);
+      return false;
+#endif
     }
 
     // 5. 校验目标文件大小

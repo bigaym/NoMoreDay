@@ -11,6 +11,7 @@ add_library(NoMoreDayGameItem STATIC
     CraftingSystem.cpp
     DropSystem.cpp
     FragmentDropSystem.cpp
+    HeirloomVault.cpp
     InventorySystem.cpp
     ItemCurrencyHelper.cpp
     ItemEquipValidationService.cpp

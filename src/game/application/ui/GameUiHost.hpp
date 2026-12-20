@@ -22,7 +22,11 @@
 #include "game/application/ui/UiRuntimeTypes.hpp"
 #include "game/application/ui/UiViewport.hpp"
 
+#include <array>
+#include <cstddef>
 #include <entt/entt.hpp>
+#include <string>
+#include <string_view>
 
 #include "raylib.h"
 
@@ -281,6 +285,14 @@ public:
     return m_skillShop.IsVisible();
   }
 
+  // 成就解锁提示：固定容量 Toast 队列（8 条、3.5 秒淡入淡出，仅解锁时写入）。
+  void PushToast(std::string_view text);
+  // 由宿主主循环每帧独立推进 Toast 计时，不依赖状态栈是否调用 GameUiHost::Update。
+  void TickToasts(float dt) noexcept;
+  [[nodiscard]] std::size_t ActiveToastCount() const noexcept;
+  [[nodiscard]] bool HasToast(std::string_view text) const noexcept;
+  void ClearToasts() noexcept;
+
   // U8 message box channel: forwards to the hosted OverlayController. Wired
   // to SharedContext.showMessageBox by Game so gameplay-layer systems
   // (InventorySystem) surface notifications without including UI headers.
@@ -485,6 +497,22 @@ private:
 
   bool m_initialized = false;
   bool m_inGameplay = false;
+
+  struct ToastEntry {
+    // 固定容量缓冲避免 Toast 入队/渲染路径产生堆分配。
+    static constexpr std::size_t kMaxBytes = 192;
+    std::array<char, kMaxBytes> text{};
+    std::size_t length = 0;
+    float age = 0.0f;
+    bool active = false;
+
+    std::string_view view() const noexcept { return {text.data(), length}; }
+  };
+  static constexpr std::size_t kMaxToasts = 8;
+  static constexpr float kToastLifetime = 3.5f;
+  std::array<ToastEntry, kMaxToasts> m_toasts{};
+  std::size_t m_toastCursor = 0;
+  bool m_showAltarHint = false;
 
 }; // class GameUiHost
 
